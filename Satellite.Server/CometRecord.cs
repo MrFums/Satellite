@@ -284,7 +284,9 @@ public partial class LiveMapRoute
         }
 
         int.TryParse(q["cursor"], out var cursor);
-        long.TryParse(q["at"], out var at);
+        // (the page's playhead can be a fraction of a millisecond)
+        double.TryParse(q["at"], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var atMs);
+        var at = double.IsFinite(atMs) ? (long)Math.Clamp(atMs, 0, long.MaxValue) : 0L;
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, true);
         using var gzip = new GZipStream(file, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip);

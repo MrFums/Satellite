@@ -34,13 +34,15 @@ namespace Satellite.Client
             internal readonly string Id;
             internal readonly float Began;
             internal List<string> Lines = new List<string>();
-            internal string Session, SessionField;
+            internal string Session;
             internal int CaptureMode, End;
             internal RaidQueue(string id, float began) { Id = id; Began = began; }
         }
         private static readonly object Gate = new object();
         private static RaidQueue _current;
         private static volatile RaidQueue _previous;
+        // raids left before the one just left whose lines weren't all sent yet (the server out of reach): sent first
+        private static readonly List<RaidQueue> Older = new List<RaidQueue>();
         private static volatile bool _hasLines;
         private static readonly Link Linked = new Link("comet");
         private static Delegate _listener;
@@ -123,32 +125,26 @@ namespace Satellite.Client
             if (Mode == 0 && (retired == null || retired.CaptureMode == 0 || unchecked(Environment.TickCount - retired.End) >= 0)) return;
             lock (Gate)
             {
-                // A report can arrive after the final map packet, or even after another raid has started.
-                // COMET puts the session near the front of each compact JSON object.
+                // A report can arrive after the final map packet, or even after another raid has started: it goes
+                // with the raid its session says. A line with no session goes with the raid on now (or, out of a raid,
+                // the one just left), as it did before.
+                var said = Peek(json, "session");
                 var previous = _previous;
                 bool grace = previous != null && unchecked(Environment.TickCount - previous.End) < 0;
                 var target = _current;
-                if (previous?.SessionField != null && (grace || summary) && json.IndexOf(previous.SessionField, 0,
-                    Math.Min(192, json.Length), StringComparison.Ordinal) >= 0)
+                if ((grace || summary) && said.Length > 0 && previous?.Session != null && said == previous.Session)
                 {
                     if (!grace) return;
                     target = previous;
                 }
-                else if (target == null && grace && previous.Session == null)
+                else if (target == null && grace && (previous.Session == null || said.Length == 0))
                     target = previous;
-                else if (grace && target?.SessionField != null && json.IndexOf(target.SessionField, 0,
-                    Math.Min(192, json.Length), StringComparison.Ordinal) < 0)
+                else if (grace && said.Length > 0 && target?.Session != null && said != target.Session)
                     return;
                 if (target == null) return;
                 int mode = target == _current ? Mode : target.CaptureMode;
                 if (mode == 0 || summary && mode != 2) return;
-                if (target.Session == null)
-                {
-                    var session = Peek(json, "session");
-                    if (session.Length == 0) return;
-                    target.Session = session;
-                    target.SessionField = "\"session\":\"" + session + "\"";
-                }
+                if (target.Session == null && said.Length > 0) target.Session = said;
                 target.CaptureMode = mode;
                 if (target.Lines.Count >= MostWaiting)
                 {
@@ -170,6 +166,12 @@ namespace Satellite.Client
             lock (Gate)
             {
                 if (_current == null) return;
+                // (the raid before keeps what it hasn't sent: a few raids at most, the oldest let go)
+                if (_previous != null && _previous.Lines.Count > 0)
+                {
+                    Older.Add(_previous);
+                    if (Older.Count > 4) Older.RemoveAt(0);
+                }
                 _previous = _current;
                 _current = null;
                 _previous.End = unchecked(Environment.TickCount + AfterRaid);
@@ -194,11 +196,12 @@ namespace Satellite.Client
             RaidQueue target;
             lock (Gate)
             {
-                target = _previous != null && _previous.Lines.Count > 0 ? _previous : _current;
+                target = Older.Count > 0 ? Older[0] : _previous != null && _previous.Lines.Count > 0 ? _previous : _current;
+                if (Older.Count > 0) Older.RemoveAt(0);
                 if (target == null || target.Lines.Count == 0) return;
                 lines = target.Lines;
                 target.Lines = new List<string>();
-                _hasLines = (_current?.Lines.Count ?? 0) > 0 || (_previous?.Lines.Count ?? 0) > 0;
+                _hasLines = Older.Count > 0 || (_current?.Lines.Count ?? 0) > 0 || (_previous?.Lines.Count ?? 0) > 0;
             }
             if (_dropped > 0 && !_saidDropped)
             {
@@ -325,7 +328,8 @@ namespace Satellite.Client
                 feature = Peek(json, "feature");
                 stage = Peek(json, "stage");
                 trace = stage == "evaluated" ? CometActionSamples.Trace(feature) : null;
-                if (trace != null && Brains.GestureEvents) return null; // Confirmed actions ride the main recording.
+                // Confirmed actions ride the main recording, unless the brains layer is off (then none are recorded there)
+                if (trace != null && Brains.GestureEvents && !World.BrainsOff) return null;
                 if (!Wanted(feature, stage) && (trace == null || json.IndexOf("\"" + trace + "\":", StringComparison.Ordinal) < 0))
                 {
                     return null;

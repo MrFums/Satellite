@@ -43,7 +43,27 @@ namespace Satellite.Client
             ContactSharing.Hook(harmony);
             After(harmony, Types.Find("SAIN.Components.PlayerComponentSpace.PlayerComponent"), "PlayVoiceLine",
                 typeof(Recorded), nameof(Recorded.VoicePlayed));
-            After(harmony, typeof(Grenade), nameof(Grenade.Explosion), typeof(Shots), nameof(Shots.Exploded));
+            // (Grenade has two Explosion: the one with the grenade's item, where it went off and who threw it, is the one)
+            try
+            {
+                MethodInfo blast = null;
+                foreach (var one in typeof(Grenade).GetMethods(Any))
+                {
+                    var said = one.Name == nameof(Grenade.Explosion) ? one.GetParameters() : null;
+                    if (said != null && said.Length >= 4 && said[2].ParameterType == typeof(Vector3) && said[3].ParameterType == typeof(string))
+                    {
+                        blast = one;
+                        break;
+                    }
+                }
+
+                if (blast == null) throw new MissingMethodException("Grenade.Explosion");
+                harmony.Patch(blast, postfix: new HarmonyMethod(typeof(Shots).GetMethod(nameof(Shots.Exploded), Any)));
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Grenade names on explosions are unavailable: {e.Message}");
+            }
         }
 
         private static void After(Harmony harmony, Type type, string method, Type mine, string with)

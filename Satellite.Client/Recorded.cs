@@ -518,8 +518,19 @@ namespace Satellite.Client
             var target = __instance.Person;
             var observer = __instance.Owner;
             if (observer == null || target == null || !target.IsAI || string.IsNullOrEmpty(target.ProfileId)) return;
+            // one sighting per contact: a bot that keeps seeing the same one (in and out of view as it peeks) says
+            // it again only after 5 s without it, as the page shows them
+            var key = (observer.ProfileId, target.ProfileId);
+            var now = Time.realtimeSinceStartup;
+            bool again = LastSight.TryGetValue(key, out var last) && now - last < 5f;
+            LastSight[key] = now;
+            if (again) return;
             ReportSight(observer.ProfileId, target.ProfileId);
         }
+
+        private static readonly Dictionary<(string, string), float> LastSight = new Dictionary<(string, string), float>();
+
+        internal static void ForgetSights() => LastSight.Clear();
 
         private static void ReportSight(string observer, string target)
         {

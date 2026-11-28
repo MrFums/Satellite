@@ -342,10 +342,10 @@
   // myQuests: only quest items and places of the quests the player has started
   // (what a page starts with, the first time it's opened, is how the mod ships: the author's own page as of 1.0.0)
   const prefs = Object.assign({ follow: true, autoZoom: false, spanIn: 120, spanOut: 400, scale: 1, zoom: 0.32, map: '',
-    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: true, orbitRush: true, orbitTactics: true, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, mapDifficulty: true, mapPersonality: true, tacticWords: true, floorGrey: true, keyStates: false,
-    myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: true, areaPmc: false, lootArea: false, squadPane: true,
+    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, mapDifficulty: true, mapPersonality: true, tacticWords: true, floorGrey: true, keyStates: false,
+    myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
-    orbitNames: false, orbitHear: true, orbitFights: true, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5,
+    orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5,
     feedPos: 'free', feedAt: { l: false, t: false, x: 0.143, y: 0.0064 }, eventsPos: { x: 0.135, y: 0.039, v: 2 }, keepZoom: true, feedKeep: true, feedFolded: false, feedBox: true, textScale: 0.9, mapLight: 100, alertSound: false, seenDead: true,
     alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], containerStyle: 'icon', containerScale: 1, peek: true, rosterFog: false,
     latin: true, botShape: 'arrow', meShape: 'arrow', hpTab: 'events', hpEventsAll: true, hpActions: false, hpGestures: true, floatWorth: 0, chaseRing: true, nameScale: .8, doingScale: 1, tipGear: true, tipCarry: true, secureShown: false, wishMarks: true, modTeams: true, worldScale: false, sizeByKind: false,
@@ -356,6 +356,8 @@
   // lootOff: the kinds of loot left off (see LOOT_KINDS). peek: what's in containers, bodies, airdrops and on bots is
   // shown. rosterFog: the Raid list names everyone seen this raid but not who's still alive. latin: names written in
   // Cyrillic are shown in Latin letters (bosses by their English names)
+  // worldScale: Grow with the zoom, off to begin with (a page that opened beta 6 before that had it on: off once)
+  if (!prefs.worldScaleOffOnce) { prefs.worldScale = false; prefs.worldScaleOffOnce = true; }
   // botShape, meShape: how bots, and you and your friends, are drawn (see MARKER_SHAPES)
   for (const k of ['botShape', 'meShape']) if (!['arrow', 'disc', 'dart', 'drop', 'chevron', 'cone', 'dot'].includes(prefs[k])) prefs[k] = 'arrow';
   if (!Array.isArray(prefs.lootOff)) prefs.lootOff = [];
@@ -370,6 +372,19 @@
   // areaKinds: the kinds shown only as a rough area (before this: PMCs alone, areaPmc)
   if (!Array.isArray(prefs.areaKinds)) prefs.areaKinds = prefs.areaPmc ? ['Enemy Player'] : [];
   delete prefs.areaPmc;
+  // (once: ORBIT's squad plans and ghost fights used to start on; every page has them off now, until turned on. The
+  // history page has its plans on to begin with: a fresh one is marked done in read())
+  if (!prefs.botPlansOff) { prefs.orbitMain = false; prefs.orbitRush = false; prefs.orbitFights = false; prefs.botPlansOff = true; }
+  // (once: a PMC killed by a bot used to have a red ring to begin with; now only a player's kills have one, until
+  // Corpses > "PMCs killed by bots" is turned on)
+  if (!prefs.botKillsOff) { prefs.botKills = false; prefs.botKillsOff = true; }
+  // (once: a replay's Raid events list the whole raid to begin with, not only what had happened by the moment shown)
+  if (!prefs.eventsAllOnce) { prefs.hpEventsAll = true; prefs.eventsAllOnce = true; }
+  // (once: the raid's events used to open on Tactic, which only COMET has; All now, until another is picked)
+  if (!prefs.eventsAllFirst) { prefs.eventsKind = 'all'; prefs.eventsAllFirst = true; }
+  // (once: a preset of the day before put ORBIT's and Phobos's fields, hearing circles and the rest on; off again)
+  if (!prefs.modsOnOnce) { prefs.botSAIN = true; prefs.botORBIT = true; prefs.botCOMET = true; prefs.modsOnOnce = true; }
+  if (!prefs.debugOffOnce) { Object.assign(prefs, { orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false }); prefs.debugOffOnce = true; }
   // the Loot tab's Explorer: where its items are from ('real': this raid, 'can': what can spawn), of which kind ('' any,
   // a kind of LOOT_KINDS, or 'quest'), of the wishlist ('' any, 'all' on it, or one of its groups '0'..'4'), in what
   // order, and whether the whole list is shown
@@ -379,9 +394,13 @@
   if (!['worth', 'total', 'name', 'count', 'chance'].includes(prefs.exSort)) prefs.exSort = 'worth';
   if (typeof prefs.exMore !== 'boolean') prefs.exMore = false;
   if (!['own', 'in', 'hide'].includes(prefs.rosterGhosts)) prefs.rosterGhosts = 'in';
+  // ghosts are listed with their kind, like any bot, unless asked otherwise (a page from the hour they weren't: put back once)
+  if (!prefs.ghostsIn) { prefs.ghostsIn = true; prefs.rosterGhosts = 'in'; prefs.rosterShut = prefs.rosterShut.filter(k => k !== 'Ghosts'); }
   if (!['all', 'victim', 'kinds'].includes(prefs.feedNames)) prefs.feedNames = 'all';
   prefs.lootCell = Math.min(150, Math.max(20, +prefs.lootCell || 60));
   prefs.areaR = Math.min(200, Math.max(30, +prefs.areaR || 70));
+  // (a page from the evening it started at 30, which was too dark: put to 15 once)
+  if (prefs.feedBgSet !== 2) { prefs.feedBgSet = 2; if (+prefs.feedBg === 15) prefs.feedBg = 30; }
   prefs.feedBg = Math.min(100, Math.max(0, Number.isFinite(+prefs.feedBg) ? +prefs.feedBg : 30));
   // feedRows: how many kills the feed shows at once, at most. (feedOnlyMine and rosterTags: switches before 1.0.0,
   // dropped: the four kill feed switches and One line each say the same)
@@ -414,6 +433,8 @@
   // Extracts shows every extract of the location; in a raid, the player's own by their state and the rest hollow.
   // myExits: only the player's own, in a raid. goneExits: the ones that are no longer there (a car that never came,
   // or that left with someone) are still shown, in red. (Before 1.0.0: allExits and openExits, read once.)
+  if (prefs.openExits === true && prefs.exitsOnce !== 1) prefs.goneExits = false;
+  prefs.exitsOnce = 1;
   delete prefs.allExits;
   delete prefs.openExits;
   delete prefs.refollow;
@@ -424,6 +445,11 @@
   if (typeof prefs.secretExits !== 'boolean') prefs.secretExits = false;
   // corpseKind: a body says what it was
   // alerts: the kinds that are announced once seen. has: the kinds only a mod brings that this game has
+  // (1.0.0: a building opens by zooming in on it again, as well as when pressed; a page from the days it was put off
+  // gets it back, once, and can put it off in Map > View). lookSpan: how close that is, the screen's short side in
+  // metres. pressOpen: a building pressed opens
+  if (prefs.lookBack !== 1) { prefs.insideLook = true; prefs.lookBack = 1; }
+  delete prefs.lookOnce;
   const LOOK_SPAN = [60, 500];
   prefs.lookSpan = Math.min(LOOK_SPAN[1], Math.max(LOOK_SPAN[0], +prefs.lookSpan || 220));
   if (typeof prefs.pressOpen !== 'boolean') prefs.pressOpen = true;
@@ -556,9 +582,10 @@
       const live = JSON.parse(localStorage.getItem('livemap') || '{}') || {};
       let mine = own ? JSON.parse(own) || {} : null;
       if (!mine) {
-        mine = {};
+        // (ORBIT's squad plans start on here, whatever the live map has: botPlansOff is marked done so it leaves them on)
+        mine = { botPlansOff: true };
         for (const k of Object.keys(live)) {
-          if (/^hp/.test(k) || ['mapDifficulty', 'mapPersonality', 'minimap', 'killKeep', 'trailMs', 'eventsKind', 'mapDoing', 'orbitMain', 'orbitRush', 'orbitLines', 'orbitNames', 'orbitHear', 'orbitFights'].includes(k)) mine[k] = live[k];
+          if (/^hp/.test(k) || ['mapDifficulty', 'mapPersonality', 'minimap', 'killKeep', 'trailMs', 'eventsKind', 'eventsAllFirst', 'eventsAllOnce', 'debugOffOnce', 'mapDoing', 'orbitLines', 'orbitNames', 'orbitHear', 'orbitFights'].includes(k)) mine[k] = live[k];
         }
       }
       // Earlier builds kept the replay name filter in hpBotNames alongside live settings.
@@ -4420,14 +4447,12 @@
       if (voice && (replay ? replay.at : performance.now()) - voice.t < SHARE_MS) {
         const pic = actionPic('voice', ACTION_RADIUS * scale);
         ctx.drawImage(pic.c, x - pic.w - 6 * scale, y - hop - pic.w - 6 * scale, pic.w, pic.w);
-        if (!replay) dirty = true;
       }
       const contacts = replay?.sightings.get(m.pid);
       const last = contacts ? lastAt(contacts, replay.at) : -1;
       if (replay ? last >= 0 && replay.at - contacts[last].t < SIGHT_MS : performance.now() < liveSightUntil.get(m.pid)) {
         const pic = actionPic('sight', ACTION_RADIUS * scale);
         ctx.drawImage(pic.c, x - pic.w / 2, y - hop - r * 1.6 - pic.w, pic.w, pic.w);
-        if (!replay) dirty = true;
       }
     }
     drawn.push({ m, x, y: y - hop / 2, w: r * 2.6, h: r * 2.6 + hop });
@@ -4467,7 +4492,6 @@
       }
     }
     ctx.restore();
-    if (!replay) dirty = true;
   }
 
   // slanting stripes in a colour, to fill a shape with
@@ -10107,7 +10131,8 @@
         for (const b of r.signals.blasts) {
           const tr = tracksByPid.get(b.pid);
           if (tr) {
-            const at = tr.t.findLastIndex(t => t <= b.t);
+            let at = tr.t.length - 1;
+            while (at >= 0 && tr.t[at] > b.t) at--;
             if (at >= 0) { b.fx = tr.x[at]; b.fy = tr.y[at]; }
           }
           s.blasts.push(b);
@@ -12995,7 +13020,9 @@
   let whyPrint = '';
   function whyLoad(r, pid) {
     const raid = r.about.id, key = raid + '|' + pid;
-    if (whyOf.has(key)) return whyOf.get(key);
+    // (a load that failed is tried again, 10 s on)
+    const had = whyOf.get(key);
+    if (had && !(had.state === 'error' && performance.now() > had.retryAt)) return had;
     const got = { state: 'loading', ev: [] };
     whyOf.set(key, got);
     fetch('api/history/comet?id=' + encodeURIComponent(raid) + '&p=' + encodeURIComponent(pid)).then(a => {
@@ -13007,7 +13034,7 @@
         .map(e => ({ t: Math.max(0, e.t - r.lead), d: e.d })).sort((x, y) => x.t - y.t) : [];
       got.choices = got.ev.filter(e => e.d.stage === 'selected' && /^A\d\d$/.test(e.d.feature) && e.d.decision);
       got.state = j && j.none ? 'none' : got.ev.length ? 'ok' : 'empty';
-    }).catch(() => { got.state = 'error'; }).then(() => { if (replay === r) { whyPrint = ''; dirty = true; hpSideShow(); if (prefs.hpActions) showActionOverlay(r); } });
+    }).catch(() => { got.state = 'error'; got.retryAt = performance.now() + 10000; }).then(() => { if (replay === r) { whyPrint = ''; dirty = true; hpSideShow(); if (prefs.hpActions) showActionOverlay(r); } });
     return got;
   }
   // COMET's word for a reason ("zzap-ranked-selection", "native-push:incompletePath") as plain words
@@ -13483,7 +13510,7 @@
     if (bot.ob && brain && brain.by !== 'ORBIT') line('ORBIT', bot.ob);
     if (bot.xr && bot.xr !== context) line(T('Leaving'), bot.xr, 'hot');
     if (!got || got.state === 'loading') { box.appendChild(mk('p', 'hpNone', T('Loading…'))); return; }
-    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.') : T('No decision details recorded.')); return; }
+    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.') : got.state === 'none' ? T('COMET\'s decisions weren\'t recorded in this raid. To record them, set "comet": true under "history" in the server\'s config.jsonc.') : T('No decision details recorded.')); return; }
     const { event: move, choice } = recentMove(got.ev, last, at);
     const d = move && move.d, selected = choice && choice.d;
     const decision = d && (d.decision || (selected && selected.decision));
@@ -13713,7 +13740,7 @@
         label.append(scope, mk('span', '', bot.t || pid)); scope.onchange = () => reset(from);
         nav.appendChild(label);
       }
-      nav.append(cometButton(T('From playhead'), () => reset(r.at + r.lead)), cometButton(T('From raid start'), () => reset(0)));
+      nav.append(cometButton(T('From playhead'), () => reset(Math.floor(r.at + r.lead))), cometButton(T('From raid start'), () => reset(0)));
       box.append(search, nav);
     }
     box.appendChild(results);

@@ -56,6 +56,7 @@ namespace Satellite.Client
             _began = Time.realtimeSinceStartup;
             Brains.Forget();
             ContactSharing.Forget();
+            Recorded.ForgetSights();
             if (raid) CometLog.RaidStarted(_raid, _began);
             else
             {

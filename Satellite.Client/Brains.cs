@@ -278,8 +278,14 @@ namespace Satellite.Client
                 return;
             }
 
-            bool action = json.Length <= 2048 && (json.IndexOf("\"stage\":\"performed\"", at, Math.Min(120, json.Length - at), StringComparison.Ordinal) >= 0
-                || json.IndexOf("\"stage\":\"activity-", at, Math.Min(120, json.Length - at), StringComparison.Ordinal) >= 0);
+            // a confirmed action (performed, or an activity's start or end): its stage is just after its feature
+            bool action = false;
+            if (json.Length <= 2048)
+            {
+                var stage = json.IndexOf("\"stage\":\"", at, Math.Min(120, json.Length - at), StringComparison.Ordinal);
+                action = stage >= 0 && (string.CompareOrdinal(json, stage + 9, "performed\"", 0, 10) == 0
+                    || string.CompareOrdinal(json, stage + 9, "activity-", 0, 9) == 0);
+            }
             if (!action && json[at + 1] == 'S' && json[at + 2] == '1' && (json[at + 3] == '0' || json[at + 3] == '1') && json[at + 4] == '"')
             {
                 json = Cut(json, json[at + 3] == '0' ? "squadGrenade" : "siege");
