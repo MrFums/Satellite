@@ -556,7 +556,7 @@ select option { background: #1a1a24; }
 }
 #panelBody::-webkit-scrollbar { width: 8px; }
 #panelBody::-webkit-scrollbar-thumb { border-radius: 4px; background: rgba(255, 255, 255, 0.16); }
-#panel p { margin: 6px 0; color: var(--dim); font-size: 12px; line-height: 1.45; }
+#panel p, .hpPresets p { margin: 6px 0; color: var(--dim); font-size: 12px; line-height: 1.45; }
 #panel p.credit { font-size: 11px; }
 #panel p.credit a { color: inherit; cursor: var(--cur-hand); }
 #about { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -1332,8 +1332,8 @@ button, select, input, summary, .row { touch-action: manipulation; -webkit-tap-h
    between sections; the titles inside a section (PMC, Scavs…) a step quieter, with a line of their own */
 #panel details.group:not(.sub) { border-bottom-color: var(--line-strong); }
 #panel details.group:not(.sub) > summary { font-size: 12px; font-weight: 700; }
-#panel .segHead { margin: 14px 0 6px; padding: 10px 2px 0; border-top: 1px solid var(--line-strong); font-size: 12px; font-weight: 700; letter-spacing: 0.1em; color: var(--accent); }
-#panel section > .segHead:first-child, #panel .view > .segHead:first-child, #panel .subTabs + .view > .segHead:first-child { margin-top: 2px; padding-top: 2px; border-top: 0; }
+#panel .segHead, .hpPresets .segHead { margin: 14px 0 6px; padding: 10px 2px 0; border-top: 1px solid var(--line-strong); font-size: 12px; font-weight: 700; letter-spacing: 0.1em; color: var(--accent); }
+#panel section > .segHead:first-child, .hpPresets > .segHead:first-child, #panel .view > .segHead:first-child, #panel .subTabs + .view > .segHead:first-child { margin-top: 2px; padding-top: 2px; border-top: 0; }
 #panel .view > details.group:first-of-type, #panel .row.range + details.group { border-top: 1px solid var(--line-strong); margin-top: 8px; }
 #panel .filterGrid .filterHead.sect { margin: 10px 0 3px; padding: 8px 2px 0; border-top: 1px solid rgba(200, 205, 255, 0.2); font-size: 11px; font-weight: 700; color: var(--bright); }
 #panel .filterGrid .filterHead.sect:first-child { margin-top: 2px; padding-top: 2px; border-top: 0; }

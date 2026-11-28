@@ -6141,8 +6141,8 @@
     if (!confirm(T('Put every setting on this page back to its default? Switches, colours and layout are all reset.'))) return;
     // (the player's own presets are kept: they're what they made, not a setting)
     try {
-      // (Raid history's own, this page's: its settings tab shown again, and ORBIT's plans on as on a new page)
-      const kept = HIST ? { botPlansOff: true, orbitOnOnce: true, hpTab: 'settings' } : { tab: 'presets' };
+      // (Raid history's own, this page's: its presets tab shown again, and ORBIT's plans on as on a new page)
+      const kept = HIST ? { botPlansOff: true, orbitOnOnce: true, hpTab: 'presets' } : { tab: 'presets' };
       if (myPresets().length) kept.myPresets = myPresets();
       if (HIST || kept.myPresets) localStorage.setItem(STORE, JSON.stringify(kept));
       else localStorage.removeItem(STORE);
@@ -6338,7 +6338,7 @@
         try {
           const back = before.prefs;
           if (prefs.player) back.player = prefs.player;
-          if (HIST) back.hpTab = 'settings'; else back.tab = 'presets';
+          if (HIST) back.hpTab = 'presets'; else back.tab = 'presets';
           localStorage.setItem(STORE, JSON.stringify(back));
           localStorage.removeItem(BEFORE);
         } catch (e) { return; }
@@ -12569,7 +12569,7 @@
   // ORBIT's plans), the loot, and every setting of what a replay shows. Within a tab, a fold for each sort of thing, open
   // or shut as it was left (prefs.hpOpen); a tab with one fold has it open, without its title. Only the tab shown is
   // worked out again as the replay goes, about once a second while it plays; never the fold being typed in.
-  const SIDE_TABS = [['events', T('Events')], ['bots', T('Bots')], ['loot', T('Loot')], ['settings', T('Settings')]];
+  const SIDE_TABS = [['events', T('Events')], ['bots', T('Bots')], ['loot', T('Loot')], ['presets', T('Presets')], ['settings', T('Settings')]];
   // [key, title, fill, open to begin with, tab]
   const HP_SECTIONS = [
     ['events', T('Raid events'), sideEvents, true, 'events'],
@@ -12585,6 +12585,7 @@
     ['hear', T('Ghost hearing'), sideHear, false, 'bots'],
     ['fields', T('Fields'), sideFields, false, 'bots'],
     ['loot', T('Loot'), sideLoot, true, 'loot'],
+    ['presets', T('Presets'), sidePresets, true, 'presets'],
     ['settings', T('Settings'), sideSettings, true, 'settings']];
   if (!prefs.hpOpen || typeof prefs.hpOpen !== 'object' || Array.isArray(prefs.hpOpen)) prefs.hpOpen = {};
   if (!SIDE_TABS.some(x => x[0] === prefs.hpTab)) prefs.hpTab = 'events';
@@ -12785,6 +12786,17 @@
     sideTwins.push(sync);
     return row;
   }
+  // The presets tab: the menu's Presets tab (which this page hasn't), brought here as it is: the ready-made presets, its
+  // own, Undo, the reset, Export and Import (the live map's copying from Raid history stays behind). Each works on this
+  // page's settings only.
+  function sidePresets(box) {
+    if (!box.classList.contains('hpPresets')) {
+      box.classList.add('hpPresets');
+      const from = document.querySelector('#panelBody section[data-tab="presets"]');
+      if (from) for (const el of [...from.children]) if (!el.hasAttribute('data-rec')) box.appendChild(el);
+    }
+    listPresets();
+  }
   function sideSettings(box) {
     if (!box.childElementCount) {
       // (first: taking settings from the live map, folded to begin with)
@@ -12795,15 +12807,6 @@
       copy.appendChild(mk('summary', '', T('Copy from the live map')));
       copyFromOther(copy);
       box.appendChild(copy);
-      // the menu's presets, its own presets and its reset, export and import, brought here as they are (the live
-      // map's copying from Raid history stays behind)
-      const sets = mk('details', 'setGroup'), from = document.querySelector('#panelBody section[data-tab="presets"]');
-      sets.dataset.k = 'presets';
-      sets.open = prefs.hpOpen['set:presets'] === true;
-      sets.ontoggle = () => { prefs.hpOpen['set:presets'] = sets.open; save(); };
-      sets.appendChild(mk('summary', '', T('Presets')));
-      if (from) for (const el of [...from.children]) if (!el.hasAttribute('data-rec') && !(el.classList.contains('segHead') && el === from.firstElementChild)) sets.appendChild(el);
-      box.appendChild(sets);
       for (const [key, title, ids] of SIDE_SETTINGS) {
         const group = mk('details', 'setGroup');
         group.dataset.k = key;
@@ -12830,7 +12833,6 @@
       if ($('colorList')) listColors();
     }
     for (const t of sideTwins) t();
-    listPresets();
     // (ORBIT's group only where ORBIT or Phobos was in the raid: every switch in it greyed otherwise)
     const orbitGroup = box.querySelector('.setGroup[data-k="orbit"]');
     if (orbitGroup) orbitGroup.hidden = [...orbitGroup.querySelectorAll('input')].every(i => i.disabled);
