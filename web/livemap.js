@@ -7083,7 +7083,21 @@
       const W = window.innerWidth, H = window.innerHeight;
       box.classList.toggle('toLeft', !!at.l);
       box.classList.toggle('toTop', !!at.t);
-      const ax = Math.max(4, Math.round(at.x * W)), ay = Math.max(4, Math.round(at.y * H));
+      let ax = Math.max(4, Math.round(at.x * W));
+      const ay = Math.max(4, Math.round(at.y * H));
+      // moved aside while the menu is open over where it was put, on the menu's side (back once the menu is shut)
+      if (open) {
+        const p = panel.getBoundingClientRect(), w = box.offsetWidth;
+        const onLeft = p.left + p.width / 2 < W / 2;
+        if (p.width && onLeft === !!at.l) {
+          const edge = at.l ? p.right + 8 : W - p.left + 8;
+          if (ax < edge) ax = edge;
+        } else if (p.width && w) {
+          // (grown towards the menu from the other side: kept short of it)
+          const reach = at.l ? ax + w : W - ax - w;
+          if (at.l ? reach > p.left - 8 : reach < p.right + 8) ax = at.l ? Math.max(4, p.left - 8 - w) : Math.max(4, W - p.right - 8 - w);
+        }
+      }
       box.style.left = at.l ? ax + 'px' : 'auto';
       box.style.right = at.l ? 'auto' : ax + 'px';
       box.style.top = at.t ? ay + 'px' : 'auto';
@@ -8262,6 +8276,7 @@
     if (remember !== false) { prefs.panel = !$('panel').hidden; save(); }
     sidesNow();
     measureCover();
+    if ($('killFeed')) placeFeed($('killFeed'));
     dirty = true;
   }
   function fullScreen() {
@@ -10070,7 +10085,8 @@
   const groupOf = kind => { const i = GROUPS.findIndex(g => g[1] && g[1].includes(kind)); return i < 0 ? GROUPS.length - 1 : i; };
   function scanReplay(r) {
     if (r.scan) return r.scan;
-    // shotLog: every shot as [when, whose marker], in order (the fight before each kill: see fightsOf). drops: each
+    // shotLog: every shot as [when, whose marker, whom it hit (null: nobody, or a plugin too old to say), from east,
+    // north, to east, north], in order (the fight before each kill: see fightsOf). drops: each
     // airdrop by its marker, when and where it was first seen down
     const s = r.scan = { i: 0, done: false, heat: new Map(), tracks: new Map(), ts: [], alive: GROUPS.map(() => []), botsAlive: [], peak: 0, mods: null, blasts: [], print: '', picture: null,
       shotLog: [], drops: new Map(), sentBy: new Set(), myHp: [], myE: [], myW: [], myKnown: false, myUpkeep: false };
@@ -10084,7 +10100,7 @@
       }
       for (const row of rows || []) {
         if (!Array.isArray(row) || row.length < 5) continue;
-        s.shotLog.push([t, row[0]]);
+        s.shotLog.push([t, row[0], row.length >= 6 ? row[5] : null, row[1], row[2], row[3], row[4]]);
         const track = s.tracks.get(row[0]);
         if (track) track.shots++;
         if (row.length >= 6) { s.hitsKnown = true; if (track) track.hits++; }
@@ -10177,18 +10193,34 @@
     return s;
   }
 
-  // The fight each kill ended (worked out once the scan is done), as long as it lasted: back from the kill for as long
-  // as the killer or the one killed kept fighting, by whichever of these goes back furthest:
-  //  - the shots either fired, with no gap of more than FIGHT_GAP (the game only says the shots fired near the player,
-  //    so far off there are none),
-  //  - the times either was hurt, the same way,
-  //  - what either was doing (as the Behaviour tab has it): the run of fighting each was in at the kill, a break of
+  // The fight each kill ended (worked out once the scan is done): between the killer and the one killed only, back
+  // from the kill for as long as those two kept at each other, with no gap of more than FIGHT_GAP:
+  //  - a shot by one of them that hit the other, or went the other's way (passing a few metres from where the other
+  //    was then). The game only says the shots fired near the player, so far off there are none; then
+  //  - the shots the killer fired, the same way; and with none of those either
+  //  - what the killer was doing (as the Behaviour tab has it): the run of fighting it was in at the kill, a break of
   //    under 4 s in it not ending it.
-  // At most FIGHT_MOST back. A kill with none of these before it (a one-tap, a grenade, a fall) has no fight: tap.
+  // What the one killed was doing, and whoever else it fought or was hurt by, never counts: a bot that watched a
+  // fight for a minute and then took the kill fought for seconds. At most FIGHT_MOST back. A kill with none of these
+  // before it (a one-tap, a grenade, a fall) has no fight: tap.
   // r.fights: kill event -> { a: when to play it from, from: when the fight began (the kill, for a tap), b: the kill,
   // tap, v: the marker of the one killed, k: the killer's }
   const FIGHT_GAP = 15000, FIGHT_MOST = 120000, FIGHT_TAP = 1500;
   const FIGHTING = new Set(['combat', 'cover', 'grenade', 'flee', 'cometPush', 'cometHold', 'cometCrossfire', 'cometCover', 'cometPatch']);
+  // a shot that went someone's way: it passed within a few metres of where they were when it was fired (further off
+  // the further it had gone), in front of the gun and not far past where it stopped
+  function shotTowards(row, track) {
+    if (!track || row.length < 7 || !track.t.length) return false;
+    const t = row[0];
+    let k = -1;
+    for (let lo = 0, hi = track.t.length - 1; lo <= hi;) { const mid = (lo + hi) >> 1; if (track.t[mid] <= t) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (k < 0 || t - track.t[k] > 5000) return false;
+    const dx = row[5] - row[3], dy = row[6] - row[4], len = Math.hypot(dx, dy);
+    if (len < 0.5) return false;
+    const px = track.x[k] - row[3], py = track.y[k] - row[4], along = (px * dx + py * dy) / len;
+    if (along < 0 || along > len + 15) return false;
+    return Math.abs(px * dy - py * dx) / len <= 3 + along * 0.05;
+  }
   function fightsOf(r) {
     if (r.fights) return r.fights;
     const s = r.scan;
@@ -10199,44 +10231,43 @@
     r.fights = new Map();
     for (const e of r.events) {
       if (e.k !== 'kill') continue;
-      const who = [idOf.get(e.d.k), idOf.get(e.p)].filter(id => id !== undefined), most = e.rt - FIGHT_MOST;
+      const killer = e.d.k ? idOf.get(e.d.k) : undefined, victim = idOf.get(e.p), most = e.rt - FIGHT_MOST;
       let start = e.rt;
-      // the shots (the last by the kill, a little after it for the one that did it)
-      let i = -1;
-      for (let lo = 0, hi = log.length - 1; lo <= hi;) { const mid = (lo + hi) >> 1; if (log[mid][0] <= e.rt + 500) { i = mid; lo = mid + 1; } else hi = mid - 1; }
-      for (let at = e.rt; i >= 0; i--) {
-        const [t, by] = log[i];
-        if (at - t > FIGHT_GAP || t < most) break;
-        if (who.includes(by)) { at = t; if (t < start) start = t; }
-      }
-      for (const id of who) {
-        const track = s.tracks.get(id);
-        if (!track) continue;
-        // hurt
-        let at = e.rt + 1000;
-        for (let k = track.hurt.length - 1; k >= 0; k--) {
-          const t = track.hurt[k];
-          if (t > e.rt + 1000) continue;
+      // the shots (the last by the kill, a little after it for the one that did it), back from the kill while each
+      // one counts comes within FIGHT_GAP of the one after it
+      let last = -1;
+      for (let lo = 0, hi = log.length - 1; lo <= hi;) { const mid = (lo + hi) >> 1; if (log[mid][0] <= e.rt + 500) { last = mid; lo = mid + 1; } else hi = mid - 1; }
+      const chain = counts => {
+        let from = e.rt;
+        for (let i = last, at = e.rt; i >= 0; i--) {
+          const t = log[i][0];
           if (at - t > FIGHT_GAP || t < most) break;
-          at = t;
+          if (counts(log[i])) { at = t; from = t; }
         }
-        if (at < start) start = at;
-        // fighting, as it was at the kill
-        const beh = track.beh;
+        return from;
+      };
+      if (killer !== undefined && victim !== undefined) {
+        const other = by => by === killer ? victim : by === victim ? killer : undefined;
+        start = chain(row => { const at = other(row[1]); return at !== undefined && (row[2] === at || shotTowards(row, s.tracks.get(at))); });
+      }
+      if (start === e.rt && killer !== undefined) start = chain(row => row[1] === killer);
+      if (start === e.rt && killer !== undefined) {
+        // fighting, as the killer was at the kill
+        const beh = (s.tracks.get(killer) || {}).beh || [];
         let k = beh.length - 1;
         while (k >= 0 && beh[k].t > e.rt) k--;
-        if (k < 0 || !FIGHTING.has(beh[k].k)) continue;
-        let from = beh[k].t;
-        for (let j = k - 1; j >= 0 && from > most; j--) {
-          if (FIGHTING.has(beh[j].k)) from = beh[j].t;
-          else if (beh[j + 1].t - beh[j].t > 4000) break;
+        if (k >= 0 && FIGHTING.has(beh[k].k)) {
+          let from = beh[k].t;
+          for (let j = k - 1; j >= 0 && from > most; j--) {
+            if (FIGHTING.has(beh[j].k)) from = beh[j].t;
+            else if (beh[j + 1].t - beh[j].t > 4000) break;
+          }
+          start = Math.max(from, most);
         }
-        if (Math.max(from, most) < start) start = Math.max(from, most);
       }
       const tap = start > e.rt - FIGHT_TAP;
       // (far from the player ORBIT runs the bots, and settles a fight between them at once: no shots, nobody hurt
       // before it. Said so, rather than passed off as a one-shot kill.)
-      const killer = e.d.k ? idOf.get(e.d.k) : undefined;
       const orbit = tap && !PEOPLE.includes(e.d.kk) && killer !== undefined && [killer].some(id => {
         const act = (s.tracks.get(id) || {}).act || [];
         let k = act.length - 1;
