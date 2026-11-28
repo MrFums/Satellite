@@ -1654,5 +1654,6 @@ fumsLang({
 "A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "Une radio violette au-dessus d'un bot qui indique à son escouade où se trouve un ennemi, avec une flèche vers chaque coéquipier qui la reçoit.",
 "Shared contacts": "Contacts partagés",
 "A gold note over a bot when one of its squad callouts plays.": "Une note dorée au-dessus d'un bot quand l'un de ses appels à l'escouade est joué.",
-"Voice calls": "Appels vocaux"
+"Voice calls": "Appels vocaux",
+"Raid recorded": "Raid enregistré"
 });

@@ -1654,5 +1654,6 @@ fumsLang({
 "A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "Ein violettes Funkgerät über einem Bot, der seinem Trupp meldet, wo ein Feind ist, mit einem Pfeil zu jedem Teamkameraden, der es aufnimmt.",
 "Shared contacts": "Weitergegebene Kontakte",
 "A gold note over a bot when one of its squad callouts plays.": "Eine goldene Note über einem Bot, wenn eine seiner Sprachmeldungen an den Trupp ertönt.",
-"Voice calls": "Sprachmeldungen"
+"Voice calls": "Sprachmeldungen",
+"Raid recorded": "Raid aufgezeichnet"
 });

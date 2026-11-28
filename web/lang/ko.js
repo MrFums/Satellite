@@ -1642,5 +1642,6 @@ fumsLang({
 "A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "분대에 적의 위치를 알린 봇 위에 보라색 무전기가 뜨고, 이를 받은 각 분대원에게 화살표가 이어집니다.",
 "Shared contacts": "공유된 적 정보",
 "A gold note over a bot when one of its squad callouts plays.": "분대에 외치는 음성 신호가 재생되면 그 봇 위에 금색 음표가 뜹니다.",
-"Voice calls": "음성 신호"
+"Voice calls": "음성 신호",
+"Raid recorded": "레이드 기록됨"
 });

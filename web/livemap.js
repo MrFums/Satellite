@@ -5386,9 +5386,10 @@
     if (live && !recLiveSince) recLiveSince = performance.now();
     else if (!live && recLiveSince) {
       // (over, as this game says, and long enough for the server to keep it: 45 s)
-      const kept = performance.now() - recLiveSince > 45000 && !off && !!report && report.raid === false;
+      const long = performance.now() - recLiveSince;
+      const kept = long > 45000 && !off && !!report && report.raid === false;
       recLiveSince = 0;
-      if (kept) toast(T('Raid recorded: in Raid history'), '#ff4b3e', () => window.open(ROOT + 'raids/', '_blank'));
+      if (kept) recToast(long, () => window.open(ROOT + 'raids/', '_blank'));
     }
     btn.hidden = !shown;
     btn.classList.toggle('off', off);
@@ -5767,6 +5768,26 @@
     const gone = () => item.remove();
     item.onclick = () => { gone(); if (go) go(); };
     setTimeout(gone, 12000);
+    $('toasts').appendChild(item);
+    while ($('toasts').children.length > 5) $('toasts').firstChild.remove();
+  }
+
+  // a raid recorded that's over: a card of its own, with the record dot, how long it was and a way to watch it
+  function recToast(ms, go) {
+    const item = document.createElement('button'), dot = document.createElement('i'), words = document.createElement('span');
+    const head = document.createElement('b'), sub = document.createElement('small'), arrow = document.createElement('em');
+    const s = Math.round(ms / 1000);
+    item.type = 'button';
+    item.className = 'toast recToast';
+    item.title = T('Press to watch it');
+    head.textContent = T('Raid recorded');
+    sub.textContent = T('Press to watch it') + ' · ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    arrow.textContent = '›';
+    words.append(head, sub);
+    item.append(dot, words, arrow);
+    const gone = () => item.remove();
+    item.onclick = () => { gone(); go(); };
+    setTimeout(gone, 15000);
     $('toasts').appendChild(item);
     while ($('toasts').children.length > 5) $('toasts').firstChild.remove();
   }

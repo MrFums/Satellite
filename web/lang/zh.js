@@ -1642,5 +1642,6 @@ fumsLang({
 "A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "机器人向小队报告敌人位置时，在其上方显示紫色无线电，并用箭头指向每位接收的队友。",
 "Shared contacts": "共享敌情",
 "A gold note over a bot when one of its squad callouts plays.": "机器人向小队喊话时，在其上方显示金色音符。",
-"Voice calls": "语音呼叫"
+"Voice calls": "语音呼叫",
+"Raid recorded": "战局已录制"
 });

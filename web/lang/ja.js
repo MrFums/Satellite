@@ -1642,5 +1642,6 @@ fumsLang({
 "A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "敵の位置を分隊に伝えたボットの上に紫色の無線機を表示し、受け取った各仲間へ矢印を引きます。",
 "Shared contacts": "共有された敵情報",
 "A gold note over a bot when one of its squad callouts plays.": "分隊への呼びかけが再生されたとき、そのボットの上に金色の音符を表示します。",
-"Voice calls": "ボイスコール"
+"Voice calls": "ボイスコール",
+"Raid recorded": "レイドを記録しました"
 });
