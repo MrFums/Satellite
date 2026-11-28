@@ -6141,8 +6141,11 @@
     if (!confirm(T('Put every setting on this page back to its default? Switches, colours and layout are all reset.'))) return;
     // (the player's own presets are kept: they're what they made, not a setting)
     try {
-      if (myPresets().length) localStorage.setItem('livemap', JSON.stringify({ myPresets: myPresets(), tab: 'presets' }));
-      else localStorage.removeItem('livemap');
+      // (Raid history's own, this page's: its settings tab shown again, and ORBIT's plans on as on a new page)
+      const kept = HIST ? { botPlansOff: true, orbitOnOnce: true, hpTab: 'settings' } : { tab: 'presets' };
+      if (myPresets().length) kept.myPresets = myPresets();
+      if (HIST || kept.myPresets) localStorage.setItem(STORE, JSON.stringify(kept));
+      else localStorage.removeItem(STORE);
     } catch (e) { /* private window */ }
     again(() => location.reload());
   };
@@ -6176,7 +6179,7 @@
       for (const key of Object.keys(from)) if (key !== 'player') next[key] = from[key];
       if (!Object.keys(next).some(key => key in prefs)) { wrong(); return; }
       if (prefs.player) next.player = prefs.player;
-      try { localStorage.setItem('livemap', JSON.stringify(next)); } catch (e) { /* private window */ }
+      try { localStorage.setItem(STORE, JSON.stringify(next)); } catch (e) { /* private window */ }
       again(() => location.reload());
     }, wrong);
   };
@@ -6185,7 +6188,8 @@
   // Each sets what's shown (every kind, layer and zone, on or off) and the switches that say more than that, and
   // leaves the rest alone: colours, layout, language, the map's view, whose game. Put on through the stored settings
   // and a reload, as Import does, so every switch in the menu reads them the way it always does. The settings from
-  // before are kept (livemapBefore), so one press puts them back.
+  // before are kept (livemapBefore; Raid history's in satelliteHistoryBefore), so one press puts them back.
+  const BEFORE = STORE + 'Before';
   const PRESET_ALL = () => Object.keys(KINDS).concat(Object.keys(LAYERS).map(k => 'Layer ' + k), Object.keys(ZONES).map(k => 'Zone ' + k));
   // what's shown: the ones listed on, every other one off
   const shownOnly = on => {
@@ -6278,9 +6282,9 @@
     save();
     const now = read(), patch = p.patch();
     try {
-      localStorage.setItem('livemapBefore', JSON.stringify({ name: p.name, prefs: now }));
+      localStorage.setItem(BEFORE, JSON.stringify({ name: p.name, prefs: now }));
       for (const k of Object.keys(patch)) if (patch[k] !== undefined) now[k] = patch[k];
-      localStorage.setItem('livemap', JSON.stringify(now));
+      localStorage.setItem(STORE, JSON.stringify(now));
     } catch (e) { return; /* private window: nothing kept, so nothing to reload with */ }
     again(() => location.reload());
   }
@@ -6312,7 +6316,8 @@
       into.appendChild(b);
     };
     box.textContent = '';
-    for (const p of PRESETS) card(p, box);
+    // (not Fair play in Raid history: a recording has nothing to keep back, and it shows everybody)
+    for (const p of PRESETS) if (!(HIST && p.id === 'fair')) card(p, box);
     const own = $('myPresetList'), list = myPresets();
     own.textContent = '';
     if (!list.length) { const none = document.createElement('p'); none.textContent = T('None yet.'); own.appendChild(none); }
@@ -6323,7 +6328,7 @@
       listPresets();
     }));
     let before = null;
-    try { before = JSON.parse(localStorage.getItem('livemapBefore') || 'null'); } catch (e) { /* private window */ }
+    try { before = JSON.parse(localStorage.getItem(BEFORE) || 'null'); } catch (e) { /* private window */ }
     const undo = $('presetUndo');
     undo.hidden = !(before && before.prefs && typeof before.prefs === 'object');
     if (!undo.hidden) {
@@ -6333,9 +6338,9 @@
         try {
           const back = before.prefs;
           if (prefs.player) back.player = prefs.player;
-          back.tab = 'presets';
-          localStorage.setItem('livemap', JSON.stringify(back));
-          localStorage.removeItem('livemapBefore');
+          if (HIST) back.hpTab = 'settings'; else back.tab = 'presets';
+          localStorage.setItem(STORE, JSON.stringify(back));
+          localStorage.removeItem(BEFORE);
         } catch (e) { return; }
         again(() => location.reload());
       };
@@ -12790,6 +12795,15 @@
       copy.appendChild(mk('summary', '', T('Copy from the live map')));
       copyFromOther(copy);
       box.appendChild(copy);
+      // the menu's presets, its own presets and its reset, export and import, brought here as they are (the live
+      // map's copying from Raid history stays behind)
+      const sets = mk('details', 'setGroup'), from = document.querySelector('#panelBody section[data-tab="presets"]');
+      sets.dataset.k = 'presets';
+      sets.open = prefs.hpOpen['set:presets'] === true;
+      sets.ontoggle = () => { prefs.hpOpen['set:presets'] = sets.open; save(); };
+      sets.appendChild(mk('summary', '', T('Presets')));
+      if (from) for (const el of [...from.children]) if (!el.hasAttribute('data-rec') && !(el.classList.contains('segHead') && el === from.firstElementChild)) sets.appendChild(el);
+      box.appendChild(sets);
       for (const [key, title, ids] of SIDE_SETTINGS) {
         const group = mk('details', 'setGroup');
         group.dataset.k = key;
@@ -12816,6 +12830,7 @@
       if ($('colorList')) listColors();
     }
     for (const t of sideTwins) t();
+    listPresets();
     // (ORBIT's group only where ORBIT or Phobos was in the raid: every switch in it greyed otherwise)
     const orbitGroup = box.querySelector('.setGroup[data-k="orbit"]');
     if (orbitGroup) orbitGroup.hidden = [...orbitGroup.querySelectorAll('input')].every(i => i.disabled);
