@@ -1648,5 +1648,11 @@ fumsLang({
 "picked up, can't be looted": "recogido, no se puede saquear",
 "Switched off": "Apagado",
 "Mods' soldiers who go about in squads (ISB, Black Division, RUAF, UNTAR, mercenaries) numbered by their squad too, as PMCs are: on their markers, by their names and in the Raid list.": "Los soldados de mods que van en escuadras (ISB, Black Division, RUAF, UNTAR, mercenarios) numerados por su escuadra también, como los PMC: en su marcador, junto a su nombre y en la lista de la incursión.",
-"Mod soldiers' teams": "Equipos de soldados de mods"
+"Mod soldiers' teams": "Equipos de soldados de mods",
+"A blue question mark over a bot when it sees someone, and again only after 5 seconds without seeing them.": "Un signo de interrogación azul sobre un bot cuando ve a alguien, y de nuevo solo tras 5 segundos sin verlo.",
+"Sightings": "Avistamientos",
+"A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "Una radio morada sobre un bot que avisa a su escuadra de dónde está un enemigo, con una flecha hacia cada compañero que lo recibe.",
+"Shared contacts": "Contactos compartidos",
+"A gold note over a bot when one of its squad callouts plays.": "Una nota dorada sobre un bot cuando suena uno de sus avisos a la escuadra.",
+"Voice calls": "Avisos por voz"
 });

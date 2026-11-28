@@ -1656,5 +1656,11 @@ fumsLang({
 "picked up, can't be looted": "подобрано, не залутать",
 "Switched off": "Выключен",
 "Mods' soldiers who go about in squads (ISB, Black Division, RUAF, UNTAR, mercenaries) numbered by their squad too, as PMCs are: on their markers, by their names and in the Raid list.": "Солдаты из модов, что ходят отрядами (ISB, Black Division, RUAF, UNTAR, наёмники), тоже нумеруются по отряду, как ЧВК: на метке, у имени и в списке рейда.",
-"Mod soldiers' teams": "Отряды солдат из модов"
+"Mod soldiers' teams": "Отряды солдат из модов",
+"A blue question mark over a bot when it sees someone, and again only after 5 seconds without seeing them.": "Синий вопросительный знак над ботом, когда он кого-то видит, и снова — только после 5 секунд, когда он его не видел.",
+"Sightings": "Обнаружения",
+"A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "Фиолетовая рация над ботом, который сообщает отряду, где враг, со стрелкой к каждому товарищу, который это принял.",
+"Shared contacts": "Переданные контакты",
+"A gold note over a bot when one of its squad callouts plays.": "Золотая нота над ботом, когда звучит одна из его команд отряду.",
+"Voice calls": "Голосовые команды"
 });

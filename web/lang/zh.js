@@ -1636,5 +1636,11 @@ fumsLang({
 "picked up, can't be looted": "拾取，无法搜刮",
 "Switched off": "已关闭",
 "Mods' soldiers who go about in squads (ISB, Black Division, RUAF, UNTAR, mercenaries) numbered by their squad too, as PMCs are: on their markers, by their names and in the Raid list.": "以小队行动的模组士兵（ISB、Black Division、RUAF、UNTAR、雇佣兵）也像 PMC 一样按小队编号：在标记上、名字旁和战局列表中。",
-"Mod soldiers' teams": "模组士兵的小队"
+"Mod soldiers' teams": "模组士兵的小队",
+"A blue question mark over a bot when it sees someone, and again only after 5 seconds without seeing them.": "机器人看到某人时，在其上方显示蓝色问号；同一目标需 5 秒未见后才会再次显示。",
+"Sightings": "发现",
+"A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "机器人向小队报告敌人位置时，在其上方显示紫色无线电，并用箭头指向每位接收的队友。",
+"Shared contacts": "共享敌情",
+"A gold note over a bot when one of its squad callouts plays.": "机器人向小队喊话时，在其上方显示金色音符。",
+"Voice calls": "语音呼叫"
 });

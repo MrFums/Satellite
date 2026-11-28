@@ -1636,5 +1636,11 @@ fumsLang({
 "picked up, can't be looted": "주움, 루팅 불가",
 "Switched off": "끔",
 "Mods' soldiers who go about in squads (ISB, Black Division, RUAF, UNTAR, mercenaries) numbered by their squad too, as PMCs are: on their markers, by their names and in the Raid list.": "분대로 다니는 모드 병사들(ISB, Black Division, RUAF, UNTAR, 용병)도 PMC처럼 분대 번호를 표시합니다: 마커, 이름 옆, 레이드 목록에.",
-"Mod soldiers' teams": "모드 병사 팀"
+"Mod soldiers' teams": "모드 병사 팀",
+"A blue question mark over a bot when it sees someone, and again only after 5 seconds without seeing them.": "봇이 누군가를 보면 그 위에 파란 물음표가 뜨고, 5초 동안 보지 못한 뒤에만 다시 뜹니다.",
+"Sightings": "발견",
+"A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "분대에 적의 위치를 알린 봇 위에 보라색 무전기가 뜨고, 이를 받은 각 분대원에게 화살표가 이어집니다.",
+"Shared contacts": "공유된 적 정보",
+"A gold note over a bot when one of its squad callouts plays.": "분대에 외치는 음성 신호가 재생되면 그 봇 위에 금색 음표가 뜹니다.",
+"Voice calls": "음성 신호"
 });

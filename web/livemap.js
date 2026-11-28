@@ -342,7 +342,7 @@
   // myQuests: only quest items and places of the quests the player has started
   // (what a page starts with, the first time it's opened, is how the mod ships: the author's own page as of 1.0.0)
   const prefs = Object.assign({ follow: true, autoZoom: false, spanIn: 120, spanOut: 400, scale: 1, zoom: 0.32, map: '',
-    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, mapDifficulty: true, mapPersonality: true, tacticWords: true, floorGrey: true, keyStates: false,
+    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, tacticWords: true, floorGrey: true, keyStates: false,
     myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
     orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5,
@@ -384,6 +384,8 @@
   if (!prefs.eventsAllFirst) { prefs.eventsKind = 'all'; prefs.eventsAllFirst = true; }
   // (once: a preset of the day before put ORBIT's and Phobos's fields, hearing circles and the rest on; off again)
   if (!prefs.modsOnOnce) { prefs.botSAIN = true; prefs.botORBIT = true; prefs.botCOMET = true; prefs.modsOnOnce = true; }
+  // (once: a Raid history page from before ORBIT's objectives, rushes and tactics started on there has them off: on, as a new one)
+  if (HIST && !prefs.orbitOnOnce) { prefs.orbitMain = true; prefs.orbitRush = true; prefs.orbitTactics = true; prefs.orbitOnOnce = true; }
   if (!prefs.debugOffOnce) { Object.assign(prefs, { orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false }); prefs.debugOffOnce = true; }
   // the Loot tab's Explorer: where its items are from ('real': this raid, 'can': what can spawn), of which kind ('' any,
   // a kind of LOOT_KINDS, or 'quest'), of the wishlist ('' any, 'all' on it, or one of its groups '0'..'4'), in what
@@ -583,7 +585,7 @@
       let mine = own ? JSON.parse(own) || {} : null;
       if (!mine) {
         // (ORBIT's squad plans start on here, whatever the live map has: botPlansOff is marked done so it leaves them on)
-        mine = { botPlansOff: true };
+        mine = { botPlansOff: true, orbitOnOnce: true };
         for (const k of Object.keys(live)) {
           if (/^hp/.test(k) || ['mapDifficulty', 'mapPersonality', 'minimap', 'killKeep', 'trailMs', 'eventsKind', 'eventsAllFirst', 'eventsAllOnce', 'debugOffOnce', 'mapDoing', 'orbitLines', 'orbitNames', 'orbitHear', 'orbitFights'].includes(k)) mine[k] = live[k];
         }
@@ -4444,13 +4446,13 @@
     if (bot && m.pid && (!replay || effects) && prefs.actionIcons !== false) {
       const calls = replay?.signals.voices.get(m.pid);
       const voice = replay ? (calls && calls[lastAt(calls, replay.at)]) : liveVoices.get(m.pid);
-      if (voice && (replay ? replay.at : performance.now()) - voice.t < SHARE_MS) {
+      if (prefs.voiceIcons !== false && voice && (replay ? replay.at : performance.now()) - voice.t < SHARE_MS) {
         const pic = actionPic('voice', ACTION_RADIUS * scale);
         ctx.drawImage(pic.c, x - pic.w - 6 * scale, y - hop - pic.w - 6 * scale, pic.w, pic.w);
       }
       const contacts = replay?.sightings.get(m.pid);
       const last = contacts ? lastAt(contacts, replay.at) : -1;
-      if (replay ? last >= 0 && replay.at - contacts[last].t < SIGHT_MS : performance.now() < liveSightUntil.get(m.pid)) {
+      if (prefs.sightIcons !== false && (replay ? last >= 0 && replay.at - contacts[last].t < SIGHT_MS : performance.now() < liveSightUntil.get(m.pid))) {
         const pic = actionPic('sight', ACTION_RADIUS * scale);
         ctx.drawImage(pic.c, x - pic.w / 2, y - hop - r * 1.6 - pic.w, pic.w, pic.w);
       }
@@ -4460,7 +4462,7 @@
 
   // The arrow points from the reporting bot to the squadmate who accepted the contact.
   function drawSharedContacts(scale) {
-    if (!prefs.actionIcons || (replay && (prefs.hpNoPeople || prefs.hpNoEvents))) return;
+    if (!prefs.actionIcons || prefs.shareIcons === false || (replay && (prefs.hpNoPeople || prefs.hpNoEvents))) return;
     const now = replay ? replay.at : performance.now();
     if (!replay && liveShares.length) liveShares = liveShares.filter(s => now - s.t < SHARE_MS);
     const shares = replay ? recentSignals(replay.signals.shares, now, SHARE_MS) : liveShares;
@@ -6193,7 +6195,7 @@
   // the switches that tell of bots, whichever preset: on for everything, off for the other two. What's for finding out
   // what a mod is doing (its fields, hearing circles, ghost fights, lines to where every bot is heading) is never put
   // on by a preset: turned on by hand only.
-  const botSwitches = v => ({ mapDoing: v, squadParts: v, actionIcons: v, tacticWords: v, squadPane: v, orbitTactics: v, orbitMain: v, orbitRush: v,
+  const botSwitches = v => ({ mapDoing: v, squadParts: v, actionIcons: v, sightIcons: v, shareIcons: v, voiceIcons: v, tacticWords: v, squadPane: v, orbitTactics: v, orbitMain: v, orbitRush: v,
     doorEvents: v, grenades: v, botLoot: v,
     orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false });
   const PRESETS = [
@@ -6209,7 +6211,7 @@
     // Standard: the author's own page through the alphas: everybody and all that's in the raid, with what the mods say
     // of the bots, but none of the extras (spawn points, where loot can spawn, bots' plans, the squads pane)
     { id: 'std', name: T('Standard'), says: T('Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.'),
-      patch: () => ({ hide: [], show: [], areaKinds: [], mapDoing: false, squadParts: true, actionIcons: true, tacticWords: true, squadPane: false,
+      patch: () => ({ hide: [], show: [], areaKinds: [], mapDoing: false, squadParts: true, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, tacticWords: true, squadPane: false,
         orbitMain: false, orbitRush: false, orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false,
         doorEvents: true, grenades: true, botLoot: true, botDetails: true, botDiff: true,
         loot: 'real', peek: true, worth: 0, wishOnly: false, lootArea: false, itemNames: true, lootFloats: true,
@@ -9156,7 +9158,7 @@
       requestAnimationFrame(() => { again = false; findSettings(); });
     }).observe($('panelBody'), { childList: true, subtree: true });
   }
-  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
+  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
     ['optInsideMine', 'insideMine'], ['optInsideLook', 'insideLook'], ['optPressOpen', 'pressOpen'], ['optEdge', 'edge'], ['optEdgeQuests', 'edgeQuests'], ['optEdgeExits', 'edgeExits'], ['optMyName', 'myName'], ['optRecSign', 'recSign'], ['optShots', 'shots'], ['optHealth', 'health'], ['optFeed', 'feed'], ['optPhoneLight', 'phoneLight'], ['optAwake', 'awake'], ['optLowPower', 'lowPower'], ['optSpeed', 'speed'], ['optFeedMine', 'feedMine'], ['optFeedPmc', 'feedPmc'], ['optFeedBoss', 'feedBoss'], ['optFeedAi', 'feedAi'], ['optOrbitLines', 'orbitLines'], ['optBotLoot', 'botLoot'],
     ['optPeek', 'peek'], ['optFog', 'rosterFog'], ['optRosterDoing', 'rosterDoing'], ['optRosterHp', 'rosterHp'],
     ['optRosterSlim', 'rosterSlim'], ['optHealthAll', 'healthAll'], ['optMapDoing', 'mapDoing'], ['optSquadParts', 'squadParts'], ['optOrbitNames', 'orbitNames'],
@@ -9175,6 +9177,10 @@
   const healthDeps = () => { const off = !prefs.health; $('optRosterHp').disabled = off; $('optRosterHp').closest('label').classList.toggle('unavailable', off); };
   $('optHealth').addEventListener('change', healthDeps);
   healthDeps();
+  // sightings, shared contacts and voice calls are action icons: greyed while those are off
+  const iconDeps = () => { for (const id of ['optSightIcons', 'optShareIcons', 'optVoiceIcons']) { $(id).disabled = !prefs.actionIcons; $(id).closest('label').classList.toggle('unavailable', !prefs.actionIcons); } };
+  $('optActionIcons').addEventListener('change', iconDeps);
+  iconDeps();
   // text size and map brightness
   $('optTextScale').value = prefs.textScale;
   $('optTextScale').oninput = e => { prefs.textScale = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
@@ -12682,7 +12688,7 @@
   // name and its explanation as the menu has them. Made once; brought up to date each time it's shown.
   const SIDE_SETTINGS = [
     ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
-    ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
+    ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optSightIcons', 'optShareIcons', 'optVoiceIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
     ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
     ['orbit', T('ORBIT on the map'), ['optOrbitMain', 'optOrbitRush', 'optOrbitTactics', 'optOrbitLines', 'optOrbitNames', 'optOrbitFights', 'optOrbitHear', 'optOrbitField', 'optPhobosField']],
     ['floors', T('Floors'), ['optFloorOnly', 'optFloorDim', 'optFloorGrey', 'optFloorHide', 'optOtherLoot']],
@@ -12695,7 +12701,7 @@
   // other, ticked by what they're about (as the history page's settings panel groups them), then loads again.
   const COPY_GROUPS = [
     ['markers', T('Markers and names'), ['botShape', 'meShape', 'scale', 'worldScale', 'sizeByKind', 'textScale', 'nameScale', 'doingScale', 'chaseRing', 'names', 'mapDifficulty', 'mapPersonality', 'myName', 'latin', 'health', 'healthAll']],
-    ['people', T('People and bots'), ['squadMarks', 'modTeams', 'teamNames', 'squadCols', 'mapDoing', 'actionIcons', 'tacticWords', 'squadParts', 'doorEvents']],
+    ['people', T('People and bots'), ['squadMarks', 'modTeams', 'teamNames', 'squadCols', 'mapDoing', 'actionIcons', 'sightIcons', 'shareIcons', 'voiceIcons', 'tacticWords', 'squadParts', 'doorEvents']],
     ['onMap', T('On the map'), ['shots', 'lootFloats', 'floatWorth', 'hitFlash', 'killLines', 'grenades', 'switches', 'killKeep', 'trailMs', 'minimap']],
     ['orbit', T('ORBIT on the map'), ['orbitMain', 'orbitRush', 'orbitTactics', 'orbitLines', 'orbitNames', 'orbitFights', 'orbitHear', 'orbitField', 'phobosField']],
     ['floors', T('Floors'), ['floorOnly', 'floorDim', 'floorGrey', 'floorHide', 'otherLoot']],

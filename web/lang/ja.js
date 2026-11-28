@@ -1636,5 +1636,11 @@ fumsLang({
 "picked up, can't be looted": "拾得、ルート不可",
 "Switched off": "オフにした",
 "Mods' soldiers who go about in squads (ISB, Black Division, RUAF, UNTAR, mercenaries) numbered by their squad too, as PMCs are: on their markers, by their names and in the Raid list.": "分隊で行動するMODの兵士（ISB、Black Division、RUAF、UNTAR、傭兵）もPMCと同じく分隊ごとに番号を表示：マーカー、名前の横、レイドリストに。",
-"Mod soldiers' teams": "MOD兵士のチーム"
+"Mod soldiers' teams": "MOD兵士のチーム",
+"A blue question mark over a bot when it sees someone, and again only after 5 seconds without seeing them.": "ボットが誰かを見つけたとき、その上に青い疑問符を表示します。同じ相手は5秒間見えなかった後にだけ再表示します。",
+"Sightings": "発見",
+"A purple radio over a bot that tells its squad where an enemy is, with an arrow to each teammate who takes it in.": "敵の位置を分隊に伝えたボットの上に紫色の無線機を表示し、受け取った各仲間へ矢印を引きます。",
+"Shared contacts": "共有された敵情報",
+"A gold note over a bot when one of its squad callouts plays.": "分隊への呼びかけが再生されたとき、そのボットの上に金色の音符を表示します。",
+"Voice calls": "ボイスコール"
 });
