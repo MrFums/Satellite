@@ -1264,7 +1264,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "레이드가 녹화됩니다. 누르면 다시 누를 때까지 녹화를 중지합니다.",
 "Press to open it": "눌러서 열기",
 "All info": "모든 정보",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Satellite가 보여줄 수 있는 모든 것: 모든 봇과 그 행동, 모든 전리품과 생성될 수 있는 위치, 컨테이너와 시체 속 물건, 모든 킬, 문, 스위치, 스폰 지점.",
 "Standard": "표준",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "레이드의 모든 사람과 모든 것, 부가 정보 없이: 모든 봇과 난이도, SAIN·COMET·ORBIT이 말하는 내용, 행동 아이콘과 전술 단어; 모든 전리품과 물건 속 내용; 문, 스위치, 사격, 수류탄. 스폰 지점, 전리품 생성 확률, 봇 계획은 없음.",
 "Minimal": "최소",
@@ -1643,5 +1642,12 @@ fumsLang({
 "Shared contacts": "공유된 적 정보",
 "A gold note over a bot when one of its squad callouts plays.": "분대에 외치는 음성 신호가 재생되면 그 봇 위에 금색 음표가 뜹니다.",
 "Voice calls": "음성 신호",
-"Raid recorded": "레이드 기록됨"
+"Raid recorded": "레이드 기록됨",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Satellite가 보여줄 수 있는 모든 것: 모든 봇과 그 행동, 모든 전리품과 생성될 수 있는 위치, 컨테이너와 시체 속 물건, 모든 킬, 문, 스위치.",
+"Keep bunched names apart": "몰린 이름 떨어뜨리기",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "가까이 모인 봇들의 이름을 떨어뜨려 각자의 봇으로 선을 잇습니다. 서로 가리지 않습니다. 끄면: 이름이 각 봇 아래에 그대로 있습니다.",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET은 봇이 전투에 들어가야 판단합니다: 이 시점까지 이 봇에 대한 판단은 없습니다.",
+"Its first decision, at {t}": "첫 판단: {t}",
+"Flagged by PBT: point at it for why": "PBT가 표시한 봇: 가리키면 이유가 보입니다",
+"A brief action, as it happens: a peek, a jump, a feint": "그 순간의 짧은 행동: 엿보기, 점프, 페인트"
 });

@@ -1264,7 +1264,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "レイドは記録されます。押すと、もう一度押すまで記録を停止します。",
 "Press to open it": "押して開く",
 "All info": "すべての情報",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Satellite が表示できるすべて：すべてのボットとその行動、すべてのルートと湧く可能性のある場所、コンテナや死体の中身、すべてのキル、ドア、スイッチ、スポーン地点。",
 "Standard": "標準",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "レイド内のすべての人と物、余分なものなし：すべてのボットとその難易度、SAIN・COMET・ORBIT による説明、行動アイコンと戦術ワード。すべてのルートと物の中身。ドア、スイッチ、射撃、グレネード。スポーン地点、ルート出現率、ボットの計画はなし。",
 "Minimal": "最小限",
@@ -1643,5 +1642,12 @@ fumsLang({
 "Shared contacts": "共有された敵情報",
 "A gold note over a bot when one of its squad callouts plays.": "分隊への呼びかけが再生されたとき、そのボットの上に金色の音符を表示します。",
 "Voice calls": "ボイスコール",
-"Raid recorded": "レイドを記録しました"
+"Raid recorded": "レイドを記録しました",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Satellite が表示できるすべて：すべてのボットとその行動、すべてのルートと湧く可能性のある場所、コンテナや死体の中身、すべてのキル、ドア、スイッチ。",
+"Keep bunched names apart": "密集した名前を離す",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "近くに集まったボットの名前を離して表示し、それぞれのボットへ線を引きます。名前が重なって隠れません。オフ：名前はそれぞれのボットの下に表示されます。",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET はボットが戦闘に入ってから判断します：この時点までにこのボットの判断はありません。",
+"Its first decision, at {t}": "最初の判断：{t}",
+"Flagged by PBT: point at it for why": "PBT がマークしたボット：ポインターを合わせると理由を表示",
+"A brief action, as it happens: a peek, a jump, a feint": "その瞬間の短い行動：覗き、ジャンプ、フェイント"
 });

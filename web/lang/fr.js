@@ -1276,7 +1276,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "Les raids sont enregistrés. Appuyez pour arrêter l'enregistrement, jusqu'au prochain appui.",
 "Press to open it": "Appuyez pour l'ouvrir",
 "All info": "Toutes les infos",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Tout ce que Satellite peut montrer : chaque bot et ce qu'il fait, tout le butin et où il peut apparaître, ce que contiennent conteneurs et corps, chaque élimination, les portes, les interrupteurs et les points d'apparition.",
 "Standard": "Standard",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "Tout le monde et tout le raid, sans les extras : chaque bot avec sa difficulté et ce qu'en disent SAIN, COMET et ORBIT, les icônes d'action et les mots de tactique ; tout le butin et ce que contiennent les objets ; portes, interrupteurs, tirs et grenades. Pas de points d'apparition, pas de chances d'apparition du butin, pas de plans des bots.",
 "Minimal": "Minimal",
@@ -1655,5 +1654,12 @@ fumsLang({
 "Shared contacts": "Contacts partagés",
 "A gold note over a bot when one of its squad callouts plays.": "Une note dorée au-dessus d'un bot quand l'un de ses appels à l'escouade est joué.",
 "Voice calls": "Appels vocaux",
-"Raid recorded": "Raid enregistré"
+"Raid recorded": "Raid enregistré",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Tout ce que Satellite peut montrer : chaque bot et ce qu'il fait, tout le butin et où il peut apparaître, ce que contiennent conteneurs et corps, chaque élimination, les portes et les interrupteurs.",
+"Keep bunched names apart": "Écarter les noms groupés",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "Les noms des bots proches les uns des autres sont écartés, chacun relié à son bot par un trait, pour qu'aucun n'en cache un autre. Désactivé : chaque nom reste sous son bot.",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET ne décide qu'une fois qu'un bot combat : il n'a pris aucune décision pour celui-ci à ce moment.",
+"Its first decision, at {t}": "Sa première décision, à {t}",
+"Flagged by PBT: point at it for why": "Signalé par PBT : pointez-le pour savoir pourquoi",
+"A brief action, as it happens: a peek, a jump, a feint": "Une action brève, au moment où elle a lieu : un coup d'œil, un saut, une feinte"
 });

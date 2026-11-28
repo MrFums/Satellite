@@ -1735,6 +1735,10 @@ i.mark.kDown { border: 2px dashed #ff5252; }
 i.mark.kSwitch { background: #3ddc5a; border: 1.5px solid #000; border-radius: 3px; }
 i.mark.kGoal { background: #12314d; border: 2px solid #6fbcff; border-radius: 2px; transform: rotate(45deg) scale(0.85); }
 i.mark.kGhost { background: #9fd8ff; border: 1.5px solid #000; border-radius: 7px 7px 2px 2px; opacity: 0.8; }
+.keyRow i.mark.kPbt, .keyRow i.mark.kBrief { display: grid; place-items: center; font-style: normal; font-weight: 800; line-height: 1; }
+i.mark.kPbt { background: #ffc857; border: 0; border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); color: #221a10; font-size: 10px; }
+i.mark.kBrief { width: 18px; border-radius: 3px; color: #ffd17c; font-size: 10px; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
+.keyRow > canvas { flex: none; width: 14px; height: 14px; }
 @media (max-width: 700px) {
   .win { left: 4px; right: 4px; top: 50px; bottom: 4px; }
   .behWrap { grid-template-columns: 110px 1fr; }

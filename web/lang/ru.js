@@ -1284,7 +1284,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "Рейды записываются. Нажми, чтобы остановить запись до следующего нажатия.",
 "Press to open it": "Нажми, чтобы открыть",
 "All info": "Вся информация",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Всё, что может показать Satellite: каждый бот и что он делает, весь лут и где он может появиться, что внутри контейнеров и тел, каждое убийство, двери, переключатели и точки спавна.",
 "Standard": "Стандарт",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "Все и всё в рейде, без лишнего: каждый бот со своей сложностью и тем, что о нём говорят SAIN, COMET и ORBIT, значки действий и слова тактик; весь лут и что внутри вещей; двери, переключатели, выстрелы и гранаты. Без точек спавна, без шансов спавна лута, без планов ботов.",
 "Minimal": "Минимум",
@@ -1663,5 +1662,12 @@ fumsLang({
 "Shared contacts": "Переданные контакты",
 "A gold note over a bot when one of its squad callouts plays.": "Золотая нота над ботом, когда звучит одна из его команд отряду.",
 "Voice calls": "Голосовые команды",
-"Raid recorded": "Рейд записан"
+"Raid recorded": "Рейд записан",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Всё, что может показать Satellite: каждый бот и что он делает, весь лут и где он может появиться, что внутри контейнеров и тел, каждое убийство, двери и переключатели.",
+"Keep bunched names apart": "Разводить скученные имена",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "Имена ботов, стоящих рядом, разводятся, каждое с линией к своему боту, чтобы ни одно не закрывало другое. Выключено: каждое имя остаётся под своим ботом.",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET принимает решения, только когда бот в бою: к этому моменту решений для него нет.",
+"Its first decision, at {t}": "Его первое решение, в {t}",
+"Flagged by PBT: point at it for why": "Отмечен PBT: наведите, чтобы узнать почему",
+"A brief action, as it happens: a peek, a jump, a feint": "Короткое действие в момент, когда оно происходит: выглядывание, прыжок, финт"
 });

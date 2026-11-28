@@ -1276,7 +1276,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "Las raids se graban. Pulsa para detener la grabación, hasta que se pulse de nuevo.",
 "Press to open it": "Pulsa para abrirlo",
 "All info": "Toda la info",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Todo lo que Satellite puede mostrar: cada bot y lo que hace, todo el botín y dónde puede aparecer, lo que hay en contenedores y cuerpos, cada baja, puertas, interruptores y puntos de aparición.",
 "Standard": "Estándar",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "Todos y todo en la raid, sin extras: cada bot con su dificultad y lo que dicen de él SAIN, COMET y ORBIT, iconos de acción y palabras de táctica; todo el botín y lo que hay dentro de las cosas; puertas, interruptores, disparos y granadas. Sin puntos de aparición, sin probabilidades de aparición del botín, sin planes de los bots.",
 "Minimal": "Mínimo",
@@ -1655,5 +1654,12 @@ fumsLang({
 "Shared contacts": "Contactos compartidos",
 "A gold note over a bot when one of its squad callouts plays.": "Una nota dorada sobre un bot cuando suena uno de sus avisos a la escuadra.",
 "Voice calls": "Avisos por voz",
-"Raid recorded": "Raid grabada"
+"Raid recorded": "Raid grabada",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Todo lo que Satellite puede mostrar: cada bot y lo que hace, todo el botín y dónde puede aparecer, lo que hay en contenedores y cuerpos, cada baja, puertas e interruptores.",
+"Keep bunched names apart": "Separar nombres amontonados",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "Los nombres de bots que están muy juntos se separan, cada uno con una línea hasta su bot, para que ninguno tape a otro. Desactivado: cada nombre queda bajo su propio bot.",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET solo decide cuando un bot está combatiendo: no tomó ninguna decisión para este hasta este momento.",
+"Its first decision, at {t}": "Su primera decisión, en {t}",
+"Flagged by PBT: point at it for why": "Marcado por PBT: señálalo para ver por qué",
+"A brief action, as it happens: a peek, a jump, a feint": "Una acción breve, en el momento: un vistazo, un salto, una finta"
 });

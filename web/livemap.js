@@ -342,7 +342,7 @@
   // myQuests: only quest items and places of the quests the player has started
   // (what a page starts with, the first time it's opened, is how the mod ships: the author's own page as of 1.0.0)
   const prefs = Object.assign({ follow: true, autoZoom: false, spanIn: 120, spanOut: 400, scale: 1, zoom: 0.32, map: '',
-    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, tacticWords: true, floorGrey: true, keyStates: false,
+    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, spreadNames: false, tacticWords: true, floorGrey: true, keyStates: false,
     myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
     orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5,
@@ -4118,6 +4118,11 @@
         if (fits(box, block)) place = box;
       }
       if (block.lines[0].tactic) block.top = y - r - gap - height;
+      // (Keep bunched names apart off: each stays under its own bot, as it always was, whatever it overlaps)
+      if (!prefs.spreadNames) {
+        const left = x - width / 2;
+        place = { left, right: left + width, top: block.top, bottom: block.top + height };
+      }
       tryAt(x, block.top);
       const reach = width / 2 + r + gap;
       for (let row = 0; !place && row <= 4; row++) {
@@ -6224,8 +6229,9 @@
     doorEvents: v, grenades: v, botLoot: v,
     orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false });
   const PRESETS = [
-    { id: 'all', name: T('All info'), says: T('Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.'),
-      patch: () => Object.assign(shownOnly(PRESET_ALL()), botSwitches(true), {
+    // (all but where people spawn: on every map at once, they bury it)
+    { id: 'all', name: T('All info'), says: T('Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.'),
+      patch: () => Object.assign(shownOnly(PRESET_ALL().filter(k => !k.startsWith('Layer spawn'))), botSwitches(true), {
         loot: 'both', peek: true, worth: 0, wishOnly: false, lootArea: false, itemNames: true, lootFloats: true,
         allCorpses: true, myCorpses: false, botKills: true, seenDead: true, corpseKind: true,
         myExits: false, goneExits: true, secretExits: true, switches: true, lightSwitches: true, keyStates: true,
@@ -9199,7 +9205,7 @@
       requestAnimationFrame(() => { again = false; findSettings(); });
     }).observe($('panelBody'), { childList: true, subtree: true });
   }
-  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
+  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optSpreadNames', 'spreadNames'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
     ['optInsideMine', 'insideMine'], ['optInsideLook', 'insideLook'], ['optPressOpen', 'pressOpen'], ['optEdge', 'edge'], ['optEdgeQuests', 'edgeQuests'], ['optEdgeExits', 'edgeExits'], ['optMyName', 'myName'], ['optRecSign', 'recSign'], ['optShots', 'shots'], ['optHealth', 'health'], ['optFeed', 'feed'], ['optPhoneLight', 'phoneLight'], ['optAwake', 'awake'], ['optLowPower', 'lowPower'], ['optSpeed', 'speed'], ['optFeedMine', 'feedMine'], ['optFeedPmc', 'feedPmc'], ['optFeedBoss', 'feedBoss'], ['optFeedAi', 'feedAi'], ['optOrbitLines', 'orbitLines'], ['optBotLoot', 'botLoot'],
     ['optPeek', 'peek'], ['optFog', 'rosterFog'], ['optRosterDoing', 'rosterDoing'], ['optRosterHp', 'rosterHp'],
     ['optRosterSlim', 'rosterSlim'], ['optHealthAll', 'healthAll'], ['optMapDoing', 'mapDoing'], ['optSquadParts', 'squadParts'], ['optOrbitNames', 'orbitNames'],
@@ -10508,7 +10514,9 @@
   // the screen, not metres, so a way someone went reads as the same soft band however far in or out the map is: the
   // count of the whole map is made once (again when the kinds shown or the floor change), and a picture of it for
   // each step of zoom, kept, laid on the map as it moves; the map under it is dimmed. The minimap shows it too.
-  const HEAT_PX = 4, HEAT_GAP = 6000, HEAT_JUMP = 40;
+  // (softened by HEAT_PX on the screen, and never by less than HEAT_MIN_M on the ground: zoomed right in, a way one
+  // person went is a soft glow a few metres wide, not a hard band)
+  const HEAT_PX = 7, HEAT_MIN_M = 3, HEAT_GAP = 6000, HEAT_JUMP = 40;
   // the softening, in squares, kept to a few sizes so zooming makes only a few pictures
   const HEAT_STEPS = [1, 2, 3, 4, 6, 8, 11, 16, 22, 32, 45];
   // how solid the heat is at its busiest (the map shows through everywhere)
@@ -10554,7 +10562,7 @@
     const kinds = new Set([...s.heat.keys()].filter(k => !isHidden(k) && !prefs.areaKinds.includes(k)));
     const print = [...kinds].join(',') + '|' + map.loc + '|' + (prefs.floorOnly ? floorShown.place + ':' + floorShown.n : '');
     if (!s.heatCount || s.heatCount.print !== print) s.heatCount = heatCount(s, kinds, print);
-    const hc = s.heatCount, want = HEAT_PX / Math.max(1e-3, perMetre) / hc.cell;
+    const hc = s.heatCount, want = Math.max(HEAT_PX / Math.max(1e-3, perMetre), HEAT_MIN_M) / hc.cell;
     const r = HEAT_STEPS.reduce((best, n) => Math.abs(Math.log(n / want)) < Math.abs(Math.log(best / want)) ? n : best, HEAT_STEPS[0]);
     if (hc.pics.has(r)) return hc.pics.get(r);
     // (while the map is still zooming: the nearest picture made already, so zooming stays smooth; the right one is
@@ -10621,8 +10629,8 @@
       if (v < 0.03) continue;
       const k = Math.min(255, Math.round(v * 255)) * 4, o = i * 4;
       px[o] = lut[k]; px[o + 1] = lut[k + 1]; px[o + 2] = lut[k + 2];
-      // see-through: from nothing at the very edges, rising smoothly, to at most HEAT_SEE where it's busy
-      const e = Math.min(1, (v - 0.03) / 0.5);
+      // see-through: from nothing at the very edges, rising smoothly all the way, to at most HEAT_SEE where it's busy
+      const e = Math.min(1, (v - 0.03) / 0.85);
       px[o + 3] = Math.round(255 * HEAT_SEE * e * e * (3 - 2 * e));
     }
     g.putImageData(out, 0, 0);
@@ -10666,8 +10674,13 @@
   function drawTrails(scale) {
     if (!replay || prefs.trails === false) return;
     const s = scanReplay(replay), at = replay.at, span = prefs.trailMs === 0 ? Infinity : prefs.trailMs || TRAIL_MS;
-    // (a dot every 6 px or so: round caps on a dash next to nothing)
-    const dots = [0.01, 6 * scale];
+    // (a dot every few metres on the ground, round caps on a dash next to nothing: the same dots stay put as the map
+    // zooms, every other one let go (or put back) only as the zoom halves (or doubles) the room between them, as the
+    // minefields' crosses do. The room is kept to at least 5 px.)
+    let step = 0.5;
+    while (step * zoom < 5 * scale) step *= 2;
+    // (the pattern exactly the room between: a hair off, and the dots would drift along a long track)
+    const dots = [0.01, step * zoom - 0.01];
     ctx.save();
     ctx.lineJoin = ctx.lineCap = 'round';
     for (const [id, track] of s.tracks) {
@@ -11271,17 +11284,23 @@
     actionPics.set(key, pic);
     return pic;
   }
+  // each action icon and what it says (the menu's key, and Raid history's "What the marks mean")
+  const ACTION_KEYS = [['push', T('Pushing')], ['back', T('Falling back')], ['reload', T('Reloading')],
+    ['heal', T('Healing')], ['grenade', T('Throwing a grenade')], ['cover', T('Taking cover')],
+    ['sight', T('Spotted another bot')], ['voice', T('Voice call')], ['share', T('Contact shared')]];
+  function actionIcon(kind) {
+    const icon = document.createElement('canvas'), pic = actionPic(kind, 8);
+    icon.width = icon.height = pic.c.width;
+    icon.getContext('2d').drawImage(pic.c, 0, 0);
+    return icon;
+  }
   function actionLegend() {
     const group = mk('details', 'actionLegend');
     group.appendChild(mk('summary', '', T('Action icon key')));
     const keys = mk('div');
-    for (const [kind, word] of [['push', T('Pushing')], ['back', T('Falling back')], ['reload', T('Reloading')],
-      ['heal', T('Healing')], ['grenade', T('Throwing a grenade')], ['cover', T('Taking cover')],
-      ['sight', T('Spotted another bot')], ['voice', T('Voice call')], ['share', T('Contact shared')]]) {
-      const item = mk('span'), icon = document.createElement('canvas'), pic = actionPic(kind, 8);
-      icon.width = icon.height = pic.c.width;
-      icon.getContext('2d').drawImage(pic.c, 0, 0);
-      item.append(icon, word);
+    for (const [kind, word] of ACTION_KEYS) {
+      const item = mk('span');
+      item.append(actionIcon(kind), word);
       keys.appendChild(item);
     }
     group.appendChild(keys);
@@ -12745,7 +12764,7 @@
   // in groups. Each is the menu's own control, mirrored: changed through it, so both pages keep the same, with its
   // name and its explanation as the menu has them. Made once; brought up to date each time it's shown.
   const SIDE_SETTINGS = [
-    ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
+    ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optSpreadNames', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
     ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optSightIcons', 'optShareIcons', 'optVoiceIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
     ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
     ['orbit', T('ORBIT on the map'), ['optOrbitMain', 'optOrbitRush', 'optOrbitTactics', 'optOrbitLines', 'optOrbitNames', 'optOrbitFights', 'optOrbitHear', 'optOrbitField', 'optPhobosField']],
@@ -12758,7 +12777,7 @@
   // The live map and Raid history keep their settings apart (see read); either can take groups of them from the
   // other, ticked by what they're about (as the history page's settings panel groups them), then loads again.
   const COPY_GROUPS = [
-    ['markers', T('Markers and names'), ['botShape', 'meShape', 'scale', 'worldScale', 'sizeByKind', 'textScale', 'nameScale', 'doingScale', 'chaseRing', 'names', 'mapDifficulty', 'mapPersonality', 'myName', 'latin', 'health', 'healthAll']],
+    ['markers', T('Markers and names'), ['botShape', 'meShape', 'scale', 'worldScale', 'sizeByKind', 'textScale', 'nameScale', 'doingScale', 'chaseRing', 'names', 'mapDifficulty', 'mapPersonality', 'spreadNames', 'myName', 'latin', 'health', 'healthAll']],
     ['people', T('People and bots'), ['squadMarks', 'modTeams', 'teamNames', 'squadCols', 'mapDoing', 'actionIcons', 'sightIcons', 'shareIcons', 'voiceIcons', 'tacticWords', 'squadParts', 'doorEvents']],
     ['onMap', T('On the map'), ['shots', 'lootFloats', 'floatWorth', 'hitFlash', 'killLines', 'grenades', 'switches', 'killKeep', 'trailMs', 'minimap']],
     ['orbit', T('ORBIT on the map'), ['orbitMain', 'orbitRush', 'orbitTactics', 'orbitLines', 'orbitNames', 'orbitFights', 'orbitHear', 'orbitField', 'phobosField']],
@@ -13665,7 +13684,17 @@
         }
         details.appendChild(list);
       }
-      if (details.childElementCount === 1) sideNone(details, T('No decision details recorded.'));
+      if (details.childElementCount === 1) {
+        // (none by this moment: COMET only decides once a bot is in a fight; its first, later on, a press away)
+        const next = got.choices.find(e => e.t > at);
+        sideNone(details, next ? T('COMET decides only once a bot is fighting: it made no decision for this one by this moment.') : T('No decision details recorded.'));
+        if (next) {
+          const go = mk('button', 'linkBtn', T('Its first decision, at {t}', { t: clockText(next.t) }));
+          go.type = 'button';
+          go.onclick = () => { seekReplay(next.t); replayShown = ''; showReplay(); whyPrint = ''; };
+          details.appendChild(go);
+        }
+      }
     };
     details.ontoggle = fill;
     details.open = detailsOpen;
@@ -14150,7 +14179,7 @@
     if (home.firstChild !== hpLegend) home.prepend(hpLegend);
     const box = $('hpLegendBody');
     const here = live.filter(m => m.dyn && m.c !== 'Corpse' && m.c !== 'BTR' && m.c !== 'Airdrop');
-    const print = here.map(m => m.id + (m.g || '')).join(',');
+    const print = here.map(m => m.id + (m.g || '')).join(',') + '|' + [prefs.actionIcons, prefs.sightIcons, prefs.shareIcons, prefs.voiceIcons].join();
     if (print === keyPrint) return;
     keyPrint = print;
     box.textContent = '';
@@ -14159,6 +14188,19 @@
       ['kSwitch', T('Switch (green: on)')], ['kGoal', T('ORBIT squad objective')], ['kGhost', T('Parked by ORBIT as a ghost')]]) {
       const row = mk('div', 'keyRow');
       row.append(mk('i', 'mark ' + cls), mk('span', '', label));
+      box.appendChild(row);
+    }
+    // over a bot: PBT's mark, a brief action as it happens, and the action icons (as the switches for them are on)
+    const over = [['kPbt', T('Flagged by PBT: point at it for why')], ['kBrief', T('A brief action, as it happens: a peek, a jump, a feint')]];
+    for (const [cls, label] of over) {
+      const row = mk('div', 'keyRow');
+      row.append(mk('i', 'mark ' + cls, cls === 'kPbt' ? '!' : 'Aa'), mk('span', '', label));
+      box.appendChild(row);
+    }
+    if (prefs.actionIcons !== false) for (const [kind, label] of ACTION_KEYS) {
+      if (kind === 'sight' && prefs.sightIcons === false || kind === 'share' && prefs.shareIcons === false || kind === 'voice' && prefs.voiceIcons === false) continue;
+      const row = mk('div', 'keyRow');
+      row.append(actionIcon(kind), mk('span', '', label));
       box.appendChild(row);
     }
   }

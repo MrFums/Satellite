@@ -447,6 +447,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
           <option value="none">None</option><option value="pmc">PMCs only</option><option value="other">Non-PMC bots only</option><option value="all">All bots</option></select></label>
         <label class="row"><input type="checkbox" id="optMapDifficulty"><span>Difficulty under bots</span></label>
         <label class="row"><input type="checkbox" id="optMapPersonality"><span>SAIN personality under bots</span></label>
+        <label class="row" title="Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot."><input type="checkbox" id="optSpreadNames"><span>Keep bunched names apart</span></label>
         <label class="row" title="Your name under your own marker. It shows by itself while friends are in the raid with you; this shows it always."><input type="checkbox" id="optMyName"><span>Always show my name</span></label>
         <label class="row" title="Names written in Cyrillic (scavs, bosses) are shown in Latin letters; the bosses by the names players know them by (Kollontay, Reshala)."><input type="checkbox" id="optLatin"><span>Names in English letters</span></label>
       </details>

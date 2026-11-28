@@ -1264,7 +1264,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "战局会被录制。点击停止录制，直到再次点击。",
 "Press to open it": "点击打开",
 "All info": "全部信息",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Satellite 能显示的一切：每个人机及其行为、所有物资及其可能刷新的位置、容器和尸体里的东西、每次击杀、门、开关和出生点。",
 "Standard": "标准",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "战局中的所有人和所有东西，不含额外内容：每个人机及其难度，以及 SAIN、COMET 和 ORBIT 对它的说明、行动图标和战术词；所有物资及物品里的东西；门、开关、射击和手雷。不含出生点、物资刷新概率和人机计划。",
 "Minimal": "精简",
@@ -1643,5 +1642,12 @@ fumsLang({
 "Shared contacts": "共享敌情",
 "A gold note over a bot when one of its squad callouts plays.": "机器人向小队喊话时，在其上方显示金色音符。",
 "Voice calls": "语音呼叫",
-"Raid recorded": "战局已录制"
+"Raid recorded": "战局已录制",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Satellite 能显示的一切：每个人机及其行为、所有物资及其可能刷新的位置、容器和尸体里的东西、每次击杀、门和开关。",
+"Keep bunched names apart": "分开挤在一起的名字",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "挤在一起的人机名字会被分开，并各用一条线连回自己的人机，互不遮挡。关闭：每个名字都留在自己的人机下方。",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET 只在人机交战时做决定：到此刻为止它没有为这个人机做任何决定。",
+"Its first decision, at {t}": "它的第一个决定，在 {t}",
+"Flagged by PBT: point at it for why": "被 PBT 标记：指向它可查看原因",
+"A brief action, as it happens: a peek, a jump, a feint": "当下的短暂动作：探头、跳跃、佯攻"
 });

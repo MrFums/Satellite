@@ -1284,7 +1284,6 @@ fumsLang({
 "Raids are recorded. Press to stop recording, until pressed again.": "Rajdy są nagrywane. Naciśnij, by zatrzymać nagrywanie, aż do ponownego naciśnięcia.",
 "Press to open it": "Naciśnij, by otworzyć",
 "All info": "Wszystkie informacje",
-"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors, switches and spawn points.": "Wszystko, co Satellite może pokazać: każdy bot i co robi, cały łup i gdzie może się pojawić, co jest w pojemnikach i ciałach, każde zabójstwo, drzwi, przełączniki i punkty odrodzenia.",
 "Standard": "Standard",
 "Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.": "Wszyscy i wszystko w rajdzie, bez dodatków: każdy bot z poziomem trudności i tym, co mówią o nim SAIN, COMET i ORBIT, ikony działań i słowa taktyk; cały łup i co jest w środku; drzwi, przełączniki, strzały i granaty. Bez punktów odrodzenia, bez szans pojawienia się łupu, bez planów botów.",
 "Minimal": "Minimum",
@@ -1663,5 +1662,12 @@ fumsLang({
 "Shared contacts": "Przekazane kontakty",
 "A gold note over a bot when one of its squad callouts plays.": "Złota nuta nad botem, gdy odtwarzany jest jeden z jego komunikatów do oddziału.",
 "Voice calls": "Komunikaty głosowe",
-"Raid recorded": "Rajd nagrany"
+"Raid recorded": "Rajd nagrany",
+"Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.": "Wszystko, co Satellite może pokazać: każdy bot i co robi, cały łup i gdzie może się pojawić, co jest w pojemnikach i ciałach, każde zabójstwo, drzwi i przełączniki.",
+"Keep bunched names apart": "Rozsuwaj stłoczone nazwy",
+"Names of bots standing close together are moved apart, each with a line back to its bot, so none hides another. Off: each name stays under its own bot.": "Nazwy botów stojących blisko siebie są rozsuwane, każda z linią do swojego bota, żeby żadna nie zasłaniała innej. Wyłączone: każda nazwa zostaje pod swoim botem.",
+"COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET decyduje dopiero, gdy bot walczy: do tej chwili nie podjął dla niego żadnej decyzji.",
+"Its first decision, at {t}": "Jego pierwsza decyzja, o {t}",
+"Flagged by PBT: point at it for why": "Oznaczony przez PBT: wskaż go, by zobaczyć dlaczego",
+"A brief action, as it happens: a peek, a jump, a feint": "Krótka akcja, w chwili gdy się dzieje: wychylenie, skok, zmyłka"
 });
