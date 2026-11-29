@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0
+
+For SPT 5.0. (Satellite 1.x is for SPT 4.1.)
+
+- Works with SPT 5.0's game, which is IL2CPP with BepInEx 6: the plugin is rebuilt for it, and the server mod for SPT 5.0's server.
+- No maps yet: 1.x's were taken in SPT 4.1's game (Tarkov 0.16.9), and SPT 5.0's is Tarkov 1.3.5. Each is taken again in SPT 5.0.
+- Icebreaker and Terminal are the game's own maps now, and Labs has a dark version of its own (`laboratory_dark`).
+- The keys that open the map (Left Alt + M, Left Alt + H) are read from Windows, and only while the game's window is in front.
+- With Better Flea, prices come from Better Flea for SPT 5.0.
+- Some quests in SPT 5.0 have no name in the game's data: the page shows their id.
+
+
 ## 1.1.0
 
 - Why (a replay's Bots tab, while a bot is followed): who's in control of it (COMET in a fight, ORBIT, asleep as ORBIT's ghost, getting unstuck), ORBIT's goal and why it's leaving the raid, COMET's move with every option it weighed (each one's score, and why it could or couldn't), what else COMET has it doing (medical, reloads, searching, its squad's plan), and its moves before, each pressed to go there. A line over the replay's bar, by the followed bot's name, says COMET's move now and why. COMET's decisions are recorded with each raid for this (`history.comet`, on): what the Why panel shows, a few percent of a raid's size. `history.cometDebug` records all of what COMET says.

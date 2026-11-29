@@ -1,6 +1,6 @@
 # Satellite
 
-A live map of your raid in the browser, for SPT 4.1. Use it on a second monitor, a tablet or a phone.
+A live map of your raid in the browser, for SPT 5.0 (for SPT 4.1, use Satellite 1.x). Use it on a second monitor, a tablet or a phone.
 
 ![Satellite in a raid](examples/IngameExample.webp)
 
@@ -80,7 +80,7 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
   page. Made on first start. Updates don't overwrite it. Restart the server after a change.
   The map's own `[Client Request]` lines are left out of the server window (other requests are logged as SPT always
   does); `"server": { "quietLogs": false }` in it brings them back.
-- F12 > Fums-Satellite: the key that opens the map, and how often it updates.
+- `BepInEx/config/com.fums.satellite.cfg` (F12 > Fums-Satellite, where SPT 5.0's F12 menu works): the key that opens the map, and how often it updates.
 
 ## COMET replay diagnostics
 
@@ -94,7 +94,7 @@ For a full capture, enable **Extended replay data** in COMET and set `history.co
 .\build.ps1 -SPTPath D:\SPT
 ```
 
-Needs the .NET 10 SDK and an SPT 4.1 folder. Add `-Recording` for raid history, replays and the Why panel (the 1.1.0
+Needs the .NET 10 SDK and an SPT 5.0 folder whose game has been started once (BepInEx makes `BepInEx/interop` then). Add `-Recording` for raid history, replays and the Why panel (the 1.1.0
 betas are built with it), and `-NoInstall` to only build and zip. Pull requests for 1.1.0 go to `release/1.1.0-alpha`.
 
 ## Credits

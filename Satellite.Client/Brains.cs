@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using EFT;
 using UnityEngine;
 
@@ -386,7 +388,7 @@ namespace Satellite.Client
 
         // Grenade suppression (S10: "Grenade suppression - throw" or "- hold angle") and a siege (S11: "Siege - watch
         // exit"), as a squad tactic like the rest: on from when it's picked ("selected") until it's let go
-        private static void Tactic(Newtonsoft.Json.Linq.JObject said, string profileId, string feature, float when)
+        private static void Tactic(JsonObject said, string profileId, string feature, float when)
         {
             var stage = Word(said, "stage");
             var decision = Word(said, "decision");
@@ -468,44 +470,44 @@ namespace Satellite.Client
             }
         }
 
-        private static string Word(Newtonsoft.Json.Linq.JToken from, string name)
+        // (SPT 5.0: read with .NET's System.Text.Json; the game's Newtonsoft is IL2CPP code now)
+        private static string Word(JsonNode from, string name)
         {
-            var value = from != null && from.Type == Newtonsoft.Json.Linq.JTokenType.Object ? from[name] : null;
-            return value != null && value.Type == Newtonsoft.Json.Linq.JTokenType.String ? (string)value : "";
+            var value = from is JsonObject o ? o[name] : null;
+            return value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : "";
         }
 
-        private static bool Flag(Newtonsoft.Json.Linq.JToken from, string name)
+        private static bool Flag(JsonNode from, string name)
         {
-            var value = from != null && from.Type == Newtonsoft.Json.Linq.JTokenType.Object ? from[name] : null;
-            return value != null && value.Type == Newtonsoft.Json.Linq.JTokenType.Boolean && (bool)value;
+            var value = from is JsonObject o ? o[name] : null;
+            return value is JsonValue v && v.GetValueKind() == JsonValueKind.True;
         }
 
-        private static bool Amount(Newtonsoft.Json.Linq.JToken from, string name, out float amount)
+        private static bool Amount(JsonNode from, string name, out float amount)
         {
             amount = 0f;
-            var value = from != null && from.Type == Newtonsoft.Json.Linq.JTokenType.Object ? from[name] : null;
-            if (value == null || (value.Type != Newtonsoft.Json.Linq.JTokenType.Float && value.Type != Newtonsoft.Json.Linq.JTokenType.Integer))
+            var value = from is JsonObject o ? o[name] : null;
+            if (!(value is JsonValue v) || v.GetValueKind() != JsonValueKind.Number)
             {
                 return false;
             }
 
-            amount = (float)value;
+            amount = (float)v.GetValue<double>();
             return !float.IsNaN(amount) && !float.IsInfinity(amount);
         }
 
-        private static Newtonsoft.Json.Linq.JToken Part(Newtonsoft.Json.Linq.JToken from, string name)
+        private static JsonNode Part(JsonNode from, string name)
         {
-            var value = from[name];
-            return value != null && value.Type == Newtonsoft.Json.Linq.JTokenType.Object ? value : null;
+            return from is JsonObject o && o[name] is JsonObject value ? value : null;
         }
+
+        private static readonly JsonDocumentOptions Deep = new JsonDocumentOptions { MaxDepth = 64 };
 
         private static void Read(string json)
         {
-            Newtonsoft.Json.Linq.JObject said;
-            using (var text = new System.IO.StringReader(json))
-            using (var reader = new Newtonsoft.Json.JsonTextReader(text) { DateParseHandling = Newtonsoft.Json.DateParseHandling.None, MaxDepth = 64 })
+            if (!(JsonNode.Parse(json, null, Deep) is JsonObject said))
             {
-                said = Newtonsoft.Json.Linq.JObject.Load(reader);
+                return;
             }
 
             var profileId = Word(said, "profileId");
@@ -577,22 +579,22 @@ namespace Satellite.Client
             Told(said, profileId, squad, when);
         }
 
-        private static string AssaultReason(Newtonsoft.Json.Linq.JToken storm)
+        private static string AssaultReason(JsonNode storm)
         {
             if (storm == null || Word(storm, "reason") != "storm-weak-enemy")
             {
                 return null;
             }
 
-            if (storm["evidence"] is Newtonsoft.Json.Linq.JArray evidence)
+            if (storm["evidence"] is JsonArray evidence)
             {
                 // A storm can have several contributing clues. Prefer a specific, recorded observation.
                 bool hurt = false, alone = false;
                 string busy = null;
                 foreach (var clue in evidence)
                 {
-                    if (clue.Type != Newtonsoft.Json.Linq.JTokenType.String) continue;
-                    switch ((string)clue)
+                    if (!(clue is JsonValue said) || said.GetValueKind() != JsonValueKind.String) continue;
+                    switch (said.GetValue<string>())
                     {
                         case "badly hurt": case "dying": hurt = true; break;
                         case "alone": alone = true; break;
@@ -611,7 +613,7 @@ namespace Satellite.Client
             return "vulnerable";
         }
 
-        private static void Told(Newtonsoft.Json.Linq.JObject said, string profileId, Squad squad, float when)
+        private static void Told(JsonObject said, string profileId, Squad squad, float when)
         {
             squad.Key = squad.Feature + "|" + squad.State + "|" + squad.Applied + "|" + squad.Role + "|" + squad.Sub + "|" + squad.Plan + "|" + squad.Fire + "|" + squad.AssaultReason;
             Squads.TryGetValue(profileId, out var before);
@@ -631,7 +633,7 @@ namespace Satellite.Client
         // it's picked up (completed, unavailable).
         private static readonly System.Collections.Generic.Dictionary<string, string> MagStages = new System.Collections.Generic.Dictionary<string, string>();
 
-        private static void Magazine(Newtonsoft.Json.Linq.JObject said, string profileId)
+        private static void Magazine(JsonObject said, string profileId)
         {
             var mag = Part(said, "magazineRecovery");
             var stage = Word(said, "stage");
@@ -969,8 +971,9 @@ namespace Satellite.Client
                     }
                 }
 
-                var last = bot != null && bot.Brain != null ? Hooks.Get(bot.Brain, "LastDecision") : null;
-                return last != null ? last.ToString() : null;
+                // (SPT 5.0: an IL2CPP Nullable, which is always there: whether it holds a decision is HasValue)
+                var last = bot != null && bot.Brain != null ? bot.Brain.LastDecision : null;
+                return last != null && last.HasValue ? last.Value.ToString() : null;
             }
             catch (Exception)
             {

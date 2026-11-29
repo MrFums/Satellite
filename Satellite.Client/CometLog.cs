@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Satellite.Shared;
 using UnityEngine;
 
 namespace Satellite.Client
@@ -229,7 +231,7 @@ namespace Satellite.Client
         private static void Send(List<string> lines, string raid, float began, bool full, int from)
         {
             var to = new StringBuilder(64 * 1024);
-            to.Append("{\"rid\":").Append(JsonConvert.ToString(raid)).Append(",\"ev\":[");
+            to.Append("{\"rid\":").Append(Json.Quote(raid)).Append(",\"ev\":[");
             var first = true;
             var i = from;
             for (; i < lines.Count && to.Length < MostMessage; i++)
@@ -338,44 +340,49 @@ namespace Satellite.Client
 
             if (trace != null && !ActionSamples.NeedsSample(raid, Peek(json, "profileId"), feature, json)) return null;
 
-            JObject said;
+            JsonObject said;
             try
             {
-                said = JObject.Parse(json);
+                said = JsonNode.Parse(json) as JsonObject;
             }
             catch (JsonException)
             {
                 return null;
             }
 
-            JObject action = null;
+            if (said == null)
+            {
+                return null;
+            }
+
+            JsonObject action = null;
             if (trace != null)
             {
                 try
                 {
                     action = ActionSamples.Changed(Word(said, "profileId"), feature, trace, said);
                 }
-                catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is ArgumentException || ex is OverflowException)
+                catch (Exception ex) when (ex is FormatException || ex is InvalidOperationException || ex is InvalidCastException || ex is ArgumentException || ex is OverflowException)
                 {
                     // A differently shaped trace from another COMET version must not discard the rest of the batch.
                     return null;
                 }
                 if (action == null) return null;
             }
-            var realtime = said.Value<double?>("realtime");
+            var realtime = said["realtime"] is JsonValue clock && clock.GetValueKind() == JsonValueKind.Number ? clock.GetValue<double>() : (double?)null;
             var t = realtime.HasValue ? Math.Max(0L, (long)((realtime.Value - began) * 1000.0)) : 0L;
-            var head = "{\"t\":" + t + ",\"p\":" + JsonConvert.ToString(Word(said, "profileId")) + ",\"f\":" + JsonConvert.ToString(Word(said, "feature"))
-                + ",\"s\":" + JsonConvert.ToString(Word(said, "stage")) + ",\"d\":";
+            var head = "{\"t\":" + t + ",\"p\":" + Json.Quote(Word(said, "profileId")) + ",\"f\":" + Json.Quote(Word(said, "feature"))
+                + ",\"s\":" + Json.Quote(Word(said, "stage")) + ",\"d\":";
             if (full)
             {
                 return head + json + "}";
             }
 
-            if (action != null) return head + action.ToString(Formatting.None) + "}";
+            if (action != null) return head + action.ToJsonString(Plain) + "}";
             if (feature == "E04")
             {
                 // (only a move that went well or badly: most come to nothing either way)
-                var result = said["tacticalOutcome"]?["result"]?.ToString();
+                var result = Child(said, "tacticalOutcome", "result");
                 if (result == null || result == "pending" || result == "neutral")
                 {
                     return null;
@@ -390,8 +397,8 @@ namespace Satellite.Client
                     _controlRaid = raid;
                 }
 
-                var owner = said["controlJournal"]?["owner"]?.ToString() ?? "";
-                var layer = said["controlJournal"]?["layer"]?.ToString() ?? "";
+                var owner = Child(said, "controlJournal", "owner") ?? "";
+                var layer = Child(said, "controlJournal", "layer") ?? "";
                 var who = Word(said, "profileId");
                 if (Control.TryGetValue(who, out var was) && was == owner + "|" + layer)
                 {
@@ -399,29 +406,29 @@ namespace Satellite.Client
                 }
 
                 Control[who] = owner + "|" + layer;
-                return head + "{\"feature\":\"T04\",\"stage\":\"evaluated\",\"controlJournal\":{\"owner\":" + JsonConvert.ToString(owner)
-                    + ",\"layer\":" + JsonConvert.ToString(layer) + "}}}";
+                return head + "{\"feature\":\"T04\",\"stage\":\"evaluated\",\"controlJournal\":{\"owner\":" + Json.Quote(owner)
+                    + ",\"layer\":" + Json.Quote(layer) + "}}}";
             }
 
-            return head + Kept(feature, stage, said).ToString(Formatting.None) + "}";
+            return head + Kept(feature, stage, said).ToJsonString(Plain) + "}";
         }
 
         // Of a decision, only what the replay's Why tab shows (all the rest is COMET's own working: 20 times the size)
-        private static JObject Kept(string feature, string stage, JObject said)
+        private static JsonObject Kept(string feature, string stage, JsonObject said)
         {
-            var kept = new JObject { ["feature"] = feature, ["stage"] = stage };
+            var kept = new JsonObject { ["feature"] = feature, ["stage"] = stage };
             Copy(said, kept, "decision", "reason");
             if (feature[0] == 'A')
             {
                 // its options as weighed, once (when chosen; begun and let go say only what and why)
-                if (stage == "selected" && said["candidates"] is JArray options && options.Count > 0)
+                if (stage == "selected" && said["candidates"] is JsonArray options && options.Count > 0)
                 {
-                    var list = new JArray();
+                    var list = new JsonArray();
                     foreach (var option in options)
                     {
-                        if (option is JObject one)
+                        if (option is JsonObject one)
                         {
-                            var each = new JObject();
+                            var each = new JsonObject();
                             Copy(one, each, "decision", "score", "eligible", "reason");
                             list.Add(each);
                         }
@@ -431,24 +438,24 @@ namespace Satellite.Client
                 }
 
                 // (a worse option picked on purpose, as its personality allows: which was best)
-                var mistake = said["mixing"]?["mistake"] as JObject;
-                if (stage == "selected" && mistake != null && mistake.Value<string>("state") == "mistake-selected")
+                var mistake = said["mixing"] is JsonObject mixing ? mixing["mistake"] as JsonObject : null;
+                if (stage == "selected" && mistake != null && Child(mistake, "state") == "mistake-selected")
                 {
-                    var why = new JObject();
+                    var why = new JsonObject();
                     Copy(mistake, why, "state", "best");
-                    kept["mixing"] = new JObject { ["mistake"] = why };
+                    kept["mixing"] = new JsonObject { ["mistake"] = why };
                 }
             }
             else if (feature[0] == 'S')
             {
                 // its squad's plan: how far along it is
-                foreach (var part in said.Properties())
+                foreach (var part in said)
                 {
-                    if (part.Value is JObject plan && (plan["state"] != null || plan["execution"] != null))
+                    if (part.Value is JsonObject plan && (plan["state"] != null || plan["execution"] != null))
                     {
-                        var each = new JObject();
+                        var each = new JsonObject();
                         Copy(plan, each, "state", "execution");
-                        kept[part.Name] = each;
+                        kept[part.Key] = each;
                     }
                 }
             }
@@ -464,9 +471,9 @@ namespace Satellite.Client
                     case "E04": part = "tacticalOutcome"; fields = new[] { "action", "result" }; break;
                 }
 
-                if (part != null && said[part] is JObject from)
+                if (part != null && said[part] is JsonObject from)
                 {
-                    var each = new JObject();
+                    var each = new JsonObject();
                     Copy(from, each, fields);
                     kept[part] = each;
                 }
@@ -476,26 +483,50 @@ namespace Satellite.Client
         }
 
         // the fields named that it has, and that say something (nothing, "" and false left out; a score of 0 kept)
-        private static void Copy(JObject from, JObject to, params string[] names)
+        private static void Copy(JsonObject from, JsonObject to, params string[] names)
         {
             foreach (var name in names)
             {
                 var v = from[name];
-                if (v == null || v.Type == JTokenType.Null || v.Type == JTokenType.String && ((string)v).Length == 0 || v.Type == JTokenType.Boolean && !(bool)v)
+                var kind = v?.GetValueKind() ?? JsonValueKind.Null;
+                if (kind == JsonValueKind.Null || kind == JsonValueKind.False
+                    || kind == JsonValueKind.String && v.GetValue<string>().Length == 0)
                 {
                     continue;
                 }
 
-                to[name] = v.Type == JTokenType.Float ? new JValue(Math.Round((double)v, 2)) : v.DeepClone();
+                // (a number with a point in it, to two places, as Newtonsoft's Float was; a node has one parent, so
+                // the rest are copies)
+                to[name] = kind == JsonValueKind.Number && IsFraction(v) ? JsonValue.Create(Math.Round(v.GetValue<double>(), 2)) : v.DeepClone();
             }
         }
 
-        // a text field of it, without tabs or line ends (the server writes these as columns)
-        private static string Word(JObject said, string name)
+        private static bool IsFraction(JsonNode number)
         {
-            var value = said[name] as JValue;
-            var text = value != null && value.Type == JTokenType.String ? (string)value : "";
+            var text = number.ToJsonString();
+            return text.IndexOf('.') >= 0 || text.IndexOf('e') >= 0 || text.IndexOf('E') >= 0;
+        }
+
+        // a text field of it, without tabs or line ends (the server writes these as columns)
+        private static string Word(JsonObject said, string name)
+        {
+            var text = said[name] is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : "";
             return (text.Length > 64 ? text.Substring(0, 64) : text).Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
         }
+
+        // a part's own part, as text (what Newtonsoft's said[a]?[b]?.ToString() gave): null when there's none
+        private static string Child(JsonObject said, string part, string name = null)
+        {
+            var node = said?[part];
+            if (name != null)
+            {
+                node = node is JsonObject inner ? inner[name] : null;
+            }
+
+            return node == null ? null : node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : node.ToJsonString();
+        }
+
+        // written as Newtonsoft wrote it: only what JSON must escape is escaped (not accents, quotes or <, > and &)
+        private static readonly JsonSerializerOptions Plain = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     }
 }

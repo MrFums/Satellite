@@ -37,8 +37,18 @@ public partial class LiveMapRoute
         ["65b8d6f5cdde2479cb2a3125"] = "Sandbox_high",
         ["5704e554d2720bac5b8b456e"] = "Shoreline",
         ["5714dc692459777137212e12"] = "TarkovStreets",
-        ["5704e3c2d2720bac5b8b4567"] = "Woods"
+        ["5704e3c2d2720bac5b8b4567"] = "Woods",
+        // the game's own since 1.x (SPT 5.0): add-ons on 4.1, or new
+        ["69af492a4819ea4ba10a69c5"] = "Icebreaker",
+        ["65cc8f81a9aac3e77d0cfd3e"] = "Terminal",
+        ["6a294a5b5eb5f9a1700417b7"] = "laboratory_dark",
+        ["68236e8153654e8c1200798a"] = "Sandbox_start"
     };
+
+    // A quest's name in its own text (5.0 quests carry it, as {"en":{"<id> name":...}}), for one the locales don't name:
+    // SPT 4.1's QuestName is gone
+    private static string? OwnName(Quest quest) =>
+        quest.Localization?.GetValueOrDefault("en")?.GetValueOrDefault(quest.Id + " name") is { Length: > 0 } name ? name : null;
 
     // The location a quest is on, by the name the plugin and the page know it by. The game's own are listed above; a
     // location a mod adds is known once it's been captured (its meta.json has the game's id for it, "lid").
@@ -328,7 +338,7 @@ public partial class LiveMapRoute
             var started = new JsonObject
             {
                 ["id"] = quest.Id.ToString(),
-                ["name"] = text(quest.Id + " name") is { Length: > 0 } name ? name : quest.QuestName ?? quest.Id.ToString(),
+                ["name"] = text(quest.Id + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? quest.Id.ToString(),
                 ["trader"] = text(quest.TraderId + " Nickname"),
                 ["goals"] = goals
             };
@@ -400,7 +410,7 @@ public partial class LiveMapRoute
                         {
                             if (!_questZones.ContainsKey(zone))
                             {
-                                _questZones[zone] = Text(questId + " name") is { Length: > 0 } name ? name : quest.QuestName ?? "";
+                                _questZones[zone] = Text(questId + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? "";
                             }
                         }
                     }

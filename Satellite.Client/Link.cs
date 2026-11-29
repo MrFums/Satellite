@@ -1,8 +1,10 @@
 using System;
 using System.IO;
-using System.Security.Authentication;
-using SPT.Common.Http;
-using WebSocketSharp;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using SPTushonka.Common.Http;
 
 namespace Satellite.Client
 {
@@ -10,16 +12,23 @@ namespace Satellite.Client
     // and not a request of its own: SPT logs one line for the link, where it logs one for every POST. Each message is
     // answered in turn, as its POST would have been; an empty answer is a report the server didn't take. Until the
     // link is open (the first moments, a server restarting, or a server without links), Plugin.Post sends by POST.
+    //
+    // SPT 5.0: .NET's own ClientWebSocket. (4.1 used the game's websocket-sharp, which is IL2CPP code in the 5.0 game
+    // and no use from here.) It answers on threads of its own, as websocket-sharp did.
     internal sealed class Link
     {
         // tried again after this, doubled after each failure up to the most
         private const float FirstWait = 2f;
         private const float MostWait = 60f;
 
+        // the most an answer may be (the server's are a few hundred bytes)
+        private const int MostAnswer = 1 << 20;
+
         private readonly string _route;
         private readonly object _lock = new object();
-        private WebSocket _socket;
-        private bool _connecting;
+        private readonly SemaphoreSlim _sendOne = new SemaphoreSlim(1, 1);
+        private ClientWebSocket _socket;
+        private volatile bool _connecting;
         private float _wait;
         private float _retryIn;
         private Action<bool, string> _waiting;
@@ -40,11 +49,11 @@ namespace Satellite.Client
             get
             {
                 var socket = _socket;
-                return socket != null && !_connecting && socket.ReadyState == WebSocketState.Open;
+                return socket != null && !_connecting && socket.State == WebSocketState.Open;
             }
         }
 
-        // From Update: opens the link when it's shut and the wait is over. Never waits itself.
+        // From the plugin's frame: opens the link when it's shut and the wait is over. Never waits itself.
         internal void Tick(float delta)
         {
             if (_connecting || Open)
@@ -81,57 +90,80 @@ namespace Satellite.Client
             var address = (secure ? "wss://" + host.Substring(8) : host.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "ws://" + host.Substring(7) : host)
                 .TrimEnd('/') + "/satellite/api/link/" + _route;
 
-            WebSocket socket;
+            ClientWebSocket socket;
             try
             {
-                socket = new WebSocket(address);
-                // its own log only: nothing written for a server that's restarting or has no links
-                socket.Log.Level = LogLevel.Fatal;
-                socket.Log.Output = (data, file) => { };
-                if (secure)
-                {
-                    // for this link alone: the server's own certificate, as the game's connection takes it
-                    socket.SslConfiguration.ServerCertificateValidationCallback = (sender, certificate, chain, errors) => true;
-                    socket.SslConfiguration.EnabledSslProtocols = SslProtocols.Tls12;
-                }
-
-                socket.SetCookie(new WebSocketSharp.Net.Cookie("PHPSESSID", RequestHandler.SessionId));
-                socket.OnOpen += (sender, e) =>
-                {
-                    _connecting = false;
-                    _wait = FirstWait;
-                    _misses = 0;
-                };
-                socket.OnMessage += (sender, e) => Answered(true, e.Data);
-                socket.OnClose += (sender, e) =>
-                {
-                    _why = "closed " + e.Code + (string.IsNullOrEmpty(e.Reason) ? "" : ": " + e.Reason);
-                    Shut(socket);
-                };
-                socket.OnError += (sender, e) =>
-                {
-                    _why = e.Message;
-                    Shut(socket);
-                };
+                socket = new ClientWebSocket();
+                // for this link alone: the server's own certificate, as the game's connection takes it
+                socket.Options.RemoteCertificateValidationCallback = (sender, certificate, chain, errors) => true;
+                socket.Options.SetRequestHeader("Cookie", "PHPSESSID=" + RequestHandler.SessionId);
+                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
             }
-            catch (Exception)
+            catch (Exception e)
             {
+                _why = e.Message;
+                _misses++;
                 return;
             }
 
             _socket = socket;
             _connecting = true;
-            try
+            Task.Run(async () =>
             {
-                socket.ConnectAsync();
-            }
-            catch (Exception)
-            {
+                try
+                {
+                    using (var opening = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                    {
+                        await socket.ConnectAsync(new Uri(address), opening.Token).ConfigureAwait(false);
+                    }
+
+                    _connecting = false;
+                    _wait = FirstWait;
+                    _misses = 0;
+                    await Listen(socket).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    _why = e.InnerException?.Message ?? e.Message;
+                }
+
                 Shut(socket);
+            });
+        }
+
+        // the server's answers, one message each, until the link closes
+        private async Task Listen(ClientWebSocket socket)
+        {
+            var buffer = new byte[16 * 1024];
+            var message = new MemoryStream();
+            while (socket.State == WebSocketState.Open)
+            {
+                var got = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None).ConfigureAwait(false);
+                if (got.MessageType == WebSocketMessageType.Close)
+                {
+                    _why = "closed " + (int?)got.CloseStatus + (string.IsNullOrEmpty(got.CloseStatusDescription) ? "" : ": " + got.CloseStatusDescription);
+                    return;
+                }
+
+                message.Write(buffer, 0, got.Count);
+                if (message.Length > MostAnswer)
+                {
+                    _why = "an answer too long";
+                    return;
+                }
+
+                if (!got.EndOfMessage)
+                {
+                    continue;
+                }
+
+                var answer = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
+                message.SetLength(0);
+                Answered(true, answer);
             }
         }
 
-        private void Shut(WebSocket socket)
+        private void Shut(ClientWebSocket socket)
         {
             if (socket != _socket)
             {
@@ -148,7 +180,8 @@ namespace Satellite.Client
             Answered(false, null);
             try
             {
-                socket.CloseAsync();
+                socket.Abort();
+                socket.Dispose();
             }
             catch (Exception)
             {
@@ -194,20 +227,27 @@ namespace Satellite.Client
                 _waiting = done;
             }
 
-            try
+            // (the bytes are the caller's kept buffer, in use until the answer comes: sent as they are, no copy)
+            // (one send at a time on a socket: an answer can come back before its send has quite finished, and the
+            // next report must wait for it)
+            Task.Run(async () =>
             {
-                socket.SendAsync(new MemoryStream(bytes, 0, count, false), count, sent =>
+                await _sendOne.WaitAsync().ConfigureAwait(false);
+                try
                 {
-                    if (!sent)
-                    {
-                        Shut(socket);
-                    }
-                });
-            }
-            catch (Exception)
-            {
-                Shut(socket);
-            }
+                    await socket.SendAsync(new ArraySegment<byte>(bytes, 0, count), WebSocketMessageType.Text, true, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    _why = e.Message;
+                    Shut(socket);
+                }
+                finally
+                {
+                    _sendOne.Release();
+                }
+            });
 
             return true;
         }
@@ -224,7 +264,8 @@ namespace Satellite.Client
 
             try
             {
-                socket.CloseAsync();
+                socket.Abort();
+                socket.Dispose();
             }
             catch (Exception)
             {

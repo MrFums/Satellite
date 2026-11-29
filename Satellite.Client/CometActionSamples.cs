@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Satellite.Client
 {
@@ -8,7 +9,7 @@ namespace Satellite.Client
     // This runs on CometLog's single send worker. Reset samples separate two actions at the same door or in the same fight.
     internal sealed class CometActionSamples
     {
-        private readonly Dictionary<string, JObject> _last = new Dictionary<string, JObject>();
+        private readonly Dictionary<string, JsonObject> _last = new Dictionary<string, JsonObject>();
         private string _raid;
 
         internal static string Trace(string feature)
@@ -50,86 +51,94 @@ namespace Satellite.Client
             return json.IndexOf(mark, StringComparison.Ordinal) >= 0;
         }
 
-        private static void Copy(JObject dest, JObject src, params string[] names)
+        private static void Copy(JsonObject dest, JsonObject src, params string[] names)
         {
             foreach (var name in names)
             {
-                if (src[name] is JValue v && v.Type != JTokenType.Null) dest[name] = v;
+                // (a node has one parent: the copy is a clone of it)
+                if (src[name] is JsonValue v && v.GetValueKind() != JsonValueKind.Null) dest[name] = v.DeepClone();
             }
         }
+
+        // what Newtonsoft's (bool?), (int?), (double?) and (string) casts gave: null when it isn't there or isn't that
+        private static bool? B(JsonNode n) => n is JsonValue v && v.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? v.GetValue<bool>() : (bool?)null;
+        private static double? D(JsonNode n) => n is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? v.GetValue<double>() : (double?)null;
+        private static int? I(JsonNode n) => D(n) is double d ? (int)d : (int?)null;
+        private static string S(JsonNode n) => n is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
 
         // Only the direction of lateral travel matters. Keep speed and yaw noise out of the recording.
         private static int Turn(double angle) => Math.Abs(angle) >= 5 && Math.Abs(angle) <= 85 ? Math.Sign(angle) * 45 : 0;
 
-        internal JObject Changed(string pid, string feature, string key, JObject data)
+        internal JsonObject Changed(string pid, string feature, string key, JsonObject data)
         {
-            if (pid.Length == 0 || !(data[key] is JObject src)) return null;
-            var s = new JObject();
+            if (pid.Length == 0 || !(data[key] is JsonObject src)) return null;
+            var s = new JsonObject();
             switch (feature)
             {
                 case "M03":
-                    if ((bool?)src["openObserved"] == true && (int?)src["peeks"] > 0)
+                    if (B(src["openObserved"]) == true && I(src["peeks"]) > 0)
                         Copy(s, src, "episode", "peeks", "openObserved");
                     break;
                 case "M06":
-                    if ((int?)src["actualShots"] > 0) Copy(s, src, "episode", "actualShots");
+                    if (I(src["actualShots"]) > 0) Copy(s, src, "episode", "actualShots");
                     break;
                 case "M11":
-                    if ((bool?)src["moveRequested"] == true && (string)src["state"] == "evading" && (double?)src["speed"] > 0)
+                    if (B(src["moveRequested"]) == true && S(src["state"]) == "evading" && D(src["speed"]) > 0)
                     {
-                        var yaw = Turn((double?)src["yaw"] ?? 0);
-                        if (yaw != 0 && Turn((double?)src["observedYaw"] ?? 0) == yaw)
+                        var yaw = Turn(D(src["yaw"]) ?? 0);
+                        if (yaw != 0 && Turn(D(src["observedYaw"]) ?? 0) == yaw)
                         {
                             Copy(s, src, "context", "state", "moveRequested");
-                            s["yaw"] = s["observedYaw"] = yaw;
+                            s["yaw"] = yaw;
+                            s["observedYaw"] = yaw;
                             s["speed"] = 1;
                         }
                     }
                     break;
                 case "M12":
-                    if ((bool?)src["takeoffObserved"] == true) Copy(s, src, "attempt", "sourceFeature", "takeoffObserved");
+                    if (B(src["takeoffObserved"]) == true) Copy(s, src, "attempt", "sourceFeature", "takeoffObserved");
                     break;
                 case "M14":
-                    if ((bool?)src["animationObserved"] == true || (bool?)src["exposedObserved"] == true)
+                    if (B(src["animationObserved"]) == true || B(src["exposedObserved"]) == true)
                         Copy(s, src, "episode", "animationObserved", "magazineAccepted", "movementObserved", "exposedObserved");
                     break;
                 case "D02":
-                    if ((bool?)src["takeoffObserved"] == true) Copy(s, src, "door", "target", "takeoffObserved");
+                    if (B(src["takeoffObserved"]) == true) Copy(s, src, "door", "target", "takeoffObserved");
                     break;
                 case "D04":
-                    if ((bool?)src["arrived"] == true && (bool?)src["looking"] == true) Copy(s, src, "door", "target", "peek", "arrived", "looking");
+                    if (B(src["arrived"]) == true && B(src["looking"]) == true) Copy(s, src, "door", "target", "peek", "arrived", "looking");
                     break;
                 case "D05": case "D06":
-                    if ((string)src["state"] == "completed" && (bool?)src["handsObserved"] == true)
+                    if (S(src["state"]) == "completed" && B(src["handsObserved"]) == true)
                     {
                         Copy(s, src, "opportunity", "state", "handsObserved");
-                        if (src["medical"] is JObject med)
+                        if (src["medical"] is JsonObject med)
                         {
-                            var result = new JObject();
+                            var result = new JsonObject();
                             Copy(result, med, "consumptionObserved", "medicalHandoff");
                             s["medical"] = result;
                         }
                     }
                     break;
                 case "D07": case "D08":
-                    if ((bool?)src["movementObserved"] == true && (bool?)src["thresholdCrossed"] == true)
+                    if (B(src["movementObserved"]) == true && B(src["thresholdCrossed"]) == true)
                         Copy(s, src, "door", "target", "movementObserved", "thresholdCrossed");
                     break;
             }
 
             var who = pid + "|" + feature;
             _last.TryGetValue(who, out var before);
-            if (!s.HasValues)
+            if (s.Count == 0)
             {
                 if (before == null) return null;
                 _last.Remove(who);
             }
             else
             {
-                if (JToken.DeepEquals(before, s)) return null;
+                if (JsonNode.DeepEquals(before, s)) return null;
                 _last[who] = s;
             }
-            return new JObject { ["feature"] = feature, ["stage"] = "evaluated", [key] = s };
+            return new JsonObject { ["feature"] = feature, ["stage"] = "evaluated", [key] = s.DeepClone() };
         }
     }
 }

@@ -8,21 +8,29 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <OutputType>Library</OutputType>
-        <Version>1.1.0</Version>
+        <Version>2.0.0</Version>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <DebugType>none</DebugType>
         <!-- Don't put this PC's folder path into the built DLL. -->
         <PathMap>$(MSBuildProjectDirectory)=/_/</PathMap>
+
+        <!-- SPT 5.0 has no NuGet packages, so the server's own DLLs are referenced. The SPT folder comes from
+             spt-path.txt (gitignored), or pass -p:SPTPath=D:\SPT (build.ps1 does). -->
+        <SPTPath Condition="'$(SPTPath)' == '' And Exists('$(MSBuildThisFileDirectory)..\spt-path.txt')">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\spt-path.txt').Trim())</SPTPath>
+        <SPTRuntime>$(SPTPath)\SPT_Runtime</SPTRuntime>
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="SPTarkov.Common" Version="4.1.0" />
-        <PackageReference Include="SPTarkov.DI" Version="4.1.0" />
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <Reference Include="$(SPTRuntime)\SPTarkov.Common.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)\SPTarkov.DI.dll" Private="false" />
         <!-- Only to keep the map's own requests out of SPT's request log (QuietRequests). -->
-        <PackageReference Include="SPTarkov.Reflection" Version="4.1.0" />
-        <PackageReference Include="SPTarkov.Server.Core" Version="4.1.0" />
+        <Reference Include="$(SPTRuntime)\SPTarkov.Reflection.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)\SPTarkov.Server.Core.dll" Private="false" />
         <!-- Only for the map's link in the launcher's Mod Pages. -->
-        <PackageReference Include="SPTarkov.Server.Web" Version="4.1.0" />
+        <Reference Include="$(SPTRuntime)\SPTarkov.Server.Web.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)\SemanticVersioning.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)\0Harmony.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup>

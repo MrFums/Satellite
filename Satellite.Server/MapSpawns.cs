@@ -191,7 +191,7 @@ public partial class LiveMapRoute
                     list.Add(new JsonArray(tpl, Math.Round(share, 4)));
                 }
 
-                var at = template.Position.Value;
+                var at = template.Position;
                 var entry = new JsonArray(Math.Round(Convert.ToDouble(at.X), 2), Math.Round(Convert.ToDouble(at.Z), 2),
                     Math.Round(Convert.ToDouble(at.Y), 2), 0.0, list);
                 loose.Add(entry);

@@ -391,6 +391,7 @@ namespace Satellite.Client
                 Ids.Clear();
                 Born.Clear();
                 Shots.Forget();
+                ByRaidId.Clear();
                 KeysCarried.Forget();
                 Recorded.Forget();
                 Brains.ForgetDecisions();
@@ -623,9 +624,39 @@ namespace Satellite.Client
         // "k":the killer's profile id,"kn":their name,"kk":what they are,"w":the weapon,"bp":where it hit,"m":how far,
         // "at":[east,north,height] where they died,"ka":where the killer stood,"self":1 when they killed themselves}
         private const System.Reflection.BindingFlags Kept = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-        private static readonly System.Reflection.FieldInfo LastDamage = typeof(Player).GetField("LastDamageInfo", Kept);
-        private static readonly System.Reflection.FieldInfo LastPart = typeof(Player).GetField("LastBodyPart", Kept);
-        private static readonly System.Reflection.FieldInfo LastHit = typeof(Player).GetField("LastAggressor", Kept);
+
+        // Somebody's profile id by their number in this raid (SPT 5.0's game says who fired, or threw, by that).
+        // Kept once asked: a number is never another's in the same raid.
+        private static readonly Dictionary<int, string> ByRaidId = new Dictionary<int, string>();
+
+        internal static string ProfileOfRaidId(int raidId)
+        {
+            if (raidId == 0)
+            {
+                return null;
+            }
+
+            if (ByRaidId.TryGetValue(raidId, out var known))
+            {
+                return known;
+            }
+
+            try
+            {
+                var who = Singleton<GameWorld>.Instance?.GetEverExistedPlayerByID(raidId);
+                var id = who != null ? who.ProfileId : null;
+                if (!string.IsNullOrEmpty(id))
+                {
+                    ByRaidId[raidId] = id;
+                }
+
+                return id;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
 
         private static void Killed(Player dead, Dot dot)
         {
@@ -648,17 +679,13 @@ namespace Satellite.Client
 
                 try
                 {
-                    // the game keeps these to itself: read by name
-                    var info = LastDamage != null ? LastDamage.GetValue(dead) : null;
-                    var kept = info != null ? info.GetType() : null;
-                    var item = (kept != null ? (kept.GetField("Weapon") != null ? kept.GetField("Weapon").GetValue(info)
-                        : kept.GetProperty("Weapon") != null ? kept.GetProperty("Weapon").GetValue(info, null) : null) : null) as EFT.InventoryLogic.Item;
+                    // (SPT 5.0: the game's own properties; 4.1 read them by name, as the game kept them to itself)
+                    var info = dead.LastDamageInfo;
+                    var item = info != null ? info.Weapon : null;
                     weapon = item != null ? RichText.Plain(item.LocalizedShortName()) : null;
-                    part = LastPart != null ? Convert.ToString(LastPart.GetValue(dead)) : null;
-                    var aggressor = LastHit != null ? LastHit.GetValue(dead) as IPlayer : null;
-                    var kind = kept == null ? null : kept.GetField("DamageType") != null ? kept.GetField("DamageType").GetValue(info)
-                        : kept.GetProperty("DamageType") != null ? kept.GetProperty("DamageType").GetValue(info, null) : null;
-                    gas = kind != null && kind.ToString() == "HotGases" && aggressor == null;
+                    part = dead.LastBodyPart.ToString();
+                    var aggressor = dead.LastAggressor;
+                    gas = info != null && info.DamageType.ToString() == "HotGases" && aggressor == null;
                     if (aggressor != null && aggressor.ProfileId == dead.ProfileId && string.IsNullOrEmpty(killer))
                     {
                         self = true;
@@ -1035,7 +1062,8 @@ namespace Satellite.Client
         // Whether a player is a bot. In a Fika raid joined from another PC, the host's bots are copies Fika keeps in step
         // ("observed" players), and the game counts those as people; Fika marks them with its own field, IsObservedAI,
         // read by name so the plugin needs no Fika to run.
-        private static readonly Dictionary<Type, System.Reflection.FieldInfo> ObservedAi = new Dictionary<Type, System.Reflection.FieldInfo>();
+        // (a field on 4.1's Fika; looked for as a property too, as a Fika for SPT 5.0 may have it)
+        private static readonly Dictionary<Type, System.Reflection.MemberInfo> ObservedAi = new Dictionary<Type, System.Reflection.MemberInfo>();
 
         internal static bool IsBot(Player player)
         {
@@ -1052,17 +1080,20 @@ namespace Satellite.Client
                 }
 
                 var type = player.GetType();
-                if (!ObservedAi.TryGetValue(type, out var field))
+                if (!ObservedAi.TryGetValue(type, out var member))
                 {
-                    for (var t = type; t != null && field == null; t = t.BaseType)
+                    for (var t = type; t != null && member == null; t = t.BaseType)
                     {
-                        field = t.GetField("IsObservedAI", Kept | System.Reflection.BindingFlags.DeclaredOnly);
+                        member = (System.Reflection.MemberInfo)t.GetField("IsObservedAI", Kept | System.Reflection.BindingFlags.DeclaredOnly)
+                            ?? t.GetProperty("IsObservedAI", Kept | System.Reflection.BindingFlags.DeclaredOnly);
                     }
 
-                    ObservedAi[type] = field;
+                    ObservedAi[type] = member;
                 }
 
-                return field != null && field.GetValue(player) is bool bot && bot;
+                var said = member is System.Reflection.FieldInfo field ? field.GetValue(player)
+                    : member is System.Reflection.PropertyInfo property ? property.GetValue(player, null) : null;
+                return said is bool bot && bot;
             }
             catch (Exception)
             {

@@ -19,7 +19,7 @@ namespace Satellite.Client
 
         internal static void Forget() => LastReceipt.Clear();
 
-        internal static void Hook(Harmony harmony)
+        internal static void Hook()
         {
             const string enemyTypes = "SAIN.SAINComponent.Classes.EnemyClasses.";
             var squad = Types.Find("SAIN.BotController.Classes.Squad");
@@ -32,9 +32,9 @@ namespace Satellite.Client
                 var send = AccessTools.Method(squad, "ReportEnemyPosition", new[] { enemy, place, typeof(bool), typeof(float) });
                 var accept = AccessTools.Method(places, "SetLastKnown", new[] { place, typeof(float) });
                 if (send == null || accept == null) throw new MissingMethodException("SAIN contact reporting");
-                harmony.Patch(accept, postfix: new HarmonyMethod(typeof(ContactSharing), nameof(Accepted)));
-                harmony.Patch(send, prefix: new HarmonyMethod(typeof(ContactSharing), nameof(Begin)),
-                    finalizer: new HarmonyMethod(typeof(ContactSharing), nameof(End)));
+                Hooks.Plan(accept, postfix: new HarmonyMethod(typeof(ContactSharing), nameof(Accepted)), what: "Squad contact sharing");
+                Hooks.Plan(send, prefix: new HarmonyMethod(typeof(ContactSharing), nameof(Begin)),
+                    finalizer: new HarmonyMethod(typeof(ContactSharing), nameof(End)), what: "Squad contact sharing");
             }
             catch (Exception e) { Plugin.Log.LogWarning($"Squad contact sharing is unavailable: {e.Message}"); }
         }

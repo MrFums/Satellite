@@ -124,7 +124,7 @@ namespace Satellite.Client
             {
                 foreach (var grid in holder.Grids)
                 {
-                    foreach (var item in grid.Items)
+                    foreach (var item in Il2Cpp.Items(grid.Items))
                     {
                         One(item, depth);
                     }

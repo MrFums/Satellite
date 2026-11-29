@@ -7,6 +7,7 @@ using EFT;
 using EFT.InventoryLogic;
 using HarmonyLib;
 using UnityEngine;
+using Mathf = Satellite.Shared.ManagedMath;
 
 namespace Satellite.Client
 {
@@ -30,27 +31,28 @@ namespace Satellite.Client
 
             _done = true;
             var harmony = new Harmony("com.fums.satellite.hooks");
-            After(harmony, Types.Find("EFT.ClientGameWorld"), "ShotDelegate", typeof(Shots), nameof(Shots.Fired));
-            After(harmony, typeof(Player), "OnItemAddedOrRemoved", typeof(Pickups), nameof(Pickups.Moved));
-            foreach (var name in new[] { "ClientAirPlane", "ServerPlane" })
+            Planned.Clear();
+            After(typeof(EFT.ClientGameWorld), nameof(EFT.ClientGameWorld.ShotDelegate), typeof(Shots), nameof(Shots.Fired));
+            After(typeof(Player), nameof(Player.OnItemAddedOrRemoved), typeof(Pickups), nameof(Pickups.Moved));
+            foreach (var plane in new[] { typeof(EFT.Airdrop.ClientAirPlane), typeof(EFT.Airdrop.ServerPlane) })
             {
-                var plane = Types.Find("EFT.Airdrop." + name);
-                After(harmony, plane, "ManualUpdate", typeof(Planes), nameof(Planes.Flew));
-                After(harmony, plane, "ReturnToPool", typeof(Planes), nameof(Planes.Left));
+                After(plane, "ManualUpdate", typeof(Planes), nameof(Planes.Flew));
+                After(plane, "ReturnToPool", typeof(Planes), nameof(Planes.Left));
             }
 
-            Recorded.Hook(harmony);
-            ContactSharing.Hook(harmony);
-            After(harmony, Types.Find("SAIN.Components.PlayerComponentSpace.PlayerComponent"), "PlayVoiceLine",
+            Recorded.Hook();
+            ContactSharing.Hook();
+            After(Types.Find("SAIN.Components.PlayerComponentSpace.PlayerComponent"), "PlayVoiceLine",
                 typeof(Recorded), nameof(Recorded.VoicePlayed));
-            // (Grenade has two Explosion: the one with the grenade's item, where it went off and who threw it, is the one)
+            // (Grenade has two Explosion: the one with the grenade's item, where it went off and who threw it, is the
+            // one. SPT 5.0: who threw it is their number in the raid, no longer their profile id)
             try
             {
                 MethodInfo blast = null;
                 foreach (var one in typeof(Grenade).GetMethods(Any))
                 {
                     var said = one.Name == nameof(Grenade.Explosion) ? one.GetParameters() : null;
-                    if (said != null && said.Length >= 4 && said[2].ParameterType == typeof(Vector3) && said[3].ParameterType == typeof(string))
+                    if (said != null && said.Length >= 4 && said[2].ParameterType == typeof(Vector3) && said[3].ParameterType == typeof(int))
                     {
                         blast = one;
                         break;
@@ -58,15 +60,88 @@ namespace Satellite.Client
                 }
 
                 if (blast == null) throw new MissingMethodException("Grenade.Explosion");
-                harmony.Patch(blast, postfix: new HarmonyMethod(typeof(Shots).GetMethod(nameof(Shots.Exploded), Any)));
+                Plan(blast, postfix: new HarmonyMethod(typeof(Shots).GetMethod(nameof(Shots.Exploded), Any)), what: "Grenade names on explosions");
             }
             catch (Exception e)
             {
                 Plugin.Log.LogWarning($"Grenade names on explosions are unavailable: {e.Message}");
             }
+
+            Patch(harmony);
         }
 
-        private static void After(Harmony harmony, Type type, string method, Type mine, string with)
+        // The patches to make, made all at once (Patch) once the ones whose code the game shares with other methods
+        // are left out (see Folded).
+        private sealed class Planned1
+        {
+            public MethodBase Target;
+            public HarmonyMethod Prefix, Postfix, Finalizer;
+            public string What;
+        }
+
+        private static readonly List<Planned1> Planned = new List<Planned1>();
+
+        internal static void Plan(MethodBase target, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod finalizer = null, string what = null)
+        {
+            if (target != null)
+            {
+                Planned.Add(new Planned1 { Target = target, Prefix = prefix, Postfix = postfix, Finalizer = finalizer, What = what });
+            }
+        }
+
+        private static void Patch(Harmony harmony)
+        {
+            var targets = new List<MethodBase>();
+            foreach (var one in Planned)
+            {
+                targets.Add(one.Target);
+            }
+
+            HashSet<MethodBase> shared;
+            try
+            {
+                shared = Folded.Shared(targets, out var said);
+                if (shared.Count > 0)
+                {
+                    Plugin.Log.LogWarning($"Left alone, as the game shares their code with other methods: {said}.");
+                }
+            }
+            catch (Exception e)
+            {
+                // (can't tell which are shared: none is patched rather than one that could take the game down)
+                Plugin.Log.LogWarning($"Couldn't check the game's methods before looking in on them, so none is: {e.Message}");
+                Planned.Clear();
+                return;
+            }
+
+            var made = 0;
+            foreach (var one in Planned)
+            {
+                if (shared.Contains(one.Target))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    harmony.Patch(one.Target, prefix: one.Prefix, postfix: one.Postfix, finalizer: one.Finalizer);
+                    made++;
+                }
+                catch (Exception e)
+                {
+                    // that one isn't shown, then
+                    if (one.What != null)
+                    {
+                        Plugin.Log.LogWarning($"{one.What} are unavailable: {e.Message}");
+                    }
+                }
+            }
+
+            Plugin.Log.LogInfo($"Looking in on {made} of the game's and the bot mods' methods.");
+            Planned.Clear();
+        }
+
+        private static void After(Type type, string method, Type mine, string with)
         {
             try
             {
@@ -83,10 +158,7 @@ namespace Satellite.Client
                     }
                 }
 
-                if (target != null)
-                {
-                    harmony.Patch(target, postfix: new HarmonyMethod(mine.GetMethod(with, Any)));
-                }
+                Plan(target, postfix: new HarmonyMethod(mine.GetMethod(with, Any)));
             }
             catch (Exception)
             {
@@ -176,15 +248,18 @@ namespace Satellite.Client
 
         private static readonly List<One> Waiting = new List<One>();
 
-        public static void Exploded(bool __runOriginal, object __1, Vector3 __2, string __3)
+        // Grenade.Explosion(grenade, grenadeItem, grenadePosition, playerRaidIDWhoThrew, ...)
+        public static void Exploded(bool __runOriginal, IExplosiveItem __1, Vector3 __2, int __3)
         {
             if (!__runOriginal || !World.Watched || Events.Raid.Length == 0) return;
             // The explosive itself is authoritative, including for a launcher carrying different rounds.
-            var item = __1 as Item;
+            Item item = null;
+            try { item = __1 as Item ?? __1?.TryCast<Item>(); }
+            catch (Exception) { /* not an item the map knows */ }
             string name = null;
             try { if (item != null) name = RichText.Plain(item.LocalizedShortName()); }
             catch (Exception) { /* The blast still has a position when an addon's item has no name. */ }
-            Events.Add("grenade.blast", __3, null, Time.realtimeSinceStartup, to =>
+            Events.Add("grenade.blast", World.ProfileOfRaidId(__3), null, Time.realtimeSinceStartup, to =>
             {
                 to.Append("{\"at\":");
                 Hooks.Place(to, __2.x, __2.y, __2.z);
@@ -197,7 +272,9 @@ namespace Satellite.Client
             });
         }
 
-        public static void Fired(object __0)
+        // ClientGameWorld.ShotDelegate(Shot shotResult). SPT 5.0: who fired is their number in the raid (PlayerRaidId),
+        // no longer their profile id
+        public static void Fired(EFT.Ballistics.Shot __0)
         {
             if (!World.Watched || __0 == null)
             {
@@ -206,8 +283,9 @@ namespace Satellite.Client
 
             try
             {
-                if (!(Hooks.Get(__0, "MasterOrigin") is Vector3 from) || !(Hooks.Get(__0, "HitPoint") is Vector3 to)
-                    || (to - from).sqrMagnitude < 1f || to == Vector3.zero)
+                var from = __0.MasterOrigin;
+                var to = __0.HitPoint;
+                if ((to - from).sqrMagnitude < 1f || to == Vector3.zero)
                 {
                     return;
                 }
@@ -220,7 +298,7 @@ namespace Satellite.Client
                 string hit = null;
                 try
                 {
-                    var struck = Hooks.Get(__0, "HittedBallisticCollider") as Component;
+                    var struck = __0.HittedBallisticCollider;
                     var body = struck != null ? struck.GetComponentInParent<Player>() : null;
                     hit = body != null ? body.ProfileId : null;
                 }
@@ -229,7 +307,7 @@ namespace Satellite.Client
                     // a miss, as far as the map knows
                 }
 
-                Waiting.Add(new One { Shooter = Hooks.Get(__0, "PlayerProfileID") as string, From = from, To = to, Hit = hit });
+                Waiting.Add(new One { Shooter = World.ProfileOfRaidId(__0.PlayerRaidId), From = from, To = to, Hit = hit });
             }
             catch (Exception)
             {
@@ -320,7 +398,8 @@ namespace Satellite.Client
         private static string _lastKey;
         private static float _lastAt;
 
-        public static void Moved(Player __instance, Item item, object location, bool added)
+        // Player.OnItemAddedOrRemoved(Item item, ItemAddress location, bool added)
+        public static void Moved(Player __instance, Item item, ItemAddress location, bool added)
         {
             if (!World.Watched || __instance == null || item == null || string.IsNullOrEmpty(__instance.ProfileId))
             {
@@ -337,7 +416,7 @@ namespace Satellite.Client
                     return;
                 }
 
-                if (Hooks.Text(Hooks.Get(location, "Container"), "ID") == "cartridges")
+                if (location?.Container?.ID == "cartridges")
                 {
                     return;
                 }
@@ -445,23 +524,22 @@ namespace Satellite.Client
         // "SecuredContainer", "FirstPrimaryWeapon" (a part on a gun)... Up from where it was put, container by
         // container (a grid's or slot's item, and where that item is), the last of them that's a slot of the gear.
         // Null when it can't be told.
-        private static string SlotOf(object location)
+        private static string SlotOf(ItemAddress location)
         {
             string found = null;
             try
             {
-                var container = Hooks.Get(location, "Container");
+                var container = location?.Container;
                 for (var i = 0; i < 10 && container != null; i++)
                 {
-                    var id = Hooks.Text(container, "ID");
+                    var id = container.ID;
                     if (id != null && GearSlots.Contains(id))
                     {
                         found = id;
                     }
 
-                    var parent = Hooks.Get(container, "ParentItem");
-                    var address = parent != null ? Hooks.Get(parent, "CurrentAddress") : null;
-                    container = address != null ? Hooks.Get(address, "Container") : null;
+                    var address = container.ParentItem?.CurrentAddress;
+                    container = address?.Container;
                 }
             }
             catch (Exception)
@@ -551,7 +629,10 @@ namespace Satellite.Client
         {
             try
             {
-                var body = Hooks.Get(__instance, "_syncObject") as Component ?? __instance as Component;
+                // (the plane's object in the scene: both kinds of plane keep it in _syncObject)
+                Component body = (__instance as EFT.Airdrop.ClientAirPlane)?._syncObject;
+                body = body ?? (__instance as EFT.Airdrop.ServerPlane)?._syncObject;
+                body = body ?? Hooks.Get(__instance, "_syncObject") as Component ?? __instance as Component;
                 if (body == null)
                 {
                     return;

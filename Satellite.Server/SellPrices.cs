@@ -43,7 +43,7 @@ public partial class LiveMapRoute
                 }
 
                 var at = Math.Clamp((info?.LoyaltyLevel ?? 1) - 1, 0, levels.Count - 1);
-                traders.Add((trade, levels[at].BuyPriceCoefficient ?? 100));
+                traders.Add((trade, levels[at].BuyPriceCoefficient));
             }
         }
 

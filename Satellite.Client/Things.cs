@@ -672,7 +672,7 @@ namespace Satellite.Client
             var first = true;
             foreach (var grid in root.Grids)
             {
-                foreach (var item in grid.Items)
+                foreach (var item in Il2Cpp.Items(grid.Items))
                 {
                     if (first)
                     {
@@ -733,7 +733,7 @@ namespace Satellite.Client
                         {
                             foreach (var grid in kept.Grids)
                             {
-                                foreach (var item in grid.Items)
+                                foreach (var item in Il2Cpp.Items(grid.Items))
                                 {
                                     if (Carried.Count > 200)
                                     {
@@ -772,7 +772,7 @@ namespace Satellite.Client
 
             foreach (var grid in holder.Grids)
             {
-                foreach (var item in grid.Items)
+                foreach (var item in Il2Cpp.Items(grid.Items))
                 {
                     Carried.Add(item);
                     CarriedSlot.Add(null);

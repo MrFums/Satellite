@@ -100,8 +100,13 @@ public partial class LiveMapRoute
         ServerCertificateCustomValidationCallback = (_, _, _, _) => true
     })
     {
-        Timeout = TimeSpan.FromSeconds(20)
+        Timeout = TimeSpan.FromSeconds(20),
+        // Better Flea on SPT 5.0 frames its answers for the game (zlib, then SPT's shuffle) unless asked not to with
+        // this header, as SPT's own routes are: plain JSON back
+        DefaultRequestHeaders = { { FleaPlainHeader, "0" } }
     };
+
+    private const string FleaPlainHeader = "responsecompressed";
 
     // Every item priced at once, the first time anything asks this server for the map (the game connecting, or a
     // page): so the prices are there before a page wants loot or spawn points.
@@ -303,6 +308,7 @@ public partial class LiveMapRoute
         context.Request.ContentType = "application/json";
         context.Request.Body = new MemoryStream(bytes);
         context.Request.ContentLength = bytes.Length;
+        context.Request.Headers[FleaPlainHeader] = "0";
         return context;
     }
 

@@ -192,7 +192,7 @@ namespace Satellite.Client
             Things.Release();
         }
 
-        private static void Unhook(Dictionary<WorldInteractiveObject, string> all, WorldInteractiveObjectInteract changed)
+        private static void Unhook(Dictionary<WorldInteractiveObject, string> all, Action<WorldInteractiveObject, EDoorState, EDoorState> changed)
         {
             foreach (var one in all.Keys)
             {
@@ -417,15 +417,14 @@ namespace Satellite.Client
         }
 
         // ---- the raid's end, and bots that leave it alive ----
-        private static FieldInfo _leaver;
-
-        internal static void Hook(Harmony harmony)
+        // (planned with the plugin's other patches, which are made together: see Hooks)
+        internal static void Hook()
         {
             try
             {
                 var sight = AccessTools.Method(typeof(EnemyInfo), nameof(EnemyInfo.SetVisible), new[] { typeof(bool) });
-                harmony.Patch(sight, prefix: new HarmonyMethod(typeof(Recorded), nameof(BeforeSight)),
-                    postfix: new HarmonyMethod(typeof(Recorded), nameof(AfterSight)));
+                Hooks.Plan(sight, prefix: new HarmonyMethod(typeof(Recorded), nameof(BeforeSight)),
+                    postfix: new HarmonyMethod(typeof(Recorded), nameof(AfterSight)), what: "Bot sightings");
             }
             catch (Exception e)
             {
@@ -434,11 +433,8 @@ namespace Satellite.Client
 
             try
             {
-                var end = AccessTools.Method(typeof(Player), "OnGameSessionEnd");
-                if (end != null)
-                {
-                    harmony.Patch(end, postfix: new HarmonyMethod(typeof(Recorded).GetMethod(nameof(Ended), Any)));
-                }
+                var end = AccessTools.Method(typeof(Player), nameof(Player.OnGameSessionEnd));
+                Hooks.Plan(end, postfix: new HarmonyMethod(typeof(Recorded).GetMethod(nameof(Ended), Any)));
             }
             catch (Exception)
             {
@@ -447,24 +443,9 @@ namespace Satellite.Client
 
             try
             {
-                var leave = Types.Find("BotLeaveData") ?? Types.Find("EFT.BotLeaveData");
-                var remove = leave != null ? AccessTools.Method(leave, "RemoveFromMap") : null;
-                for (var type = leave; type != null && _leaver == null; type = type.BaseType)
-                {
-                    foreach (var field in type.GetFields(Any | BindingFlags.DeclaredOnly))
-                    {
-                        if (field.FieldType == typeof(BotOwner))
-                        {
-                            _leaver = field;
-                            break;
-                        }
-                    }
-                }
-
-                if (remove != null && _leaver != null)
-                {
-                    harmony.Patch(remove, prefix: new HarmonyMethod(typeof(Recorded).GetMethod(nameof(Leaving), Any)));
-                }
+                // (SPT 5.0: the bot is BotData's _owner, a property of the interop's; 4.1 looked for its field by type)
+                var remove = AccessTools.Method(typeof(BotLeaveData), nameof(BotLeaveData.RemoveFromMap));
+                Hooks.Plan(remove, prefix: new HarmonyMethod(typeof(Recorded).GetMethod(nameof(Leaving), Any)));
             }
             catch (Exception)
             {
@@ -635,7 +616,7 @@ namespace Satellite.Client
 
             foreach (var grid in holder.Grids)
             {
-                foreach (var item in grid.Items)
+                foreach (var item in Il2Cpp.Items(grid.Items))
                 {
                     into.Add(new KeyValuePair<string, int>(item.TemplateId.ToString(), Math.Max(1, item.StackObjectsCount)));
                     if (item is EFT.InventoryLogic.CompoundItem inner && inner.Grids != null && inner.Grids.Length > 0)
@@ -647,16 +628,16 @@ namespace Satellite.Client
         }
 
         // a bot taken off the map while it's alive: it extracted
-        public static void Leaving(object __instance)
+        public static void Leaving(BotLeaveData __instance)
         {
             try
             {
-                if (!World.Watched || _leaver == null)
+                if (!World.Watched || __instance == null)
                 {
                     return;
                 }
 
-                var player = (_leaver.GetValue(__instance) as BotOwner)?.GetPlayer;
+                var player = __instance._owner?.GetPlayer;
                 if (player == null || player.HealthController == null || !player.HealthController.IsAlive)
                 {
                     return;

@@ -43,6 +43,17 @@ if (-not $SPTPath -and (Test-Path -LiteralPath $pathFile)) { $SPTPath = (Get-Con
 if (-not $SPTPath -or -not (Test-Path (Join-Path $SPTPath 'EscapeFromTarkov_Data'))) {
     throw 'Point the script at your SPT folder (the one with EscapeFromTarkov_Data in it): -SPTPath D:\SPT, or put the path in spt-path.txt.'
 }
+# SPT 5.0: the game is IL2CPP, and the plugin is built against the interop assemblies BepInEx 6 makes the first time
+# the game starts, and against the server's own DLLs (SPT 5.0 has no NuGet packages)
+if (-not (Test-Path (Join-Path $SPTPath 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'))) {
+    throw "$SPTPath isn't an SPT 5.0 folder (no BepInEx\core\BepInEx.Unity.IL2CPP.dll)."
+}
+if (-not (Test-Path (Join-Path $SPTPath 'BepInEx\interop\Assembly-CSharp.dll'))) {
+    throw "No BepInEx\interop in $SPTPath yet: start the game once, so BepInEx makes it, then build again."
+}
+if (-not (Test-Path (Join-Path $SPTPath 'SPT_Runtime\SPTarkov.Server.Core.dll'))) {
+    throw "No SPT_Runtime\SPTarkov.Server.Core.dll in $SPTPath."
+}
 
 $serverProject = Join-Path $root "$name.Server\$name.Server.csproj"
 $clientProject = Join-Path $root "$name.Client\$name.Client.csproj"
@@ -74,7 +85,7 @@ if (-not $NoMaps) {
 
 $dist = Join-Path $root 'dist'
 if (-not $addonsOnly) {
-    & $dotnet build $serverProject -c Release --nologo "-p:Recording=$(if ($Recording) { 'true' } else { 'false' })"
+    & $dotnet build $serverProject -c Release --nologo "-p:SPTPath=$SPTPath" "-p:Recording=$(if ($Recording) { 'true' } else { 'false' })"
     if ($LASTEXITCODE -ne 0) { throw 'Server build failed.' }
     $serverDll = Join-Path $root "$name.Server\bin\Release\$name.Server.dll"
 
@@ -225,8 +236,10 @@ function PackTiles([string] $mapsDir, [switch] $Shrink) {
 }
 
 # the game's own locations; any other map (a version of one, after a "~", or a map a mod adds) is an add-on
-$gameMaps = 'bigmap', 'factory4_day', 'factory4_night', 'Interchange', 'laboratory', 'Labyrinth', 'Lighthouse',
-    'RezervBase', 'Sandbox', 'Sandbox_high', 'Shoreline', 'TarkovStreets', 'Woods'
+# (SPT 5.0, the game's 1.3.5: Icebreaker and Terminal are the game's own now, and Labs has a dark version of its own.
+# Labyrinth and Terminal are in the game's list but not open to raids in SPT 5.0's database yet; their maps stay in.)
+$gameMaps = 'bigmap', 'factory4_day', 'factory4_night', 'Icebreaker', 'Interchange', 'laboratory', 'laboratory_dark',
+    'Labyrinth', 'Lighthouse', 'RezervBase', 'Sandbox', 'Sandbox_high', 'Shoreline', 'TarkovStreets', 'Terminal', 'Woods'
 $addonFolders = @()
 $snowMaps = @()
 $mapsFrom = Join-Path $SPTPath "SPT_Runtime\user\mods\$name\maps"
