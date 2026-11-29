@@ -188,6 +188,7 @@ namespace Satellite.Client
         {
             Unhook(Switches, SwitchChanged);
             Unhook(Doors, DoorChanged);
+            DoorStood.Clear();
             Things.Release();
         }
 
