@@ -1895,7 +1895,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         return int.TryParse(text, out value) && value >= 0 && value < most;
     }
 
-    // POST api/tile?loc=&v=&x=&y=[&f=floor][&s=1] with a JPEG as the body: one tile of a capture under way
+    // POST api/tile?loc=&v=&x=&y=[&f=floor][&s=1] with a JPEG or a PNG as the body (SPT 5.0's scanner sends PNG: the
+    // game has no JPEG encoder): one tile of a capture under way
     private async Task SaveTile(MongoId sessionId, HttpContext context, CancellationToken cancellationToken)
     {
         if (GameSession(sessionId) == null)
@@ -1908,7 +1909,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         var location = query["loc"].ToString();
         var version = query["v"].ToString();
         var body = await ReadAtMost(context.Request.Body, cancellationToken);
-        var isJpeg = body.Length > 4 && body[0] == 0xFF && body[1] == 0xD8;
+        var isJpeg = body.Length > 4 && ((body[0] == 0xFF && body[1] == 0xD8) || IsPng(body));
         if (!LocationName().IsMatch(location) || !VersionName().IsMatch(version) || !isJpeg
             || !Whole(query["x"], MaxTilesAcross, out var x) || !Whole(query["y"], MaxTilesAcross, out var y))
         {

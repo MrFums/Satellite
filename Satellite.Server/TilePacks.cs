@@ -56,12 +56,17 @@ public partial class LiveMapRoute
             return;
         }
 
-        // a tile is named .jpg whatever it is: the release maps' are WebP (tools/webp_tiles.py), a capture's JPEG
-        context.Response.ContentType = IsWebP(bytes) ? "image/webp" : "image/jpeg";
+        // a tile is named .jpg whatever it is: the release maps' are WebP (tools/webp_tiles.py), a capture's JPEG (PNG
+        // from SPT 5.0's scanner, until it's made WebP)
+        context.Response.ContentType = IsWebP(bytes) ? "image/webp" : IsPng(bytes) ? "image/png" : "image/jpeg";
         context.Response.Headers.XContentTypeOptions = "nosniff";
         context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
         await context.Response.Body.WriteAsync(bytes, cancellationToken);
     }
+
+    // a PNG's eight bytes of signature (89 "PNG" 0D 0A 1A 0A)
+    private static bool IsPng(byte[] bytes) =>
+        bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
 
     // "RIFF", its length, "WEBP"
     private static bool IsWebP(byte[] bytes) =>
