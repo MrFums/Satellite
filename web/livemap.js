@@ -5546,7 +5546,26 @@
       : live ? T('This raid is being recorded. Press to stop recording: this raid and every one after, until pressed again.')
       : T('Raids are recorded. Press to stop recording, until pressed again.');
   }
+  // The view the markers were last drawn for. Between drawings (Performance mode draws them at most 15 times a
+  // second) the markers' picture is moved and sized with the map, so they keep to it while it's dragged or zoomed.
+  let drawnView = null, markersHeld = false;
+  function holdMarkers() {
+    const v = drawnView;
+    if (!v) return;
+    // turned, or the screen's size changed: a moved picture won't do, so they're drawn again
+    if (v.t !== turn || v.w !== vw || v.h !== vh) { dirty = true; return; }
+    if (v.x === panX && v.y === panY && v.z === zoom) {
+      if (markersHeld) { canvas.style.transform = ''; markersHeld = false; }
+      return;
+    }
+    const k = zoom / v.z, cx = vw / 2, cy = vh / 2;
+    canvas.style.transform = 'translate(' + (cx + panX - k * (cx + v.x)) + 'px,' + (cy + panY - k * (cy + v.y)) + 'px) scale(' + k + ')';
+    markersHeld = true;
+  }
+
   function draw() {
+    drawnView = { x: panX, y: panY, z: zoom, t: turn, w: vw, h: vh };
+    if (markersHeld) { canvas.style.transform = ''; markersHeld = false; }
     showRec();
     const ratio = pixelRatio();
     if (canvas.width !== Math.round(vw * ratio) || canvas.height !== Math.round(vh * ratio)) {
@@ -8236,6 +8255,9 @@
       if (phone.matches) { if (el.parentNode !== phoneHome[id]) phoneHome[id].appendChild(el); }
       else if (el.parentNode !== bar) bar.insertBefore(el, id === 'session' || id === 'map' ? $('findBox') : $('options'));
     }
+    // the way to the raid history on a phone (the bar has no room for Live map | Raid history): last of the buttons
+    const toHistory = $('histQuick');
+    if (toHistory && phone.matches && toHistory !== $('mapTools').lastElementChild) $('mapTools').appendChild(toHistory);
   }
   // The language picker: each language by its own name. Picking one keeps it and starts the page again in it (every
   // word the page has written so far was written in the old one).
@@ -8743,7 +8765,7 @@
       dirty = false;
       drawnAt = now;
       draw();
-    }
+    } else if (map) holdMarkers();
     speedFrame(now, began, drew);
     requestAnimationFrame(frame);
   }

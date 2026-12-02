@@ -2,6 +2,9 @@
 
 ## 1.1.0
 
+- On a phone, History is the last of the buttons down the map's right edge, and takes you to the raid history.
+- On a phone, the buttons down the map's right edge say what they are under their icons: Map, Whole map, Buildings, Full screen, History.
+- The markers keep to the map while it's dragged or zoomed in Performance mode: between drawings they move and size with it, where they slid about.
 - Interchange's mall: the floor at the car park is Parking, the shop floors over it 1st floor and 2nd floor; the levels under it (Interchange backport) are Underground.
 - A loot spawn or a container pressed: everything it can spawn or hold, in a card that stays open, in columns side by side. Press Item, Chance or Flea at the top of a column to sort by it; press again for the other way. Escape or a press anywhere else shuts it.
 - A loot spawn's "if it spawns, one of" chances add up to 100% as shown: rounding no longer leaves 99.8% (41, 36, 13 and 10, not 41, 36, 13 and 9.8). Equal chances always show equal: eight at 12.5% show as 12.5%, not as 12 and 13.
