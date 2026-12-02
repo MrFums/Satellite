@@ -344,7 +344,9 @@ namespace Satellite.Client
             Keep(cut, json, "profileId", whose);
             Keep(cut, json, "name", whose);
             Keep(cut, json, "decision", whose);
-            if (part == null) Keep(cut, json, "reason", 0);
+            // the avoidance's own reason: with whose and what after the config, or else in the header, among the first
+            // things in it, never one inside the config
+            if (part == null && !Keep(cut, json, "reason", whose)) Keep(cut, json, "reason", 0, 400);
             var from = part == null ? -1 : json.IndexOf("\"" + part + "\":{", whose, StringComparison.Ordinal);
             var to = from < 0 ? -1 : json.IndexOf('}', from);
             if (to > from && to - from < 2048)
@@ -356,13 +358,16 @@ namespace Satellite.Client
             return cut.Append('}').ToString();
         }
 
-        // "name":value (a string or a number), the first after from, onto what's kept
-        private static void Keep(System.Text.StringBuilder to, string json, string name, int from)
+        // "name":value (a string or a number), the first after from (and before until, when given), onto what's kept;
+        // false when there's none
+        private static bool Keep(System.Text.StringBuilder to, string json, string name, int from, int until = -1)
         {
-            var at = json.IndexOf("\"" + name + "\":", from, StringComparison.Ordinal);
+            var key = "\"" + name + "\":";
+            var at = until < 0 ? json.IndexOf(key, from, StringComparison.Ordinal)
+                : json.IndexOf(key, from, Math.Max(0, Math.Min(until, json.Length) - from), StringComparison.Ordinal);
             if (at < 0)
             {
-                return;
+                return false;
             }
 
             var start = at + name.Length + 3;
@@ -391,6 +396,8 @@ namespace Satellite.Client
             {
                 to.Append(json, at, end - at).Append(',');
             }
+
+            return true;
         }
 
         // Grenade suppression (S10: "Grenade suppression - throw" or "- hold angle") and a siege (S11: "Siege - watch
