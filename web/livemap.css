@@ -2307,7 +2307,13 @@ html.oneBar #hp a.btn.close { padding: 0 10px; }
     background: var(--panel); color: var(--bright); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
 }
-#hpFold, #hpPull { display: none; }
+#hpFold, #hpPull, #replayFold { display: none; }
+/* the replay's bar on a phone, its buttons put away (▾, see replayFold): play, the times and the timeline left */
+@media (max-width: 700px) {
+  html.hist #replayBar #replayFold { display: inline-flex; margin-left: auto; font-size: 15px; }
+  body.rvFolded #replayButtons > :not(#replayPlay):not(#replayFold) { display: none; }
+  body.rvFolded #replayMore { display: none !important; }
+}
 @media (prefers-reduced-motion: reduce) { html.hist body.hpMap #hp { transition: none; } }
 html.oneBar #hpHead.noRaid #hpBack, html.oneBar #hpHead.noRaid #hpTitleBox, html.oneBar #hpHead.noRaid #hpTabs, html.oneBar #hpHead.noRaid #hpExport,
 html.oneBar #hpHead.noRaid #hpDelete, html.oneBar #hpHead.noRaid #hpMapBar { display: none !important; }

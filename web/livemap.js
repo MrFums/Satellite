@@ -10252,6 +10252,22 @@
   }
   $('replayStop').onclick = () => { if (!replay) return; replay.playing = false; seekReplay(0); replayShown = ''; showReplay(); };
   $('replayGear').onclick = () => { prefs.hpSettings = !prefs.hpSettings; save(); replayShown = ''; showReplay(); };
+  // On a phone the replay's bar puts its buttons away (▾ at the end of them): left are play, the times and the
+  // timeline, so the map has the room; ▴ brings the rest back (body.rvFolded, kept)
+  {
+    const fold = document.createElement('button');
+    fold.id = 'replayFold';
+    fold.type = 'button';
+    const show = () => {
+      const on = !!prefs.rvFolded;
+      document.body.classList.toggle('rvFolded', on);
+      fold.textContent = on ? '▴' : '▾';
+      fold.title = on ? T('Bring the bar back') : T('Put the bar away');
+    };
+    fold.onclick = () => { prefs.rvFolded = !prefs.rvFolded; save(); show(); };
+    $('replayButtons').appendChild(fold);
+    show();
+  }
   $('replayKeep').onclick = () => { prefs.killKeep = !prefs.killKeep; $('optKillKeep').checked = prefs.killKeep; save(); replayShown = ''; showReplay(); dirty = true; };
   $('replaySpree').onclick = () => { prefs.lootSprees = !prefs.lootSprees; $('replaySpree').classList.toggle('on', prefs.lootSprees); save(); if (replay && replay.scan && replay.scan.done) buildSprees(replay); };
   // the cog's other switches: each flips one setting of the replay's map
