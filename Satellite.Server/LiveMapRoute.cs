@@ -83,6 +83,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         public int ThingsSent;
         // that, as a page is answered (names added, packed): made once for each change, not for each page that asks
         public volatile ThingsAnswer? ThingsMade;
+        // the raid's containers and quest places that its map's places.json doesn't have (POST api/more), as JSON text:
+        // {"loc","boxes":[..],"zones":[..]}; null: none
+        public volatile string? More;
+        // all of the raid's containers as that sent them, {"loc","boxes":[..]} (null: none yet), and when (Now): kept with
+        // the raid's recording, so its replay has them whatever places.json says by then
+        public volatile string? Spots;
+        public long SpotsAt;
         // what has happened in the raid it's in (see Events in the game's plugin): the latest, for a page opened later
         public readonly Lock EventsLock = new();
         public readonly List<(long Number, string Json)> Events = [];
@@ -98,6 +105,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         public volatile string? OwnName;
         public volatile string? Me;
         public volatile string? OwnFull;
+        // the raid as this game's own plugin names it ("rid", a new one each raid): in a Fika raid whose host reports,
+        // the raid recorded is the host's, under the host's id, and how it ended for this player comes under this one
+        public volatile string OwnRid = "";
     }
 
     // From: the report the answer was made of
@@ -204,6 +214,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 case "api/things":
                     await SendJson(context, ThingsFor(query["session"].ToString()), cancellationToken);
                     return;
+                case "api/more" when post:
+                    await SaveMore(sessionId, context, cancellationToken);
+                    return;
                 case "api/quests":
                     await SendJson(context, QuestsFor(query["session"].ToString()), cancellationToken);
                     return;
@@ -240,6 +253,14 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 case "api/history/rec":
                     await SendRecording(context, query["id"].ToString(), cancellationToken);
                     return;
+                case "api/history/comet":
+                    if (query["debug"] == "1")
+                    {
+                        await SendCometDebug(context, cancellationToken);
+                        return;
+                    }
+                    await SendComet(context, query["id"].ToString(), query["p"].ToString(), query["sum"].ToString() == "1", cancellationToken);
+                    return;
                 case "api/history/export":
                     await ExportRecording(context, query["id"].ToString(), cancellationToken);
                     return;
@@ -255,8 +276,17 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 case "api/history/deleteAll" when post:
                     await SendJson(context, DeleteAllRecordings(), cancellationToken);
                     return;
+                case "api/history/keep" when post:
+                    await SendJson(context, SaveKeep(context), cancellationToken);
+                    return;
                 case "api/history/tidy" when post:
                     await SendJson(context, TidyRecordings(), cancellationToken);
+                    return;
+                case "api/prices":
+                    await SendJson(context, Pricing(context, post), cancellationToken);
+                    return;
+                case "api/history/pause":
+                    await SendJson(context, Pausing(context, post), cancellationToken);
                     return;
                 case "api/history/rr":
                     await SendJson(context, RrList(), cancellationToken);
@@ -273,6 +303,22 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     await SendWebFile(context, "index.html", cancellationToken);
                     return;
             }
+
+#if RECORDING
+            // the raid history page: the page itself at any address under raids/ (it reads the rest of the address:
+            // raids/<id>/<tab>), so each of its views can be gone to straight away
+            if (path.Equals("raids", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Redirect(Root + "/raids/" + context.Request.QueryString);
+                return;
+            }
+
+            if (path.StartsWith("raids/", StringComparison.OrdinalIgnoreCase))
+            {
+                await SendWebFile(context, "index.html", cancellationToken);
+                return;
+            }
+#endif
 
             if (path.StartsWith("map/", StringComparison.OrdinalIgnoreCase))
             {
@@ -380,6 +426,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             }
 
             session.Headless = IsHeadless(session, root);
+            if (session.Raid && root.TryGetProperty("rid", out var ownRid) && ownRid.ValueKind == JsonValueKind.String && ownRid.GetString() is { Length: > 0 and <= 64 } rid)
+            {
+                session.OwnRid = rid;
+            }
             if (kind.ValueEquals("full") || kind.ValueEquals("idle"))
             {
                 session.IsHost = session.Raid && Flag(root, "fh");
@@ -482,6 +532,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         const bool slow = false;
 #endif
         var answer = new StringBuilder(160).Append("{\"w\":").Append(slow ? 1 : watchers).Append(slow ? ",\"slow\":1" : "").Append(_offAnswer);
+#if RECORDING
+        // COMET's decisions, for the raid's recording (see CometRecord)
+        if (CometAsked(session) is var comet and > 0)
+        {
+            answer.Append(",\"cm\":").Append(comet);
+        }
+#endif
         if (location != null)
         {
             answer.Append(",\"loc\":").Append(JsonSerializer.Serialize(location));
@@ -528,6 +585,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     // written from the default kept in this DLL (a config.json from before 1.0.0 is taken over as it is).
     private static readonly object ConfigLock = new();
 
+    // (the owner's config brought up to date once each time the server starts: see AddMissing)
+    private static bool _configChecked;
+
     public static string ConfigFile(string folder, Action<string> info, Action<string> warn)
     {
         var file = Path.Combine(folder, "config.jsonc");
@@ -535,6 +595,16 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         {
             if (File.Exists(file))
             {
+                if (!_configChecked)
+                {
+                    _configChecked = true;
+                    var shipped = DefaultConfig();
+                    if (shipped != null)
+                    {
+                        AddMissing(file, shipped, info, warn);
+                    }
+                }
+
                 return file;
             }
 
@@ -548,15 +618,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     return file;
                 }
 
-                using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Satellite.config.jsonc");
-                if (stream != null)
+                var text = DefaultConfig();
+                if (text != null)
                 {
-                    using var reader = new StreamReader(stream);
-                    var text = reader.ReadToEnd();
-#if !RECORDING
-                    // without raid recording in this build, its settings aren't offered
-                    text = Regex.Replace(text, @"\r?\n  // Raid history:[^\n]*\r?\n  ""history"": \{.*?\r?\n  \},", "", RegexOptions.Singleline);
-#endif
+                    _configChecked = true;
                     File.WriteAllText(file, text);
                     info("[Satellite] Wrote config.jsonc with every kind of marker on. Edit it to keep some off the page.");
                 }
@@ -568,6 +633,251 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         }
 
         return file;
+    }
+
+    // the config as it ships, kept in this DLL (without raid recording in this build, its settings aren't offered)
+    private static string? DefaultConfig()
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Satellite.config.jsonc");
+        if (stream == null)
+        {
+            return null;
+        }
+
+        using var reader = new StreamReader(stream);
+        var text = reader.ReadToEnd();
+#if !RECORDING
+        text = Regex.Replace(text, @"\r?\n  // Raid history:[^\n]*\r?\n  ""history"": \{.*?\r?\n  \},", "", RegexOptions.Singleline);
+#endif
+        return text;
+    }
+
+    // An update never overwrites the owner's config, so what a newer version adds would never be in it. Each option (and
+    // each section) the shipped config has and theirs hasn't is written into theirs, with its comment, where it belongs;
+    // nothing of theirs is changed. Once, for a config from before configVersion 3: "history": "comet" false is made
+    // true (it shipped false in 1.1.0 beta 2 only until it was tried in raids).
+    private static void AddMissing(string file, string shipped, Action<string> info, Action<string> warn)
+    {
+        try
+        {
+            var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+            var text = File.ReadAllText(file);
+            if (JsonNode.Parse(text, null, options) is not JsonObject theirs || JsonNode.Parse(shipped, null, options) is not JsonObject ours)
+            {
+                return;
+            }
+
+            var nl = text.Contains("\r\n") ? "\r\n" : "\n";
+            var added = new List<string>();
+            var old = !theirs.ContainsKey("configVersion");
+            foreach (var (name, value) in ours)
+            {
+                if (!theirs.ContainsKey(name))
+                {
+                    // a whole section (or an option of its own at the top), at the end
+                    var block = Block(shipped, 0, shipped.Length, name, 2);
+                    if (block != null && Insert(ref text, Close(text, text.IndexOf('{')), block, nl))
+                    {
+                        added.Add(name);
+                    }
+
+                    continue;
+                }
+
+                if (value is not JsonObject section || theirs[name] is not JsonObject mine)
+                {
+                    continue;
+                }
+
+                foreach (var (key, _) in section)
+                {
+                    if (mine.ContainsKey(key))
+                    {
+                        continue;
+                    }
+
+                    // in their section, at its end
+                    var (from, to) = Section(shipped, name);
+                    var block = from >= 0 ? Block(shipped, from, to, key, 4) : null;
+                    var (start, end) = Section(text, name);
+                    if (block != null && start >= 0 && Insert(ref text, end, block, nl))
+                    {
+                        added.Add(name + "." + key);
+                    }
+                }
+            }
+
+            var comet = false;
+            if (old)
+            {
+                var (start, end) = Section(text, "history");
+                if (start >= 0)
+                {
+                    var part = text.Substring(start, end - start);
+                    var turned = Regex.Replace(part, @"(""comet""\s*:\s*)false", "${1}true");
+                    if (turned != part)
+                    {
+                        text = text.Substring(0, start) + turned + text.Substring(end);
+                        comet = true;
+                    }
+                }
+            }
+
+            if (added.Count == 0 && !comet)
+            {
+                return;
+            }
+
+            File.WriteAllText(file, text);
+            if (added.Count > 0)
+            {
+                info("[Satellite] Added the new options of this version to config.jsonc (your own settings are kept): " + string.Join(", ", added) + ".");
+            }
+
+            if (comet)
+            {
+                info("[Satellite] COMET's decisions are now recorded with each raid for its replay (config.jsonc: history.comet). Set it to false to stop.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            warn($"[Satellite] Couldn't add this version's new options to config.jsonc (it's used as it is): {ex.Message}");
+        }
+    }
+
+    // where a top-level section's braces are in a config's text: its "{" and its "}"; (-1, -1) when it isn't there
+    private static (int Open, int End) Section(string text, string name)
+    {
+        var at = Regex.Match(text, "(?m)^\\s*\"" + Regex.Escape(name) + "\"\\s*:\\s*\\{");
+        if (!at.Success)
+        {
+            return (-1, -1);
+        }
+
+        var open = at.Index + at.Length - 1;
+        var end = Close(text, open);
+        return end < 0 ? (-1, -1) : (open, end);
+    }
+
+    // the "}" that closes the "{" at open, past strings and // comments; -1 when there's none
+    private static int Close(string text, int open)
+    {
+        if (open < 0)
+        {
+            return -1;
+        }
+
+        var depth = 0;
+        var quoted = false;
+        for (var i = open; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quoted)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    quoted = false;
+                }
+
+                continue;
+            }
+
+            if (c == '"')
+            {
+                quoted = true;
+            }
+            else if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                var line = text.IndexOf('\n', i);
+                if (line < 0)
+                {
+                    return -1;
+                }
+
+                i = line;
+            }
+            else if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}' && --depth == 0)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    // An option of the shipped config (indented so, between from and to), with the comment over it, as lines without
+    // a comma at the end; a section's whole. Null when it can't be found.
+    private static string? Block(string text, int from, int to, string name, int indent)
+    {
+        var lines = text.Substring(from, to - from).Replace("\r\n", "\n").Split('\n');
+        var head = new string(' ', indent) + "\"" + name + "\"";
+        var at = Array.FindIndex(lines, l => l.StartsWith(head, StringComparison.Ordinal) && l.Substring(head.Length).TrimStart().StartsWith(':'));
+        if (at < 0)
+        {
+            return null;
+        }
+
+        var first = at;
+        while (first > 0 && lines[first - 1].TrimStart().StartsWith("//", StringComparison.Ordinal))
+        {
+            first--;
+        }
+
+        var last = at;
+        if (lines[at].TrimEnd().EndsWith('{'))
+        {
+            // a section: down to its closing brace, at the same indent
+            var close = new string(' ', indent) + "}";
+            while (last + 1 < lines.Length && !lines[last].StartsWith(close, StringComparison.Ordinal))
+            {
+                last++;
+            }
+        }
+
+        var block = string.Join("\n", lines, first, last - first + 1).TrimEnd();
+        return block.EndsWith(',') ? block.Substring(0, block.Length - 1) : block;
+    }
+
+    // block written on lines of its own just before the "}" at end, a comma after what was last before it
+    private static bool Insert(ref string text, int end, string block, string nl)
+    {
+        if (end < 0)
+        {
+            return false;
+        }
+
+        var lineStart = text.LastIndexOf('\n', end - 1) + 1;
+        // the last line with a value on it before then: a comma after it, unless it has one or opens the section
+        var scan = lineStart - 1;
+        while (scan > 0)
+        {
+            var from = text.LastIndexOf('\n', scan - 1) + 1;
+            var line = text.Substring(from, scan - from).TrimEnd('\r').Trim();
+            if (line.Length > 0 && !line.StartsWith("//", StringComparison.Ordinal))
+            {
+                if (!line.EndsWith(',') && !line.EndsWith('{'))
+                {
+                    var after = from + text.Substring(from, scan - from).TrimEnd('\r').TrimEnd().Length;
+                    text = text.Insert(after, ",");
+                    lineStart++;
+                }
+
+                break;
+            }
+
+            scan = from - 1;
+        }
+
+        text = text.Insert(lineStart, block.Replace("\n", nl) + nl);
+        return true;
     }
 
     // config.jsonc's server.quietLogs: on unless it says false
@@ -738,7 +1048,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             node["layersOff"] = LayersOffList();
             // "rec": this raid is being recorded (the page shows a sign); not in a replay, where it's always so
 #if RECORDING
-            if (History().Record && node["raid"] is JsonValue inRaid && inRaid.TryGetValue<bool>(out var raiding) && raiding && node["rid"] is JsonValue)
+            if (RecordOn() && node["raid"] is JsonValue inRaid && inRaid.TryGetValue<bool>(out var raiding) && raiding && node["rid"] is JsonValue)
             {
                 node["rec"] = 1;
             }
@@ -924,6 +1234,29 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
                 list.Add(game);
             }
+        }
+
+        // and every other profile on the server, not playing now ("off"): a page can be kept on one player's game
+        // while a friend plays, before that player has started theirs (not a Fika headless's own profile)
+        try
+        {
+            var live = new HashSet<string>(list.Select(g => (string?)g?["sid"] ?? ""));
+            foreach (var (profileId, profile) in saveServer.GetProfiles())
+            {
+                var id = profileId.ToString();
+                var name = profile?.CharacterData?.PmcData?.Info?.Nickname;
+                var user = profile?.ProfileInfo?.Username ?? "";
+                if (live.Contains(id) || string.IsNullOrEmpty(name) || user.StartsWith("headless_", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                list.Add(new JsonObject { ["sid"] = id, ["name"] = name, ["raid"] = false, ["off"] = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Debug($"[Satellite] No profiles to list: {ex.Message}");
         }
 
         return new JsonObject { ["games"] = list }.ToJsonString();
@@ -1377,7 +1710,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 // the game's own map, when the raid is said to be the game's own version (MapVariants, or nothing
                 // swaps it): scenes another mod adds (props, ladders) don't make it another version, even for the scanner
                 var ownMap = key == place && hint == place;
-                if (Fit(then, now, loose, ownMap, !EventScene().IsMatch(key)) is { } score && score < bestScore)
+                // (two versions that load the same scenes fit alike: the one MapVariants says it loaded is taken, by the
+                // name its mod gives that version, "bigmap~fums")
+                if (Fit(then, now, loose, ownMap, !EventScene().IsMatch(key)) is { } score && (score < bestScore || (score == bestScore && key == hint)))
                 {
                     best = key;
                     bestScore = score;

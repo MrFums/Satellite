@@ -14,6 +14,9 @@ namespace Satellite.Client
     // the ways out. Places are sent as [east, north, height] in metres, the game's own x, z and y.
     internal static class World
     {
+        // what each part of somebody's body has left, filled for each one sent (see "hb")
+        private static readonly int[] PartsNow = new int[Health.Parts.Length];
+
         private sealed class Dot
         {
             public int Id;
@@ -46,6 +49,7 @@ namespace Satellite.Client
             public int BotLevel;
             public string Side;
             public bool Person;
+            public bool PlayerScav;
             // a bot: how hard it is ("easy" to "impossible"), SAIN's personality for it, the brain layer deciding
             // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move COMET
             // has it making in a fight
@@ -55,6 +59,8 @@ namespace Satellite.Client
             public string Decision;
             public bool Ghost;
             public string Objective;
+            // why ORBIT has it leaving the raid ("loot ≥ 400k₽"): null while it isn't
+            public string Leaving;
             public string Tactic;
             public Brains.Squad Squad;
             public int Band;
@@ -68,6 +74,8 @@ namespace Satellite.Client
             public string ObjectiveBy;
             // one of PBT's cheaters
             public bool Cheater;
+            // what PBT made of it: "personality|cheat,cheat" (null: not read yet, "": nothing to read)
+            public string CheatSaid;
             // an airdrop: its crate (what's in it is told by the crate's id), and whether it's still coming down
             public LootableContainer Crate;
             public bool Falling;
@@ -282,6 +290,21 @@ namespace Satellite.Client
                 dot.Decision = Brains.Decision(player, bot);
                 dot.Ghost = Brains.Ghost(player.ProfileId);
                 dot.Objective = Brains.Objective(player.ProfileId);
+                dot.Leaving = string.IsNullOrEmpty(dot.Objective) ? null : Brains.Leaving(player.ProfileId);
+                // the moment ORBIT has it leave, and why: an event ("orbit.leave", {"why":...}), once for each reason
+                if (!string.IsNullOrEmpty(dot.Leaving) && (!LeftFor.TryGetValue(player.ProfileId, out var leftWas) || leftWas != dot.Leaving))
+                {
+                    LeftFor[player.ProfileId] = dot.Leaving;
+                    var why = dot.Leaving;
+                    Names.TryGetValue(player.ProfileId, out var leaver);
+                    Events.Add("orbit.leave", player.ProfileId, leaver, Time.realtimeSinceStartup, to =>
+                    {
+                        to.Append("{\"why\":");
+                        Text(to, why);
+                        to.Append('}');
+                    });
+                }
+
                 dot.Tactic = Brains.Tactic(player.ProfileId);
                 dot.Squad = Brains.SquadOf(player.ProfileId);
                 dot.HasHeading = Brains.Heading(player.ProfileId, out dot.HeadingX, out dot.HeadingY, out dot.HeadingZ);
@@ -298,6 +321,10 @@ namespace Satellite.Client
                 }
 
                 dot.Cheater = dot.Cheater || Cheaters.Is(player, dot.Layer);
+                if (dot.Cheater && dot.CheatSaid == null)
+                {
+                    dot.CheatSaid = Cheaters.Detail(player);
+                }
                 // the bots it goes about with, when it isn't on its own
                 var band = bot != null ? bot.BotsGroup : null;
                 dot.Band = band != null && band.MembersCount > 1 ? band.Id : 0;
@@ -359,6 +386,7 @@ namespace Satellite.Client
                 Players.Clear();
                 Still.Clear();
                 Names.Clear();
+                LeftFor.Clear();
                 Kinds.Clear();
                 Ids.Clear();
                 Born.Clear();
@@ -479,6 +507,8 @@ namespace Satellite.Client
 
         // the name of everyone seen this raid, by their profile id (a body is named by it)
         internal static readonly Dictionary<string, string> Names = new Dictionary<string, string>();
+        // why ORBIT has each bot leaving, as last told (see the "orbit.leave" event)
+        internal static readonly Dictionary<string, string> LeftFor = new Dictionary<string, string>();
 
         // and the kind each was ("Scav", "Boss"), so a body can say what it was
         internal static readonly Dictionary<string, string> Kinds = new Dictionary<string, string>();
@@ -488,6 +518,7 @@ namespace Satellite.Client
         {
             try
             {
+                dot.Person = !IsBot(player);
                 if (dot.Kind == "Main Player" || dot.Kind == "Friendly Player" || dot.Kind == "Enemy Player")
                 {
                     dot.Level = player.Profile?.Info != null ? player.Profile.Info.Level : 0;
@@ -495,22 +526,39 @@ namespace Satellite.Client
                     dot.Side = player.Side.ToString();
                     dot.BotLevel = 0;
                 }
-                else if (IsBot(player))
+                else if (!dot.Person)
                 {
                     dot.BotLevel = player.Profile?.Info != null ? player.Profile.Info.Level : 0;
                 }
 
-                dot.Person = !IsBot(player);
-
-                if (IsBot(player) && player.Profile?.Info?.Settings != null)
+                var info = player.Profile?.Info;
+                if (!dot.Person && info?.Settings != null)
                 {
-                    dot.Difficulty = player.Profile.Info.Settings.BotDifficulty.ToString();
+                    dot.Difficulty = info.Settings.BotDifficulty.ToString();
+                    dot.PlayerScav = IsPlayerScav(player.Side, info.Settings.Role, info.MainProfileNickname, info.Nickname);
                 }
             }
             catch (Exception)
             {
                 // drawn without them
             }
+        }
+
+        private static bool IsPlayerScav(EPlayerSide side, WildSpawnType role, string mainName, string scavName)
+        {
+            if (side != EPlayerSide.Savage || role != WildSpawnType.assault)
+            {
+                return false;
+            }
+
+            // SPT records the PMC name separately. Older profiles use "scav (PMC)".
+            if (!string.IsNullOrEmpty(mainName))
+            {
+                return true;
+            }
+
+            int suffix = scavName?.LastIndexOf(" (", StringComparison.Ordinal) ?? -1;
+            return suffix > 0 && scavName.Length > suffix + 3 && scavName.EndsWith(")", StringComparison.Ordinal);
         }
 
         // The kinds only a mod brings, and whether that mod is in this game: the page offers a switch for a kind only
@@ -586,6 +634,8 @@ namespace Satellite.Client
                 var killer = dead.KillerId;
                 string killerName = null, killerKind = null, weapon = null, part = null;
                 var far = -1f;
+                // killed by a gas explosion (Lab's gas, a burst pipe): nobody did it, and it's said as such
+                var gas = false;
                 var where = dead.Position;
                 Vector3? from = null;
                 // killed by their own hand (their own grenade, a fall): said as such, not as no killer known
@@ -603,9 +653,12 @@ namespace Satellite.Client
                     var kept = info != null ? info.GetType() : null;
                     var item = (kept != null ? (kept.GetField("Weapon") != null ? kept.GetField("Weapon").GetValue(info)
                         : kept.GetProperty("Weapon") != null ? kept.GetProperty("Weapon").GetValue(info, null) : null) : null) as EFT.InventoryLogic.Item;
-                    weapon = item != null ? item.LocalizedShortName() : null;
+                    weapon = item != null ? RichText.Plain(item.LocalizedShortName()) : null;
                     part = LastPart != null ? Convert.ToString(LastPart.GetValue(dead)) : null;
                     var aggressor = LastHit != null ? LastHit.GetValue(dead) as IPlayer : null;
+                    var kind = kept == null ? null : kept.GetField("DamageType") != null ? kept.GetField("DamageType").GetValue(info)
+                        : kept.GetProperty("DamageType") != null ? kept.GetProperty("DamageType").GetValue(info, null) : null;
+                    gas = kind != null && kind.ToString() == "HotGases" && aggressor == null;
                     if (aggressor != null && aggressor.ProfileId == dead.ProfileId && string.IsNullOrEmpty(killer))
                     {
                         self = true;
@@ -646,6 +699,11 @@ namespace Satellite.Client
                     else if (self)
                     {
                         to.Append(",\"self\":1");
+                    }
+
+                    if (gas)
+                    {
+                        to.Append(",\"gas\":1");
                     }
 
                     if (!string.IsNullOrEmpty(weapon))
@@ -1069,8 +1127,8 @@ namespace Satellite.Client
                     var name = point.Settings != null ? point.Settings.Name : "";
                     Still.Add(new Dot
                     {
-                        Id = ++_nextId, Kind = "Extract", Exit = point, At = point.transform.position,
-                        Text = string.IsNullOrEmpty(name) ? "" : name.Localized(),
+                        Id = ++_nextId, Kind = "Extract", Exit = point, At = ExitPlace.Of(point),
+                        Text = string.IsNullOrEmpty(name) ? "" : RichText.Plain(name.Localized()),
                         Secret = point is EFT.Interactive.SecretExfiltrations.SecretExfiltrationPoint
                     });
                 }
@@ -1104,7 +1162,7 @@ namespace Satellite.Client
                     Still.Add(new Dot
                     {
                         Id = ++_nextId, Kind = "Transit", Transit = point, At = point.transform.position,
-                        Text = string.IsNullOrEmpty(name) ? "" : name.Localized(), To = point.parameters.location
+                        Text = string.IsNullOrEmpty(name) ? "" : RichText.Plain(name.Localized()), To = point.parameters.location
                     });
                 }
             }
@@ -1477,6 +1535,11 @@ namespace Satellite.Client
                 Text(to, dot.Side);
             }
 
+            if (dot.PlayerScav)
+            {
+                to.Append(",\"psc\":1");
+            }
+
             if (dot.Person && dot.Player != null && FikaSide.Downed(dot.Player))
             {
                 to.Append(",\"dn\":1");
@@ -1498,6 +1561,29 @@ namespace Satellite.Client
             if (dot.Player != null && Health.Of(dot.Player, out var hurt, out var whole))
             {
                 to.Append(",\"hp\":[").Append(hurt).Append(',').Append(whole).Append(']');
+
+                // "hb": while hurt, what each part of the body has left (head, chest, stomach, arms, legs)
+                if (hurt < whole && Health.PartsOf(dot.Player, PartsNow))
+                {
+                    to.Append(",\"hb\":[");
+                    for (var i = 0; i < PartsNow.Length; i++)
+                    {
+                        if (i > 0)
+                        {
+                            to.Append(',');
+                        }
+
+                        to.Append(PartsNow[i]);
+                    }
+
+                    to.Append(']');
+                }
+            }
+
+            // "eh": somebody playing's energy and water
+            if (dot.Person && dot.Player != null && Health.UpkeepOf(dot.Player, out var energy, out var water))
+            {
+                to.Append(",\"eh\":[").Append(energy).Append(',').Append(water).Append(']');
             }
 
             // a bot. "df": how hard; "ps": SAIN's personality; "ly": the brain layer deciding for it; "gh": parked
@@ -1540,6 +1626,13 @@ namespace Satellite.Client
                     Text(to, dot.Objective);
                 }
 
+                // why ORBIT has it leaving ("xr"), while it is
+                if (!string.IsNullOrEmpty(dot.Leaving))
+                {
+                    to.Append(",\"xr\":");
+                    Text(to, dot.Leaving);
+                }
+
                 if (!string.IsNullOrEmpty(dot.Tactic))
                 {
                     to.Append(",\"cm\":");
@@ -1562,6 +1655,12 @@ namespace Satellite.Client
                 if (dot.Cheater)
                 {
                     to.Append(",\"ch\":1");
+                    // "chd": PBT's personality for it and the cheats it has, "personality|cheat,cheat"
+                    if (!string.IsNullOrEmpty(dot.CheatSaid))
+                    {
+                        to.Append(",\"chd\":");
+                        Text(to, dot.CheatSaid);
+                    }
                 }
 
                 // "og": where ORBIT has it heading

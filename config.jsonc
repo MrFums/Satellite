@@ -1,4 +1,6 @@
 {
+  // Which version of this file it is: the server adds what a newer Satellite brings, keeping your own settings
+  "configVersion": 3,
   // What the web map may show, for everyone who opens the page. The game always reports these. The page starts
   // with enemy PMCs, scavs, guards and bosses turned off, and each viewer can turn them on for their own page.
   // false: the server never passes that kind on, so no page can show it. Restart the server after a change.
@@ -71,7 +73,14 @@
     // false: no raid is recorded
     "record": true,
     // how many raids are kept: the oldest are deleted beyond this
-    "keep": 30
+    "keep": 30,
+    // with COMET: what each bot chose and why, for the replay's Why tab (a few percent more per raid). false: not recorded
+    "comet": true,
+    // true: all of what COMET says, its settings and its reports of the whole raid too, for its debug views
+    // (several times the size)
+    "cometDebug": false,
+    // the most COMET's decisions may take for one raid (MB): the rest of that raid's are left out
+    "cometMb": 100
   },
   // The SPT server itself. Restart the server after a change.
   "server": {

@@ -9,8 +9,87 @@
   // it is on the page (everything marked data-rec in index.html is hidden).
   const RECORDING = true;
   if (!RECORDING) document.documentElement.classList.add('norec');
+  // The page's own folder (/satellite/: index.html's <base>), and whether this is the raid history page under it
+  // (/satellite/raids/..., see "the raid history page"): the same page, laid out for the raids recorded, with no
+  // live game. The history page never opens the live stream, so a raid isn't watched (reported faster) for it.
+  const ROOT = new URL('.', document.baseURI).pathname;
+  const HIST = RECORDING && /^raids(\/|$)/.test(location.pathname.slice(ROOT.length));
+  if (HIST) document.documentElement.classList.add('hist');
+  // where this page keeps its settings (see read)
+  const STORE = HIST ? 'satelliteHistory' : 'livemap';
   // the page's own words, in the language picked (see lang.js), before anything else is written
   window.fumsLangs.translatePage(document.body);
+  // What a thing says when pointed at, in a box of the page's own (#hoverTip), not the browser's slow plain one. Every
+  // "title" on the page, now or later, is moved to data-hint as it's pointed at (and kept there when it changes while
+  // pointed at), so the browser never shows its own. The first comes after a moment; moving on to the next while one is
+  // showing, at once. Not on a touch screen.
+  const titleOf = el => el.getAttribute('title') || el.dataset.hint || '';
+  {
+    const box = document.createElement('div');
+    box.id = 'hoverTip';
+    box.hidden = true;
+    box.setAttribute('role', 'tooltip');
+    document.body.appendChild(box);
+    let owner = null, timer = 0, warmUntil = 0, px = 0, py = 0;
+    const take = el => {
+      const t = el.getAttribute('title');
+      if (t === null) return;
+      el.removeAttribute('title');
+      if (t) el.dataset.hint = t; else delete el.dataset.hint;
+      // (an icon without words still has a name for a screen reader)
+      if (t && !el.getAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', t);
+    };
+    const place = () => {
+      if (!owner) return;
+      const r = owner.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, W = window.innerWidth, H = window.innerHeight;
+      // under what's pointed at (a tall one: under the pointer), or over it when there's no room under it
+      const tall = r.height > 48;
+      let x = (tall || r.width > 260 ? px : r.left + r.width / 2) - w / 2, y = tall ? py + 20 : r.bottom + 6;
+      if (y + h > H - 6) y = (tall ? py - 12 : r.top - 6) - h;
+      box.style.left = Math.round(Math.max(6, Math.min(W - w - 6, x))) + 'px';
+      box.style.top = Math.round(Math.max(6, y)) + 'px';
+    };
+    const show = () => {
+      if (!owner || !owner.isConnected) { hide(); return; }
+      const text = owner.dataset.hint;
+      if (!text) { hide(); return; }
+      box.textContent = text;
+      box.hidden = false;
+      place();
+    };
+    function hide() {
+      clearTimeout(timer);
+      if (!box.hidden) warmUntil = performance.now() + 350;
+      box.hidden = true;
+      owner = null;
+    }
+    document.addEventListener('pointerover', e => {
+      if (e.pointerType === 'touch') return;
+      px = e.clientX; py = e.clientY;
+      // every title from here up is taken, so no outer one shows the browser's box either
+      for (let el = e.target; el && el.nodeType === 1; el = el.parentElement) take(el);
+      const el = e.target.closest && e.target.closest('[data-hint]');
+      if (el === owner) return;
+      const warm = !box.hidden || performance.now() < warmUntil;
+      hide();
+      if (!el) return;
+      owner = el;
+      if (warm) show(); else timer = setTimeout(show, 280);
+    }, true);
+    document.addEventListener('pointermove', e => { px = e.clientX; py = e.clientY; if (!box.hidden && owner && owner.getBoundingClientRect().height > 48) place(); }, true);
+    document.addEventListener('pointerout', e => { if (owner && !(e.relatedTarget && owner.contains(e.relatedTarget))) hide(); }, true);
+    for (const kind of ['pointerdown', 'wheel', 'keydown']) document.addEventListener(kind, () => { hide(); warmUntil = 0; }, true);
+    window.addEventListener('scroll', () => hide(), true);
+    window.addEventListener('blur', () => hide());
+    // a title set again while it's pointed at (a switch greyed, a count changed): taken, and the box says the new one
+    new MutationObserver(list => {
+      for (const r of list) {
+        if (!owner || !(r.target === owner || r.target.contains(owner)) || r.target.getAttribute('title') === null) continue;
+        take(r.target);
+        if (!box.hidden) show();
+      }
+    }).observe(document.body, { attributes: true, attributeFilter: ['title'], subtree: true });
+  }
   const stage = $('stage');
   const layersEl = $('layers');
   const canvas = $('markers');
@@ -40,6 +119,12 @@
   const ZOOM_MIN_DIVIDER = 1.1;
   // as close as it goes: screen pixels to a metre
   const ZOOM_CLOSEST = 48;
+  // Markers grow with the zoom (Settings > Markers, off to begin with): markers, loot and their labels grow as the
+  // map is zoomed in and shrink as it's zoomed out, as the map itself does, only less (to the power ZOOM_GROW) and
+  // within limits so they stay readable. ZOOM_PLAIN pixels to the metre (between following outdoors and indoors) is
+  // Marker size as set: further out they're a little smaller, and only right in do they reach the most.
+  const ZOOM_PLAIN = 5, ZOOM_GROW = 0.45, ZOOM_SCALE = [0.6, 1.5];
+  const zoomScale = () => prefs.worldScale !== true ? 1 : Math.min(ZOOM_SCALE[1], Math.max(ZOOM_SCALE[0], Math.pow(zoom / ZOOM_PLAIN, ZOOM_GROW)));
 
   // a lock, by its kind (KeycardDoor: "Keycard door")
   const lockName = kind => T({ Door: 'Door', Trunk: 'Trunk', KeycardDoor: 'Keycard door', Switch: 'lock|Switch', DoorSwitch: 'Door switch' }[kind] || 'Lock');
@@ -47,7 +132,9 @@
   const PLACES = {
     bigmap: T('Customs'), factory4_day: T('Factory'), factory4_night: T('Factory (night)'), Woods: T('Woods'), Shoreline: T('Shoreline'),
     Interchange: T('Interchange'), RezervBase: T('Reserve'), laboratory: T('The Lab'), Lighthouse: T('Lighthouse'),
-    TarkovStreets: T('Streets of Tarkov'), Sandbox: T('Ground Zero'), Sandbox_high: T('Ground Zero (21+)'), Labyrinth: T('The Labyrinth')
+    TarkovStreets: T('Streets of Tarkov'), Sandbox: T('Ground Zero'), Sandbox_high: T('Ground Zero (21+)'), Labyrinth: T('The Labyrinth'),
+    // (SageSPT's Tutorial-Backport: the 1.0 tutorial as a location of its own)
+    Sandbox_start: T('Tutorial')
   };
   // A map is kept by its location id; when a mod swapped in another version of the location, the version follows a
   // "~" ("Interchange~backport"). The location alone is what quests and the map's turn go by.
@@ -81,12 +168,18 @@
   const addonFor = loc => addons.find(a => a.loc === loc) || null;
   // a version told only by its scenes, which no map or add-on has: kept by their hash (8 hex digits)
   const unknownVersion = loc => /^[0-9a-f]{8}$/.test(noSnow(loc).split('~')[1] || '');
+  // a version's name without its map's in front ("Customs - Classic" on Customs: "Classic")
+  function variantShort(title, vname) {
+    const v = String(vname || '');
+    for (const name of [title, String(title).replace(/\s*\(.*\)$/, '')]) if (name && v.toLowerCase().startsWith(name.toLowerCase() + ' - ')) return v.slice(name.length + 3);
+    return v;
+  }
   // a map's name: as captured (the game's name for a mod's own location, the version's name), or else as known here
   const placeName = loc => {
     const known = maps.find(m => m.loc === loc);
     if (known) return known.name;
     const addon = addonFor(loc);
-    if (addon) return (PLACES[addon.base] || addon.name || addon.base || baseOf(loc)) + (addon.vname ? ' (' + addon.vname + ')' : '');
+    if (addon) { const title = PLACES[addon.base] || addon.name || addon.base || baseOf(loc), short = variantShort(title, addon.vname); return title + (short ? ' (' + short + ')' : ''); }
     const base = baseOf(loc), version = noSnow(loc).split('~')[1];
     return locationName(base) + (version ? ' (' + (/^[0-9a-f]{8}$/.test(version) ? T('another version') : version) + ')' : '');
   };
@@ -190,6 +283,18 @@
   // a room's light switch, by its id or name ("switch_custom_Light_00012"), as the plugin tells them too;
   // every other switch is a power switch (a lever, a gate's switch, the power for an extract)
   const LIGHT_SWITCH = /(^|[^a-z])lights?([^a-z]|$)/i;
+  const lightSwitch = d => LIGHT_SWITCH.test(d.id || '') || LIGHT_SWITCH.test(d.nm || '');
+  // whether somebody switched one during a raid: one told again standing other than it first did (each is told as it
+  // stands when the raid begins, so having switches is no news)
+  function switchFlipped(r) {
+    const first = new Map();
+    for (const e of r.events) {
+      if (e.k !== 'switch' || !e.d || !e.d.id || lightSwitch(e.d)) continue;
+      if (!first.has(e.d.id)) first.set(e.d.id, e.d.st);
+      else if (first.get(e.d.id) !== e.d.st) return true;
+    }
+    return false;
+  }
   // things the game counts among its switches that aren't one anybody looks for (Interchange's "urinal (3)")
   const NOT_A_SWITCH = /urinal|toilet|sink|shower/i;
   // a switch's own name, plainly: "reserve_electric_switcher_lever" is "reserve electric switcher lever"
@@ -208,6 +313,24 @@
   // what they're called in English too, for a search
   const SPAWN_EN = { spawnPmc: 'PMC spawn', spawnScav: 'Scav spawn', spawnBoss: 'Boss spawn' };
 
+  // A search box with an ✕ in it, shown while there's something typed, that empties it (as typing would: its input
+  // event); its box is given back to be put where the box would go (one already on the page is wrapped where it is)
+  function clearable(input) {
+    const box = document.createElement('span'), x = document.createElement('button');
+    box.className = 'clearable';
+    x.type = 'button';
+    x.className = 'clearX';
+    x.textContent = '✕';
+    x.title = T('Clear the search');
+    x.setAttribute('aria-label', T('Clear the search'));
+    x.hidden = !input.value;
+    if (input.parentNode) input.parentNode.insertBefore(box, input);
+    box.append(input, x);
+    for (const kind of ['input', 'keyup', 'change']) input.addEventListener(kind, () => { x.hidden = !input.value; });
+    x.onclick = e => { e.preventDefault(); e.stopPropagation(); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); x.hidden = true; input.focus(); };
+    return box;
+  }
+
   // ---- what the page remembers ---------------------------------------------------------------------------------
   // spanIn, spanOut: how close auto zoom goes indoors and outdoors, as metres across the screen's short side
   // hide, show: marker kinds turned off and on here. player: whose game to show, { sid, name }; none: whoever is playing
@@ -219,13 +342,13 @@
   // myQuests: only quest items and places of the quests the player has started
   // (what a page starts with, the first time it's opened, is how the mod ships: the author's own page as of 1.0.0)
   const prefs = Object.assign({ follow: true, autoZoom: false, spanIn: 120, spanOut: 400, scale: 1, zoom: 0.32, map: '',
-    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: false, orbitRush: false, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: true, keyStates: false,
-    myQuests: true, otherLoot: 30, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'tactic', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
-    rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: false, healthAll: true,
+    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, spreadNames: false, tacticWords: true, floorGrey: true, keyStates: false,
+    myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
+    rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
     orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5,
     feedPos: 'free', feedAt: { l: false, t: false, x: 0.143, y: 0.0064 }, eventsPos: { x: 0.135, y: 0.039, v: 2 }, keepZoom: true, feedKeep: true, feedFolded: false, feedBox: true, textScale: 0.9, mapLight: 100, alertSound: false, seenDead: true,
-    alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], peek: true, rosterFog: false,
-    latin: true,
+    alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], containerStyle: 'icon', containerScale: 1, peek: true, rosterFog: false,
+    latin: true, botShape: 'arrow', meShape: 'arrow', hpTab: 'events', hpEventsAll: true, hpActions: false, hpGestures: true, floatWorth: 0, chaseRing: true, nameScale: .8, doingScale: 1, tipGear: true, tipCarry: true, secureShown: false, wishMarks: true, modTeams: true, worldScale: false, sizeByKind: false,
     // the menu's groups, open or folded
     groups: { labels: true, show: true, key: true, quests: true, view: true, loot: true, alerts: true, roster: true, lootKinds: true, lootMore: true, lootKey: true,
       rosterMore: true, who: true, layout: true, spawnKinds: false, rosterRows: true, bots: true, orbitMap: false, feed: true, areas: false, boxKinds: true,
@@ -233,8 +356,14 @@
   // lootOff: the kinds of loot left off (see LOOT_KINDS). peek: what's in containers, bodies, airdrops and on bots is
   // shown. rosterFog: the Raid list names everyone seen this raid but not who's still alive. latin: names written in
   // Cyrillic are shown in Latin letters (bosses by their English names)
+  // worldScale: Grow with the zoom, off to begin with (a page that opened beta 6 before that had it on: off once)
+  if (!prefs.worldScaleOffOnce) { prefs.worldScale = false; prefs.worldScaleOffOnce = true; }
+  // botShape, meShape: how bots, and you and your friends, are drawn (see MARKER_SHAPES)
+  for (const k of ['botShape', 'meShape']) if (!['arrow', 'disc', 'dart', 'drop', 'chevron', 'cone', 'dot'].includes(prefs[k])) prefs[k] = 'arrow';
   if (!Array.isArray(prefs.lootOff)) prefs.lootOff = [];
   // boxOff: the sorts of container left off the map (see BOX_GLYPH)
+  if (prefs.containerStyle !== 'square') prefs.containerStyle = 'icon';
+  prefs.containerScale = Math.max(.5, Math.min(2, Number(prefs.containerScale) || 1));
   if (!Array.isArray(prefs.boxOff)) prefs.boxOff = [];
   // rosterShut: the groups of the Raid list folded away (a kind, or 'Ghosts'). rosterGhosts: ORBIT's ghosts in a group
   // of their own ('own'), with their kind ('in') or not listed ('hide'). lootCell, areaR: how big a rough area of loot
@@ -243,8 +372,21 @@
   // areaKinds: the kinds shown only as a rough area (before this: PMCs alone, areaPmc)
   if (!Array.isArray(prefs.areaKinds)) prefs.areaKinds = prefs.areaPmc ? ['Enemy Player'] : [];
   delete prefs.areaPmc;
-  // (once: ORBIT's squad plans and ghost fights used to start on; every page has them off now, until turned on)
+  // (once: ORBIT's squad plans and ghost fights used to start on; every page has them off now, until turned on. The
+  // history page has its plans on to begin with: a fresh one is marked done in read())
   if (!prefs.botPlansOff) { prefs.orbitMain = false; prefs.orbitRush = false; prefs.orbitFights = false; prefs.botPlansOff = true; }
+  // (once: a PMC killed by a bot used to have a red ring to begin with; now only a player's kills have one, until
+  // Corpses > "PMCs killed by bots" is turned on)
+  if (!prefs.botKillsOff) { prefs.botKills = false; prefs.botKillsOff = true; }
+  // (once: a replay's Raid events list the whole raid to begin with, not only what had happened by the moment shown)
+  if (!prefs.eventsAllOnce) { prefs.hpEventsAll = true; prefs.eventsAllOnce = true; }
+  // (once: the raid's events used to open on Tactic, which only COMET has; All now, until another is picked)
+  if (!prefs.eventsAllFirst) { prefs.eventsKind = 'all'; prefs.eventsAllFirst = true; }
+  // (once: a preset of the day before put ORBIT's and Phobos's fields, hearing circles and the rest on; off again)
+  if (!prefs.modsOnOnce) { prefs.botSAIN = true; prefs.botORBIT = true; prefs.botCOMET = true; prefs.modsOnOnce = true; }
+  // (once: a Raid history page from before ORBIT's objectives, rushes and tactics started on there has them off: on, as a new one)
+  if (HIST && !prefs.orbitOnOnce) { prefs.orbitMain = true; prefs.orbitRush = true; prefs.orbitTactics = true; prefs.orbitOnOnce = true; }
+  if (!prefs.debugOffOnce) { Object.assign(prefs, { orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false }); prefs.debugOffOnce = true; }
   // the Loot tab's Explorer: where its items are from ('real': this raid, 'can': what can spawn), of which kind ('' any,
   // a kind of LOOT_KINDS, or 'quest'), of the wishlist ('' any, 'all' on it, or one of its groups '0'..'4'), in what
   // order, and whether the whole list is shown
@@ -269,6 +411,12 @@
   // textScale: the names and words on the map, apart from the markers. mapLight: how bright the map picture is, percent.
   // alertSound: a sound with each alert
   prefs.textScale = Math.min(2.4, Math.max(0.6, +prefs.textScale || 1));
+  // nameScale, doingScale: names under markers, and what a bot is doing under its name, each on top of textScale
+  prefs.nameScale = Math.min(2, Math.max(0.5, +prefs.nameScale || .8));
+  prefs.doingScale = Math.min(2, Math.max(0.5, +prefs.doingScale || 1));
+  // floatWorth: what a pick-up written on the map must be worth, apart from Worth at least (a page from before 1.1.0
+  // may say -1, "as Worth at least": it takes what that's set to now)
+  prefs.floatWorth = Number.isFinite(+prefs.floatWorth) && +prefs.floatWorth >= 0 ? +prefs.floatWorth : Math.max(0, +prefs.worth || 0);
   prefs.mapLight = Math.min(100, Math.max(30, +prefs.mapLight || 100));
   prefs.alertSound = prefs.alertSound === true;
   prefs.feedRows = [3, 5, 8, 12].includes(+prefs.feedRows) ? +prefs.feedRows : 5;
@@ -317,10 +465,11 @@
   if (!Array.isArray(prefs.brains)) prefs.brains = null;
   delete prefs.zin;
   delete prefs.zout;
-  // names: 'some' (friends, the Goons, bosses), 'players' (every PMC too, bots or not) or 'all' (the bots too)
+  // 'some' and 'players' keep their original combinations in existing settings and presets.
+  const botNameModes = ['none', 'pmc', 'other', 'all', 'some', 'players'];
   if (prefs.allNames) prefs.names = 'all';
   delete prefs.allNames;
-  if (!['some', 'players', 'all'].includes(prefs.names)) prefs.names = 'all';
+  if (!botNameModes.includes(prefs.names)) prefs.names = 'all';
   // closeSpan: item names, and every container, show once the screen's short side is this many metres or fewer
   const CLOSE_SPAN = [20, 400];
   prefs.closeSpan = Math.min(CLOSE_SPAN[1], Math.max(CLOSE_SPAN[0], +prefs.closeSpan || 250));
@@ -331,6 +480,15 @@
   if (!Array.isArray(prefs.show)) prefs.show = [];
   if (!prefs.player || typeof prefs.player.sid !== 'string') prefs.player = null;
   const hidden = new Set(prefs.hide);
+  // The history page shows everybody to begin with: who the live map has switched off, shown as a rough area or
+  // listed without who's alive is the live map's own choice, not the recording's. (Changed here, it stays on this
+  // page: save() writes none of these back from the history page.)
+  if (HIST) {
+    for (const k of Object.keys(KINDS)) hidden.delete(k);
+    prefs.areaKinds = [];
+    prefs.rosterFog = false;
+    hidden.delete('Layer bodies');
+  }
   // cols: the marker colours picked in Settings, Colours, over the usual ones ({ 'Scav': '#rrggbb', 'Layer quest': ... })
   if (!prefs.cols || typeof prefs.cols !== 'object' || Array.isArray(prefs.cols)) prefs.cols = {};
   // the page's own two colours, picked there too: its highlights (switches, buttons, the tab shown) and what's behind
@@ -340,6 +498,11 @@
   for (const k of Object.keys(KINDS)) COL_HOME[k] = KINDS[k].col;
   for (const k of Object.keys(LAYERS)) COL_HOME['Layer ' + k] = LAYERS[k].col;
   for (const k of Object.keys(ZONES)) COL_HOME['Zone ' + k] = ZONES[k].col;
+  // The player is never black: Firefox's colour window says black as it opens, and an older page kept that. A black
+  // player is never what was picked, so it's never kept, however it got there (see setCol and save too).
+  const NOT_BLACK = ['Main Player'];
+  const blackRefused = (key, col) => NOT_BLACK.includes(key) && hex6(col) === '#000000';
+  for (const key of NOT_BLACK) if (blackRefused(key, prefs.cols[key])) delete prefs.cols[key];
   for (const key of Object.keys(prefs.cols)) {
     const look = colLook(key), col = hex6(prefs.cols[key]);
     if (look && col) look.col = col;
@@ -382,11 +545,75 @@
     set('--hover', b && light ? 'rgba(0, 0, 0, 0.06)' : null);
   }
   paintPage();
+  // The mouse pointer (Settings > Screen > Cursor): each a set from Kenney's Cursor Pack in web/cursors (CC0), as the
+  // arrow, the hand over what can be pressed and the hand dragging the map, each with the pixel it points with.
+  // 'satellite' is the stylesheet's own (idle.png, hand.png); 'system' the computer's own pointers.
+  const CURSORS = {
+    arrow: [[10, 6], [8, 2], [16, 16]], sharp: [[4, 2], [8, 4], [16, 16]], small: [[10, 6], [9, 5], [16, 16]],
+    toon: [[4, 2], [8, 2], [16, 16]], gauntlet: [[4, 3], [2, 1], [16, 16]], large: [[19, 12], [15, 4], [32, 32]]
+  };
+  // the pictures themselves, in the page (see the stylesheet's own: never a picture still on its way)
+  const CURSOR_PICS = {
+    arrow: { idle: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABKklEQVRYhe2WwW2EMBBFX6TcKcElOB1QwpZACZTgElyC0wEl2B1QAqQCSvg5ZFkZskpQ1utL+JIP+DA8/T/MAKdOnTqmDhiACLjaL3eAdmcEmloAE6BhGOS9V9M0K8QCtDUABGjVOI4yxuRu9FUBJGlZFl0ulxxi4ImRfANY5ZzLISbAVgWQpBjjvi+6qgBrJNba3I1QFWBV3/f7T7VIJIcBJCmEsI+kLoAkTdOUO/GjXksQAszzzDzPpJRIKd2uS9Q+5ECMcT+ui03KwxG0bZsPpmLaAIQQZK39zYUizbcBcM5txm8I4S5ENg+KLarANlsBMsbc7f4shmJLqrkWc9dj+MpY3vub9V3X7Rvwqf8Lljuu8IfN+PIAhAfesucEvAMfD9Q8deof6hOsnwryWFSzPAAAAABJRU5ErkJggg==', hand: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHx8fDw8PPz8/r6+vz8/Pb29vX19fj4+PT09PLy8vf39/39/f7+/vn5+fv7+/AAAA////DYTeEgAAABB0Uk5TH9/Pb08Pry+fj1/vfz+/ACsvpPYAAAEISURBVDjLldPZeoQgDAVgZ9wF0s7UcYfj+z9lNVCxil3ObX4/JCTR2y+J/giiqiTK1CUoBTjxBUiA5sOYAVBhkEHPa1rIMAC4Po+4/Qzm5/kMBgRjgcZdyoLoTkRqByo0FkwP+FQepMBkxfDshsGseQGp70PhrrFPg9KDBN0JjBCpb7XAeBId/4UDJdoT0CAPcvQnMAGRA6q4I3iGtKDia7/CZywgF4+2ngOpAQYU+NjGga2N1+CiXkMwEF9vecyAjEGBPnzG+zodfAv0enm/YyParZPKzXSvp29d4PGyrY6XCSLu1riry+NmpTHs/Buje1c/rF6ebQN3S8K7qZYVpELK/L/Le51PBtlY9mTYyj4AAAAASUVORK5CYII=', grab: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAz8/PLy8vj4+P7+/vT09P39/fv7+/n5+fb29vDw8PHx8fX19fr6+vf39/Pz8/AAAA////n8emXQAAABB0Uk5Tb7+vT4+f7w8v389fH38/AJSR+VgAAADuSURBVDjLxZPLloMgEERNMiIvdR5GRcXi/78ykIgiMCe7mVr0pm+fhqIo2jcq/hioRF3XQja20hwgGQ59RIAbu2DSWq+YtR53YgOa5/D0Y6wGVxYQGQA325x1920OrWgC4ILZRFohAgC4x4DeDvECOD5jYAEPgBJDDBgFuQM3gjEBZhQeaJDp+x3Fc4E2GQEe4OhzwMsJB7B3wDW/YgLdAAG1pP0ebL9mCajEyg71YZRg+EpuGRhls0Si57qr01u0LSUnt/sJvDpHzkZi9OcYOoDROJOCAKuTcuG6VmloZekDy0v6S+wbJ/mvXy+nB/9TVAQYONXMAAAAAElFTkSuQmCC' },
+    sharp: { idle: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABQUlEQVRYhe3XwW2EMBAF0I+UOyVQAiVQwpZACVsCdGA6QFRACbAVkA4oYbaDn0ucOMQLBsycdiRLHKzxwzBmAN7xN24AZgAE0ANItRfnYgiAQgsgAGiMoYiwLEsXUmoACIBuGGNcxF0dQJJt27qIVh1AktM0MU1Ti7js5XwJ8CCmKxCrAJKc55l5nruIXBVAkiLiIiQmIghgEUVRuIibKsBG7LNiN8CDMOoAMt5ZcRjgQRwq01MA8vxZcRrgQVTqAJLs+94C5q1FkwUAJPegXydOflIna/M+9iYex3FzTtM09vJzT+7NR7Co+ZCx2U0F70Bd1+i6DgCeAXf2BNAAeITmB1Z2YFHjUb+Am4BFWV3aG/4DiAizLFNpx7wA57s/XL048N2WD8NAkqyqyj1MVH5QKhwspdgIwe+2R+l03rEWX2YsXZU7iKZYAAAAAElFTkSuQmCC', hand: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAT09PHx8fn5+f39/fLy8vX19fb29vf39/z8/P7+/vj4+PDw8Pv7+/r6+vPz8/AAAA////R5gMtgAAABB0Uk5TDz8fzy+vj+9Pn39v31+/AIpdPiYAAADsSURBVDjLxZNbl4IwDIRRQeh1VeSilE7+/69cehRs6qm+7c5rv9Nkkknx80XF3wGmslZ9ABSCVB7Q6IceNg8ALd2AMgtY3Ik6HD/0cCaaUWeBAhiJzpC7RkobZBKbFTqiAZEaDjSYiKj33g/D7Fq6QyeTrDFTrAk7DgicGNBDcKAEbjHQPi29lqXDKCJdYTigcGXABdUGFMIGYxxYJr8B5uGc26AIqJPybz8A7+9LD3YDNDrn3MgBD5n2MPmokgP2L5ulWPanA7M2Ok7PcLBUNwLwSyU3d1jzl8Re6XXbMncX5gAc7HH/D6eX1S9UW04FBwdA+QAAAABJRU5ErkJggg==', grab: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGBQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA7+/vf39/b29vT09Pr6+vz8/P39/fj4+PLy8vHx8fn5+fX19fPz8/Dw8Pv7+/AAAA////E/uRlwAAAA90Uk5TT2+PLx/vD89ff6+/3z8AT34gawAAAMlJREFUOMvVk8kSgyAQRFHjxmLivgDN//9lsMooIFU520d4xUxPD6T5I/I8oGJAmXIgT6IAxaUkAEi5n6pV64/cRrOC+cALWKRCbw5pcB8QkMYTEAKtDywQQYnFBzbUHpBxjB6gkbtAbQ34L5j5qEEOD+3bxGuQqAerHtQF5hugkTo95JBjAExuiYZwqCFssnJtFmVATL9ZkytJt49BHQ9cQMGxnferCtPch2kD7WzceuoUQIv7wgh+bksp4itXVJQxRuvs2R8noi91AUmEYAFMOQAAAABJRU5ErkJggg==' },
+    small: { idle: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA+klEQVRYhe2WwRHCIBBFPzZACZZACSnBEpIOKMESLCElaAcpgRIogXTwPRgcxKjESdaDvJm97n8zsAtApVIp4whgmKr5RTizOkkKeAB0zrHv+1SiB6AlBAiAEecctdZR4iwh8SBAkt57GmOihAOwFxUgyRBCKhEAGFGBKNG2bXovDqICLySsqEDEWrvZmBYJkJwbU1mBGYmjuABJDsMQBfyn5qpQACQXWSt1b/02Y7eoa8I4jui6Dkqp2Zq4fNs/ZfYImqbJH6i8HFZa008CycitFlIskNzyTddvSgDAEEL+ErYS4cBtq+Xnu9qSKUFPgXGuxT4ilcp/cAWokp6w3TPm0gAAAABJRU5ErkJggg==', hand: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA39/fLy8vX19fn5+fT09PDw8Pb29vHx8fj4+Pv7+/7+/vr6+vz8/Pf39/Pz8/AAAA////tzc9bgAAABB0Uk5Tr2/vT1/Pvy8PH3/fj58/APK3gjMAAADaSURBVDjLzdPdsoIgFIZh987SRLRdaf6AL/d/lUkSg+xhOu075ZlhsdYiaz8k+ybQSAF1GuS8UqdACfd5nKFIgB/uZo1GJkCFtkBB2TY2MTiwWGAeuMgyKlKgLBjgsayBUwRqehNkhPMeFHQhMD1V1CjBHIILYg/O2fZQnz+aENS28ikEN9fVzFVA12sVgsm9YwNHriYOBADUJzDF57N7xvsKHYNlV+QBFq2HcfrfSj/NLYM7V917d3yj8qqSv+uobvb+K34xdktb5kc/7tRWNxLESRbf+bNSeQJ8ck3LJv41AwAAAABJRU5ErkJggg==', grab: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAF1QTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAz8/P39/fHx8fDw8Pb29vf39/Pz8/X19f7+/vj4+PLy8vn5+fr6+vv7+/AAAA////7hJQLQAAAA90Uk5Tz48fTz8vr99fD5+/f+8AphdAVwAAAK9JREFUOMvlk9kOgyAQRW2tG1tbl7owd/7/M6WLCmjSD/AkvJAT5oYLiflDckbhogEUbonqQBBSYkVXsVAl7/2J+WGZ7yNULOSoLU09f2n3gobljRZ5LBQgT6A1xCKkn/kbNcpQ0Gh6XxiWGT/hhpEDCEUkdLGgA+EaRWALGWYQwOiH6OKQRmm8/AP0rovMMwbsb9KY0k2ZiGhonq7Oo7rV1qU6fg+Za1xKodLz/YsZER9EDgI2dGgAAAAASUVORK5CYII=' },
+    toon: { idle: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAT09Pr6+vHx8fn5+fb29vz8/Pj4+P39/fv7+/Ly8vPz8/X19fDw8Pf39/7+/vAAAA////hUkL9wAAABB0Uk5Tj29Pr18vH7+ff+/P3w8/AK5QtPIAAAETSURBVDjLlZPbmoMgDIStVlEEulateGJ8/6dckGqN1XZ3bvN/OUyS4PZFwV8AmTLGokzJMyDHUyK9qAMgw73Quqw6T+XpJaGAQDF56Ud/n6ErAYBpI6PHDkKeA04tFC1RfwYiPGh8BJd0iorE632TIToC2HEFKRFjoCXKAWDJxknAUMKMFgnkxmq9H9SMAM8WIMU4vanprevSAxn66UBNC+YBtRtjJQbIGUi82fVboc46Ol+UcF5WQLPrdMlwu2Lo3J5pCrP24OZw50QNs3GerEcrlXKVyg3Qg8e7q1YYzCbud07OPnp10S8rJUCyDmLzh0ePk+Fn6S8+/CzJnetFizw+eb34+Rvy9DdDYcPqv8/7Ub8qDVZlSNwk+QAAAABJRU5ErkJggg==', hand: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHx8fDw8PPz8/r6+vz8/Pb29vX19fj4+PT09PLy8vf39/39/f7+/vn5+fv7+/AAAA////DYTeEgAAABB0Uk5TH9/Pb08Pry+fj1/vfz+/ACsvpPYAAAEISURBVDjLldPZeoQgDAVgZ9wF0s7UcYfj+z9lNVCxil3ObX4/JCTR2y+J/giiqiTK1CUoBTjxBUiA5sOYAVBhkEHPa1rIMAC4Po+4/Qzm5/kMBgRjgcZdyoLoTkRqByo0FkwP+FQepMBkxfDshsGseQGp70PhrrFPg9KDBN0JjBCpb7XAeBId/4UDJdoT0CAPcvQnMAGRA6q4I3iGtKDia7/CZywgF4+2ngOpAQYU+NjGga2N1+CiXkMwEF9vecyAjEGBPnzG+zodfAv0enm/YyParZPKzXSvp29d4PGyrY6XCSLu1riry+NmpTHs/Buje1c/rF6ebQN3S8K7qZYVpELK/L/Le51PBtlY9mTYyj4AAAAASUVORK5CYII=', grab: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAz8/PLy8vj4+P7+/vT09P39/fv7+/n5+fb29vDw8PHx8fX19fr6+vf39/Pz8/AAAA////n8emXQAAABB0Uk5Tb7+vT4+f7w8v389fH38/AJSR+VgAAADuSURBVDjLxZPLloMgEERNMiIvdR5GRcXi/78ykIgiMCe7mVr0pm+fhqIo2jcq/hioRF3XQja20hwgGQ59RIAbu2DSWq+YtR53YgOa5/D0Y6wGVxYQGQA325x1920OrWgC4ILZRFohAgC4x4DeDvECOD5jYAEPgBJDDBgFuQM3gjEBZhQeaJDp+x3Fc4E2GQEe4OhzwMsJB7B3wDW/YgLdAAG1pP0ebL9mCajEyg71YZRg+EpuGRhls0Si57qr01u0LSUnt/sJvDpHzkZi9OcYOoDROJOCAKuTcuG6VmloZekDy0v6S+wbJ/mvXy+nB/9TVAQYONXMAAAAAElFTkSuQmCC' },
+    gauntlet: { idle: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAG9QTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAj4+PT09Pf39/29vbX19fLy8vr6+v2NjY+Pj46+vr8vLyPz8/0tLSDw8PHx8fn5+fb29vz8/P7+/v39/fzMzMAAAA////3KknjQAAAA50Uk5TH4+vb78/31/vzw+fLwBgKHyKAAAA40lEQVQ4y7XT2RaCMAwEUDf24r6ztUz+/xttUDQcor7oPHHKZQgUJvmXTH4CTAJkwQcQgxPO0zcgAFyzLaDXeGAAS2SrHddEqXKLEEviNLWviTMzAnOU9Eh18TWJrGGQAk0vyNXloKZ7Dxm2JLJfcY0RIEBhpSC3LpHJN5mgomEcQgki7Lrl8+bcC0CCNL6PeWjbw1EDfsyaV0+tjzsqwKDorruyuCqgH7OraDUQ4fKq0IAf0/G69ecbDeTT+5ikPyYfvHZMB/kC+8/Ajyk2xI7B49N8ZjYCZiHPD7b7/3/Wn8ENxmRP338BgM8AAAAASUVORK5CYII=', hand: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAVxQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAqKioJycngICAa2trenp6LCwsfn5+ZWVlw8PDJiYmGhoaHh4erKyspaWlDAwMn5+fVFRUOjo6/v7+mpqasbGx+/v7kJCQpqamvLy89vb2m5ubt7e3ubm59PT0MzMz8vLyg4ODc3NzmZmZGRkZDg4OOTk5+vr6Ly8vTExMX19fb29vT09P8fHxZmZm7e3t9/f37u7u9fX1/Pz8v7+/Pz8/DQ0Ns7Oz6+vr8/PzjIyM/f39f39/7Ozs29vb0NDQzc3NDw8P19fX4uLi1NTUzs7O6urq6enp3d3d4eHh2dnZr6+vHx8f09PT0dHR+fn58PDw1tbW2NjY3Nzc5+fn5eXl5OTk4ODg3t7e0tLS1dXV2tra39/f4+Pjz8/P6Ojo5ubm7+/vzMzMAAAA////w/2QKQAAABB0Uk5T339fbw+Pz0+vP58vH++/AFvDjWkAAAHfSURBVDjLhZPpV9pAFMWjbAkkM3bfV2tb7b661g1EBLRUC22TNlFBpSAhufP/n9OZAHYGjsf7Kefc37nvzXsvGr1AGjV1QnTjfMC0wKVlYoQQ8ZnMDAE6HDs7D0njKgDYjLEHFWy9fPEs/8R+BJhDQMCB4vOZtYK3uul3Tx/CkqtoBAvs8ZQ7XVhaLde69SU3mFcILQNcd1devQnK1XrDY0KLSMrPTAFzu95y1W8ExchngYOEBNCUhWu8uO+ygTpSoxwwY8CNI49JWoCulADuuLLPggoyZwDBrJ1tM1WlswjxCjYqHhHrAwZyI/b62vJTID1IcIbsz0Gt3jid3EA6HvWQhJPLObzRxaiRda/qd492j9v5DSTj0T2QwRorHcZWyrW68E8OWzYnTDEHahoGn4uhY7ZY2BTxP9s/DlsH+3dv861o/6cet5AX8cLf/vXt717z5i0QCaAJvPX78dz//afzNctvTQJSeMfjhX+wv9fkfvgFmgwY+NSLF/7O9zDcAuQeKMXH45OoPI/n/ntgjCqAhSg+Kh+GpWiYCkBwrzWI5/WjYStAAld5fK/8h/4yFGAMV3rxpdeANU5HAAOXmjsTl+fu87mnTToKxK3+Vqy0fJPyqMTiSCKl/N0X6B9xHOH3W6F8BQAAAABJRU5ErkJggg==', grab: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABGdBTUEAALGPC/xhBQAAAWhQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKCgogoKCb29vj4+PTU1Nbm5uwsLCxcXFJycnGhoaOzs7Xl5eTExMrq6ukpKSlJSUKioqDAwMp6envr6+srKyLy8vDg4OnJyck5OTVlZWo6OjqKiovLy89PT0gICAMzMzOjo6jY2N/Pz8Z2dnxsbGmZmZGRkZr6+vqqqqDQ0Nn5+f8fHx8PDwtra29vb2/v7+ZmZm9fX1jIyM7u7u/f398vLyzMzM+Pj4Hx8fT09PHR0dPz8/9/f3+fn5+/v7f39/8/Pzzc3N3Nzcv7+/0tLSz8/Pzs7O7Ozs09PT0dHR5eXl7e3t4eHh4+Pj4ODg3t7e1dXVDw8P2NjY1tbW0NDQ19fX39/f4uLi2dnZ29vb5+fn6+vr5OTkX19f2tra3d3d6enp6urq1NTU6Ojo5ubm7+/vAAAA////J4p8DAAAABB0Uk5Tb0/fj19/P68Pzx8vv++fAIDFUDwAAAHjSURBVDjLhZPpV9NAFMXTNdskQdx3RQX3XUF2BITuxQpV6tKg0EJpbZvkzr/vTJOSTDke7od8yP2d++a9mSdZZ0iyNJkQOf1/QDPAFE/G2Vc2CTG1EUDG5nSljVCGLgLANKV01s518k/s7O1b2RGCAR4D1p7OrJTnH99z3P4dIHoiiWCcLhULi+W51WrX7c4VvYyQIenA9UL+2bpX7R318iyMejmoSqRN3cCNxnyt53Q3qC9vE4kIYCkGrrUc16MnqgB6CCgq6+3RboFGVAIJARP2+UrmVdSnnn0SIVnANvtTEQA6CzkC0NNi55SGgIr2qP160XsImAEQwwhRXK/2HHdqEqbit5kEMqG9Vq61ukfucWPhw2BevFLawIODwN/wuL/74/vB3/uM0AaApatBmaWVVR5/zP3D5s2r7Fb8syoyYOfapbe1FvcbP3997jT365evgATNWGnCH8sbP577e7/7X/5cwrBbJi1l4qXjlz9s7nN/ZxlxKfI2NGQH8dyvf/22vfWRXVoUYEP1y7N47r8DUpYAqFhg8X75nU+lwTAFgGAiiGf+sj9sAUjgYmcvKP8+uAwBSKHtxz9/wfYjaZ0C0hir92fOXbjLRjLcMAFQjOF2hQsoAFaMz5MkYsJ2n6F/D5nrbs+c8cIAAAAASUVORK5CYII=' },
+    large: { idle: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABGdBTUEAALGPC/xhBQAAAGBQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAj4+PT09PX19ff39/n5+fHx8fr6+vz8/PLy8vb29v39/f7+/vDw8PPz8/v7+/AAAA////QhuJ3QAAAA90Uk5TT5+PX78fr98vf+/Pbw8AvrqYMwAAAURJREFUWMPtltuWgjAMRbmqBcoo4IVKk///y7FolcVgG8LbrOaFB1c32W2oJ6o3VhQAAfBvATLJsl2aswGygLEqJiB/rQfYSRYghnftDxyAaWDQP3eqxh+AWacQ1UDUWASgqYam8R2AmqThANA0XACShhtA0PAA/Bo+AOLNreEH4NmpQQBgf3VoUABODRrAagjJBViNUnIBVkPwAU+NYgMAe/PbFsBlG0C3ndlFFkA1x+51TzI3cbD3bME8Rv3t/eQ9GFsQ+cpR7mcHUK37mC7XYdLCaWmInID2MXd6NkQVFaBRHc1z3kJJAZQwqbNnDJcA1RTQzU6SlA9sC+OztctPQFWoZWz+oMu0TmwLqn3eJhCty0jSrGmwv93BkVlcIUtMtwP2YnVK+6QdgCzixLzUfoNJzsyJh/hxFlkqQ1YOgADw1i9XzBN/ZZRL0AAAAABJRU5ErkJggg==', hand: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHx8fj4+PLy8vT09Pb29vr6+vPz8/z8/Pn5+f39/fX19f7+/vv7+/Dw8Pf39/AAAA////I/L0jAAAABB0Uk5Tr59PH3/PD19vj98/L7/vAGFgATcAAAJKSURBVFjD5ZfbgoIgEIbRSkWFtszME/D+T7kOpnLSYPdu978qk6+B+WcAdP2l0N8D4AsHkfRngJTwRZcyHFDkXBEtQwEZ1+VH2ACxHDWyYdLrDp/zMICM/9GLWQ/4hkMABYx4iVWSkAQAoun9Tih6Tg+yAACd3m9VwA1yGQCAiNXxoocnp18AROW1jEhNQq8Baq9MaotY6yGM0yMwU1IU5zMhVBoljw7S+NQBkMmcXAyDclLuG0lLg2i4WzR1AvD0E9NDuO8QeOkCnKYfvnTAbX79WbHb0My5HToZg7MaYbKDbgU2lZYwJAnZXjl34rMqLQQFkEA1958B/aiGoHYkpNfjrl6QSxcgta3gVKtWiQqAORhW2F8F7OrKkW2F3TnkLkBsW8EtWMbYtS9QywpuQZUgFwB7WqHdGqYOKD2toDRMBVDgueRfQcu49YO17n2s0C/NZgWo+5qPFbplDmgz4SoWYucZkMjJd++iF555oBsAjgVf/qNB8I8rQO6LtQgGlAsg8lx7E1AsABoegB4Bt3YlPzNfVUBgALWWhR8AOs0HvlVsdIRiBRDPKt4tJmnkIB89166IViePrf/4Ztsg0VZLI+tDAiBaS8PzKbNjs4bjaG6LDZV+gI0N/P5ojicQmW09JuYhoNrJbAMppI6dKbUOM51rUYZRmYDRlcvsLIUWlL2uvTwe8PTTlSdZwtERLRuN8Qd3ppi+EdW70mt2Pzxk2VGc3Sesy8n71pZgag3Ps6BrX5Lp2SVx+L2xzN5h5Lg4/Yurb7C+Ae2BcQ7NXSPKAAAAAElFTkSuQmCC', grab: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABGdBTUEAALGPC/xhBQAAAGNQTFRFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAj4+PX19fr6+vz8/PLy8vDw8PHx8fb29v39/fn5+fT09P7+/vPz8/v7+/f39/AAAA////wPVr6gAAABB0Uk5Tnx9v318vT4+vz+9/Pw+/APYd37wAAAHySURBVFjD7ZfZkoMgEEVxNyomatwX+P+vHBaToIJ0JjVPk/tEBTglvcANun4o9AX8L0CQvQlwogvhSvI08+NEjlEIBeCI6JVjEABfiEkXfA7AfpznuXk/+4ZTQKysXDrKVA1sOJRiWIjffTMgU/fPdNVMhsewqtmEZwRk6pdOVKeSTwUGQCBy1RTLsrQNWbQAemdLUj0Ai/13ua5bRj1gMQN8vr+gFp0AkPHgquZdIhVAzjNnBXS8lsyA2Qqg/KBYC+A1cLMDJrYs1AJSNtPaATyKSAsIX0k8U7U9gwJw+MxoJzRsmasBYNEHPewM3hHgiw6uKwpK5KsdHgBXlDEgi2seoj3A42U4gvbTXq0l9F4AhUa+eAfgJxgoVLylsy0gBvWBGoQdANgHSiI1gP5TQAsGFEcAb6TmrRgEW0BAYL0sVR/TKAoJGoVSvdWQ0susFDpoCA6lfF1f4wFYiMGxnVNJuP22ndnDJk1EBenmSPu0YZ8jaktPDcYr7XkrjLZeVp8mpLEHreVhMr1ML2tTnpYASZwThyKfaANhbG0O5VlRuruha2uyC4DWpcmKanZl3fXT6lxcq81ba7Ie+lmI+ZWpeRgfLwMYTTcxWrwUg5xqkGt3J5ED9sobvycN6tEmW8x2mOarUBpm338sX8DfAn4AxaBbZjATF9IAAAAASUVORK5CYII=' }
+  };
+  if (prefs.cursor !== 'system' && !CURSORS[prefs.cursor]) prefs.cursor = 'satellite';
+  function paintCursor() {
+    const root = document.documentElement.style, set = CURSORS[prefs.cursor];
+    const at = (part, spot, then) => 'url("' + (CURSOR_PICS[prefs.cursor] || {})[part] + '") ' + spot[0] + ' ' + spot[1] + ', ' + then;
+    const want = prefs.cursor === 'system' ? { '--cur': 'default', '--cur-hand': 'pointer', '--cur-grab': 'grabbing', '--cur-text': 'text' }
+      : set ? { '--cur': at('idle', set[0], 'default'), '--cur-hand': at('hand', set[1], 'pointer'), '--cur-grab': at('grab', set[2], 'grabbing'), '--cur-text': at('idle', set[0], 'text') }
+      : null;
+    for (const k of ['--cur', '--cur-hand', '--cur-grab', '--cur-text']) { if (want) root.setProperty(k, want[k]); else root.removeProperty(k); }
+  }
+  paintCursor();
+  $('optCursor').value = prefs.cursor;
+  $('optCursor').onchange = e => { prefs.cursor = e.target.value; save(); paintCursor(); };
+  // The live map and the raid history page keep their settings apart: the live map's as "livemap", the history
+  // page's as "satelliteHistory", so neither changes the other. Only the language is one for both (lang.js reads it
+  // from the live map's). The first time the history page is opened after they were split, it takes over only what
+  // was its own of the settings they shared (a replay's speed, its panels, trails, minimap and kill marks).
   function read() {
-    try { return JSON.parse(localStorage.getItem('livemap') || '{}') || {}; } catch (e) { return {}; }
+    try {
+      const own = localStorage.getItem(STORE);
+      if (!HIST) return JSON.parse(own || '{}') || {};
+      const live = JSON.parse(localStorage.getItem('livemap') || '{}') || {};
+      let mine = own ? JSON.parse(own) || {} : null;
+      if (!mine) {
+        // (ORBIT's squad plans start on here, whatever the live map has: botPlansOff is marked done so it leaves them on)
+        mine = { botPlansOff: true, orbitOnOnce: true };
+        for (const k of Object.keys(live)) {
+          if (/^hp/.test(k) || ['mapDifficulty', 'mapPersonality', 'minimap', 'killKeep', 'trailMs', 'eventsKind', 'eventsAllFirst', 'eventsAllOnce', 'debugOffOnce', 'mapDoing', 'orbitLines', 'orbitNames', 'orbitHear', 'orbitFights'].includes(k)) mine[k] = live[k];
+        }
+      }
+      // Earlier builds kept the replay name filter in hpBotNames alongside live settings.
+      if (mine.hpBotNames !== undefined) {
+        if (mine.names === undefined) mine.names = mine.hpBotNames;
+        delete mine.hpBotNames;
+      }
+      if (live.lang) mine.lang = live.lang;
+      else delete mine.lang;
+      return mine;
+    } catch (e) { return {}; }
   }
   function save() {
-    try { localStorage.setItem('livemap', JSON.stringify(prefs)); } catch (e) { /* private window */ }
+    try {
+      for (const key of NOT_BLACK) if (prefs.cols && blackRefused(key, prefs.cols[key])) delete prefs.cols[key];
+      localStorage.setItem(STORE, JSON.stringify(prefs));
+      // (a language picked on the history page: the live map's too, as that's where lang.js reads it)
+      if (HIST) {
+        const live = JSON.parse(localStorage.getItem('livemap') || '{}') || {};
+        if (live.lang !== prefs.lang) {
+          if (prefs.lang) live.lang = prefs.lang;
+          else delete live.lang;
+          localStorage.setItem('livemap', JSON.stringify(live));
+        }
+      }
+    } catch (e) { /* private window */ }
   }
 
   // ---- state ---------------------------------------------------------------------------------------------------
@@ -427,6 +654,7 @@
   let floorEl = null;           // that floor's own tiles, cut to the building's shape
   let floorTiles = [];
   let floorEdge = [];           // the outline of where that floor is: [east, north, east, north] lines
+  let floorOwn = [];            // in a building: the outline of the floor shown itself, where it's less than the building
   let period = 100;             // milliseconds between the game's reports, about
   let told = 0;
   let places = null;            // where things stand on the map shown: { loc, boxes, locks, spawns, names }
@@ -457,11 +685,14 @@
   let questsPrint = null;
   let find = '';                // what the search box asks for, lower case; '' for nothing
   // The menu: one panel with a tab each for the raid, its loot, the quests, the map and the settings.
-  const TABS = ['raid', 'loot', 'quests', 'map'].concat(RECORDING ? ['history'] : [], ['settings']);
+  // (raid history has a page of its own, with its own settings: the live map's menu has no tab for it)
+  const TABS = ['raid', 'loot', 'quests', 'map', 'presets', 'settings'];
   let tab = TABS.includes(prefs.tab) ? prefs.tab : 'raid';
   // A phone, upright or on its side: the menu is a sheet (from the bottom, or down the right), and the map's buttons
   // are round ones down its right edge (see placeQuick).
   const phone = window.matchMedia('(max-width: 700px), (max-height: 520px)');
+  // (the map picker says "Connecting…" at once: see mapBtnSays)
+  if (!HIST) document.getElementById('mapBtnText').textContent = T('Connecting…');
   // how many pixels are drawn to a point of the screen. A phone's has three or four, and drawing every one each
   // frame is slow there: two at most, unless "Lighter drawing on a phone" is off
   const pixelRatio = () => {
@@ -521,6 +752,9 @@
     rosterPrint = null;
     dirty = true;
     if (id === null) backToPlayer();
+    // (a replay's Why tab: about the one followed now)
+    if (HIST && prefs.hpTab === 'bots') hpSideShow();
+    if (HIST && replay && prefs.hpActions) showActionOverlay(replay);
   }
   // The zoom the player was being followed at, before the map was taken off them (a drag, a look at something,
   // somebody else followed): put back when it returns to them. Without auto zoom only; with it, the zoom is the one
@@ -570,8 +804,13 @@
   }
   function centreOn(x, y) {
     const [a, b] = spin(x, y);
-    panX = -zoom * a - cover.r / 2;
-    panY = zoom * b - cover.b / 2;
+    const nx = -zoom * a - cover.r / 2, ny = zoom * b - cover.b / 2;
+    // (drawn again only when that moves the map: following somebody standing still, every frame, kept it drawn
+    // sixty times a second for nothing. Within a little over half a pixel is where it is already: the map is put on
+    // whole pixels once it's still, see frame)
+    if (Math.abs(nx - panX) < 0.6 && Math.abs(ny - panY) < 0.6) return;
+    panX = nx;
+    panY = ny;
     dirty = true;
   }
   function setZoomLimits() {
@@ -586,15 +825,42 @@
     if (!map) return;
     const slack = 48;
     const v = view();
-    // the menu covers one side of the screen while it's open: the right, or the left when it's swapped with the
-    // Raid list (on a phone it's a sheet: see cover)
-    const covered = $('panel').hidden || phone.matches ? 0 : Math.min($('panel').offsetWidth, vw / 2);
-    const left = prefs.swap ? covered : 0, right = covered - left;
-    const wide = (v.max.x - v.min.x) * zoom, tall = (v.max.y - v.min.y) * zoom;
-    if (wide + 2 * slack <= vw - covered) panX = -zoom * (v.min.x + v.max.x) / 2 + (left - right) / 2;
-    else panX = Math.min(Math.max(panX, vw / 2 - slack - right - zoom * v.max.x), slack - vw / 2 + left - zoom * v.min.x);
-    if (tall + 2 * slack <= vh) panY = zoom * (v.min.y + v.max.y) / 2;
-    else panY = Math.min(Math.max(panY, vh / 2 - slack + zoom * v.min.y), slack - vh / 2 + zoom * v.max.y);
+    // (the map stays in the middle of the screen whether the menu is open or not: opening it doesn't move the map.)
+    // But it can be dragged on until its edge is clear of what's laid over it (the menu, the Raid list, the bar along
+    // the top, a phone's sheet), so no part of it is stuck underneath.
+    const { left, right, top, bottom } = overMap();
+    // Along each way: smaller than the room between them, it's held between the middle of the screen and the middle
+    // of that room; bigger, its edges are kept clear of them, the middle of the screen always allowed too. The two
+    // meet where the map is just as big as the room, so zooming across that size never makes it jump (it did: from
+    // the screen's middle to the room's, half the difference of what's laid over each side).
+    const keep = (p, mid, lo, hi) => lo >= hi
+      ? Math.min(Math.max(p, Math.min(mid, (lo + hi) / 2)), Math.max(mid, (lo + hi) / 2))
+      : Math.min(Math.max(p, Math.min(lo, mid)), Math.max(hi, mid));
+    panX = keep(panX, -zoom * (v.min.x + v.max.x) / 2, vw / 2 - slack - right - zoom * v.max.x, slack - vw / 2 + left - zoom * v.min.x);
+    panY = keep(panY, zoom * (v.min.y + v.max.y) / 2, vh / 2 - slack - bottom + zoom * v.min.y, slack - vh / 2 + top + zoom * v.max.y);
+  }
+  // how far in from each side of the screen what's laid over the map reaches (pixels); measured at most four times a
+  // second, as measuring makes the page lay itself out
+  let overAt = -1e9, overWas = null;
+  function overMap() {
+    const now = performance.now();
+    if (overWas && now - overAt < 250) return overWas;
+    overAt = now;
+    const out = overWas = { left: 0, right: 0, top: 0, bottom: 0 };
+    for (const id of ['panel', 'side', 'bar']) {
+      const el = $(id);
+      if (!el || el.hidden) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      // across the screen (most of its width): along the top or the bottom (a phone's sheet); else down one side
+      if (r.width > vw * 0.6) {
+        if (r.top + r.height / 2 < vh / 2) out.top = Math.max(out.top, r.bottom);
+        else out.bottom = Math.max(out.bottom, vh - r.top);
+      } else if (r.left + r.width / 2 > vw / 2) out.right = Math.max(out.right, vw - r.left);
+      else out.left = Math.max(out.left, r.right);
+    }
+    out.bottom = Math.max(out.bottom, cover.b);
+    return out;
   }
   // the part of the map that's on the screen, in screen pixels
   function mapBox() {
@@ -621,7 +887,9 @@
   }
   function zoomBy(times, sx, sy) {
     zoomTarget = Math.min(Math.max(zoomTarget * times, zoomMin), zoomMax);
-    zoomAt = following() && inRaidHere() ? null : [sx, sy];
+    // (about the middle while somebody is followed: held at the pointer, the zoom moved the map one way and keeping
+    // them in the middle the other, frame by frame, and it shook)
+    zoomAt = (following() && inRaidHere()) || chased !== null ? null : [sx, sy];
     // with auto zoom on, zooming by hand while the player is followed says how close "indoors" or "outdoors" is;
     // zooming while looking about doesn't
     if (autoZooming() && zoomState !== null && chased === null) {
@@ -629,7 +897,10 @@
       prefs[key] = clampSpan(Math.min(vw, vh) / zoomTarget, zoomState ? SPAN_IN : SPAN_OUT, prefs[key]);
       showSpans();
     } else prefs.zoom = (zoomTarget - zoomMin) / (zoomMax - zoomMin);
-    save();
+    // (kept once the wheel has stopped, not at every turn of it: each save writes every setting, and a zoom going on
+    // stuttered)
+    clearTimeout(zoomBy.saving);
+    zoomBy.saving = setTimeout(save, 400);
   }
   // the zoom sliders: closer to the right
   function showSpans() {
@@ -662,8 +933,10 @@
     const vname = typeof raw.vname === 'string' && raw.vname ? raw.vname
       : /^[0-9a-f]{8}$/.test(version || '') ? T('another version') : version || '';
     const title = PLACES[base] || (typeof raw.name === 'string' && raw.name ? T(raw.name) : base);
+    // (MapVariants names a version after its map, "Customs - Classic": said as Customs (Classic))
+    const short = variantShort(title, vname);
     return {
-      loc: raw.loc, v: raw.v, base, title, vname, name: title + (vname ? ' (' + vname + ')' : ''), tile: raw.tile, cols: raw.cols, rows: raw.rows,
+      loc: raw.loc, v: raw.v, base, title, vname, name: title + (short ? ' (' + short + ')' : ''), tile: raw.tile, cols: raw.cols, rows: raw.rows,
       small: !!raw.small, floors: readFloors(raw.floors),
       rawZones: zones.filter(z => z.k !== 'claymore' && !z.off),
       zones: zoneAreas(zones.filter(z => z.k !== 'claymore' && !z.off)),
@@ -777,7 +1050,9 @@
         const pl = loops(p && p.l);
         if (pl.length && p.n > 0 && Number.isFinite(p.h)) parts.push({ n: p.n | 0, h: p.h, t: Number.isFinite(p.t) ? p.t : p.h + 3, a: +p.a || 0, l: pl, box: boxOf(pl) });
       }
-      if (l.length && parts.length) out.push({ l, parts, box: boxOf(l), size: loopsArea(l), floors: [...new Set(parts.map(p => p.n))].sort((a, b) => a - b) });
+      // (with the ground round it and the floor one walks into from there, as the capture measured them: see floorName)
+      if (l.length && parts.length) out.push({ l, parts, box: boxOf(l), size: loopsArea(l), floors: [...new Set(parts.map(p => p.n))].sort((a, b) => a - b),
+        g: Number.isFinite(b.g) ? b.g : undefined, gn: Number.isFinite(b.gn) && b.gn > 0 ? b.gn | 0 : undefined });
     }
     return out.length ? out : null;
   }
@@ -1035,18 +1310,31 @@
     const lap = lapShown || lapNow();
     img.style.transform = 'translate(' + (img.bx - lap / 2) + 'px,' + (img.by - lap / 2) + 'px) scale(' + (map.tile + lap) / TILE_BOX + ')';
   }
-  // laid again once the zoom has changed enough to tell
+  // laid again once the zoom has changed enough to tell. While it zooms, only once it has doubled or halved: laying
+  // every tile again makes the browser draw the whole map again, and mid-zoom (every fifth more or less) it stuttered;
+  // the zoom settled, it's laid again as it should be, when the map is drawn sharp anyway.
   function layTiles() {
     const lap = lapNow();
-    if (lapShown && Math.abs(lap - lapShown) < lapShown * 0.2) return;
+    if (lapShown && (layersEl.classList.contains('zooming') ? lap < lapShown * 2 && lap > lapShown / 2 : Math.abs(lap - lapShown) < lapShown * 0.2)) return;
     lapShown = lap;
     for (const t of tiles) layTile(t.img);
     for (const t of floorTiles) layTile(t.img);
   }
+  // the pictures fetched ahead while the map zooms (see refreshTiles), by their address, and what they were for
+  let tilesAhead = '';
+  // big pictures arrived, waiting to be swapped in: six a frame
+  const swapsDue = [];
+  function swapSome() { for (const f of swapsDue.splice(0, 6)) f(); if (swapsDue.length) requestAnimationFrame(swapSome); }
+  const aheadImgs = new Map();
   // Every tile shows its small picture; the ones in view show the big one once the map is close enough to tell.
   // A picture is swapped once the new one has arrived, so nothing flickers.
   function refreshTiles() {
     if (!map) return;
+    // (not swapped in while it zooms: a picture swapped in makes the browser draw the map again, and mid-zoom it
+    // stuttered. The small pictures stretch meanwhile, and the big ones the zoom is heading for are fetched and
+    // unpacked, not shown; once it has settled they're swapped in at once, as it's drawn sharp, with nothing left
+    // to wait for. A map just opened has none yet: those are put in at once.)
+    const moving = !!tilesPrint && layersEl.classList.contains('zooming');
     const big = !map.small || zoom * map.tile * (pixelRatio()) > 330;
     // the ground the screen's corners show, whichever way the map is turned
     const corners = [toMap(0, 0), toMap(vw, 0), toMap(0, vh), toMap(vw, vh)];
@@ -1056,8 +1344,24 @@
     const row0 = Math.floor((a[1] - map.min.y) / map.tile - 0.5), row1 = Math.floor((b[1] - map.min.y) / map.tile + 0.5);
     const print = [map.loc, map.v, big, col0, col1, row0, row1, floorShown.place, floorShown.n].join();
     if (print === tilesPrint) return;
-    tilesPrint = print;
     const all = tiles.map(t => [t, 0]).concat(floorTiles.map(t => [t, t.n || floorShown.n]));
+    if (moving) {
+      if (print === tilesAhead) return;
+      tilesAhead = print;
+      for (const [t, n] of all) {
+        const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
+        const want = tileSrc(t, !map.small || (big && near), n);
+        if (t.want === want || aheadImgs.has(want)) continue;
+        // (kept a while, so the picture stays unpacked till it's wanted; the oldest let go past a few screens' worth)
+        const pre = new Image();
+        pre.src = want;
+        if (pre.decode) pre.decode().catch(() => {});
+        aheadImgs.set(want, pre);
+        if (aheadImgs.size > 160) aheadImgs.delete(aheadImgs.keys().next().value);
+      }
+      return;
+    }
+    tilesPrint = print;
     for (const [t, n] of all) {
       const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
       const want = tileSrc(t, !map.small || (big && near), n);
@@ -1065,9 +1369,13 @@
       const first = !t.want;
       t.want = want;
       if (first) { t.img.src = want; continue; }
+      // (unpacked before it's swapped in, away from the page's drawing: swapped in packed, it was unpacked as the map
+      // was drawn, and a zoom going on stuttered)
       const next = new Image();
-      next.onload = () => { if (t.want === want) t.img.src = want; };
       next.src = want;
+      // (a few a frame: dozens swapped in at once as a zoom settled held the page up for a sixth of a second)
+      const swap = () => { swapsDue.push(() => { if (t.want === want) t.img.src = want; }); if (swapsDue.length === 1) requestAnimationFrame(swapSome); };
+      if (next.decode) next.decode().then(swap, swap); else next.onload = swap;
     }
   }
 
@@ -1084,11 +1392,226 @@
     $('floorText').classList.toggle('picked', picked);
     $('floorDown').disabled = !floors.some(k => k < n);
     $('floorUp').disabled = !floors.some(k => k > n);
+    // A few floors: each a button by its name, the one shown lit (the same however it came to be shown), pressed to
+    // go straight to it, and Auto (the floor whoever is followed is on), itself lit while it's the one choosing,
+    // however many there are: past what fits, the row scrolls sideways, the floor shown
+    // kept in sight. One: only its name, nothing to pick.
+    const place = floorShown.place, named = floors.length >= 1, pick = $('floorPick');
+    $('floorBadge').classList.toggle('named', named);
+    pick.textContent = '';
+    if (!named) return;
+    if (floors.length === 1) {
+      const only = mk('button', 'on only', floorName(place, floors[0]));
+      only.type = 'button';
+      only.tabIndex = -1;
+      const h = floorHeight(place, floors[0]);
+      if (Number.isFinite(h)) only.title = T('{h} m up', { h: h.toFixed(1) });
+      pick.appendChild(only);
+      return;
+    }
+    const auto = mk('button', 'auto' + (picked ? '' : ' on'), T('Auto'));
+    auto.type = 'button';
+    auto.title = T('The floor of whoever is followed');
+    auto.onclick = () => $('floorText').onclick();
+    pick.appendChild(auto);
+    for (const k of floors) {
+      const b = mk('button', k === n ? 'on' : '', floorName(place, k));
+      b.type = 'button';
+      const h = floorHeight(place, k);
+      if (Number.isFinite(h)) b.title = T('{h} m up', { h: h.toFixed(1) });
+      b.onclick = () => { floorPick = { place, n: k }; setFloor(place, k); };
+      pick.appendChild(b);
+    }
+    // the floor shown in sight, in a row too long for the screen (the row only, never the page)
+    const lit = pick.querySelector('button.on:not(.auto)');
+    if (lit && pick.scrollWidth > pick.clientWidth) {
+      const left = lit.offsetLeft - pick.offsetLeft, right = left + lit.offsetWidth;
+      if (left < pick.scrollLeft) pick.scrollLeft = left - 4;
+      else if (right > pick.scrollLeft + pick.clientWidth) pick.scrollLeft = right - pick.clientWidth + 4;
+    }
+  }
+  // How high a floor of a place is (m): an outdoor place's own height for it, a building's from its parts on it.
+  function floorHeight(place, n) {
+    const f = map && map.floors;
+    if (!f || !place) return NaN;
+    if (place < BUILDING) return (f.levels[place - 1] || [])[n - 1];
+    const b = f.buildings && f.buildings[place - BUILDING], hs = b ? b.parts.filter(p => p.n === n && Number.isFinite(p.h)).map(p => p.h) : [];
+    return hs.length ? Math.min(...hs) : NaN;
+  }
+  // The height a floor of a place mostly is (m): of a building, its biggest part's, not a landing's or a step's under it
+  function floorLevel(place, n) {
+    const f = map && map.floors;
+    if (!f || !place || place < BUILDING) return floorHeight(place, n);
+    const b = f.buildings && f.buildings[place - BUILDING];
+    let best = null;
+    if (b) for (const p of b.parts) if (p.n === n && Number.isFinite(p.h) && (!best || p.a > best.a)) best = p;
+    return best ? best.h : NaN;
+  }
+  // The ground round a building: the middle height of the spawn points and extracts nearest it outside it (up to 8,
+  // within 60 m of it). A map has one ground height (mapGround), but Lighthouse's water treatment stands by the sea
+  // 10 m under it: against the map's, its floors all came out as basements. NaN with fewer than 3 round it (Factory's
+  // building is the whole map): the map's ground then.
+  const groundNear = new Map();
+  function localGround(place) {
+    const f = map && map.floors, b = place >= BUILDING && f && f.buildings && f.buildings[place - BUILDING];
+    if (!b || !b.l || !b.l[0] || !places || !sameMap(places.loc, map.loc)) return NaN;
+    const key = map.loc + '|' + map.v + '|' + place;
+    if (groundNear.has(key)) return groundNear.get(key);
+    const ring = b.l[0];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < ring.length; i += 2) {
+      x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); y0 = Math.min(y0, ring[i + 1]); y1 = Math.max(y1, ring[i + 1]);
+    }
+    const inside = (x, y) => {
+      let c = false;
+      for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+        const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    const near = [];
+    for (const s of (places.spawns || []).concat(places.exits || [])) {
+      const p = s && s.p;
+      if (!p || !Number.isFinite(p[2])) continue;
+      const d = Math.hypot(Math.max(0, x0 - p[0], p[0] - x1), Math.max(0, y0 - p[1], p[1] - y1));
+      if (d <= 60 && !inside(p[0], p[1])) near.push([d, p[2]]);
+    }
+    near.sort((a, c) => a[0] - c[0]);
+    const hs = near.slice(0, 8).map(x => x[1]).sort((a, c) => a - c);
+    // (only where they agree: the middle half within 3 m, not some on a cliff over it and some down by the water)
+    const q = hs.length >> 2, middle = hs.slice(q, hs.length - q);
+    const h = hs.length >= 3 && middle[middle.length - 1] - middle[0] <= 3 ? hs[hs.length >> 1] : NaN;
+    groundNear.set(key, h);
+    return h;
+  }
+  // What's underground is called on each map (the rest: Basement); the floors above go by storeys of about 3.4 m.
+  const FLOOR_UNDER = { factory4_day: 'Tunnels', factory4_night: 'Tunnels', RezervBase: 'Bunker', Interchange: 'Underground', Woods: 'Bunker', Sandbox: 'Underground', Sandbox_high: 'Underground' };
+  // A map's biggest building whose floor at the ground is a car park, the floors over it numbered from the one above
+  // (Interchange's mall: Parking, 1st floor, 2nd floor)
+  const FLOOR_PARKING = new Set(['Interchange']);
+  function biggestBuilding() {
+    const bs = map && map.floors && map.floors.buildings;
+    if (!bs) return -1;
+    if (map._biggest !== undefined) return map._biggest;
+    let best = -1, most = 0;
+    bs.forEach((b, i) => {
+      const a = (b && b.parts || []).reduce((s, p) => s + (+p.a || 0), 0);
+      if (a > most) { most = a; best = i; }
+    });
+    return (map._biggest = best);
+  }
+  const STOREY = 3.4;
+  // maps played underground, all of them (named from the level the spawn points are on), and a ship's (decks)
+  const FLOOR_BELOW = new Set(['laboratory', 'Labyrinth', 'Terminal']);
+  const FLOOR_DECKS = new Set(['icebreaker']);
+  // the middle height of the map's spawn points (NaN: none known)
+  let spawnsOf = { loc: '', h: NaN };
+  function spawnGround() {
+    if (!places || !sameMap(places.loc, map.loc)) return NaN;
+    if (spawnsOf.loc === places.loc) return spawnsOf.h;
+    const hs = (places.spawns || []).map(s => s && s.p && s.p[2]).filter(Number.isFinite).sort((a, b) => a - b);
+    spawnsOf = { loc: places.loc, h: hs.length ? hs[hs.length >> 1] : NaN };
+    return spawnsOf.h;
+  }
+  // (2nd, 3rd in English; in another language only the number, which its own words for "{n} floor" put in place)
+  const ordinal = n => window.fumsLangs && fumsLangs.code !== 'en' ? String(n) : n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  let groundOf = { loc: '', h: NaN };
+  // the height of the map's ground: where its extracts are (the middle one), else the lowest floor of most places
+  function mapGround() {
+    if (groundOf.loc === map.loc + '|' + (places ? 1 : 0)) return groundOf.h;
+    const mid = list => { const s = list.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+    let h = places && sameMap(places.loc, map.loc) ? mid(places.exits.map(e => e.p[2])) : NaN;
+    if (!Number.isFinite(h)) h = mid((map.floors.levels || []).map(l => Array.isArray(l) ? l[0] : NaN));
+    groundOf = { loc: map.loc + '|' + (places ? 1 : 0), h };
+    return h;
+  }
+  // A capture that saw a floor under the whole map (one of Factory's has one 15 m under its tunnels): the lowest
+  // level of nearly every place (3 in 4) at one height, 10 m or more under the next floor up wherever there is one.
+  // Its height (NaN: none), left out of the floors to step to.
+  let undersideOf = { v: '', h: NaN };
+  function mapUnderside() {
+    const f = map && map.floors, key = map ? map.loc + '|' + map.v : '';
+    if (undersideOf.v === key) return undersideOf.h;
+    let h = NaN;
+    const levels = f ? (f.levels || []).filter(l => Array.isArray(l) && l.length) : [];
+    if (levels.length >= 2) {
+      const lows = levels.map(l => l[0]), near = x => lows.filter(y => Math.abs(y - x) <= 0.3).length;
+      const most = lows.reduce((a, b) => near(b) > near(a) ? b : a);
+      const gaps = levels.filter(l => Math.abs(l[0] - most) <= 0.3 && l.length > 1).map(l => l[1] - l[0]);
+      if (near(most) >= levels.length * 0.75 && gaps.every(g => g >= 10)) h = most;
+    }
+    undersideOf = { v: key, h };
+    return h;
+  }
+  // A floor's name: Ground floor, 2nd floor, 3rd floor... or what's underground on that map (Tunnels on Factory,
+  // Bunker on Reserve), "lower" for a second level down, numbered from the top where there are more.
+  // A storey is as high as the place's own: the middle of the steps between its floors above ground (3.4 m with one
+  // floor; Interchange's mall is about 7 m, Streets' flats 3 m), so tall storeys aren't counted as two. Each floor is
+  // counted from the one under it: one storey up, more only for a step of 1.75 storeys or more (floors in between
+  // that nobody walks on, a tower's top over its foot), so none is skipped for a tall ground floor. A step of under
+  // 2.2 m (a split level) is the same storey, "upper". Each floor's height is the one it mostly is (floorLevel).
+  function floorName(place, n) {
+    const hs = floorsOf(place).map(k => [k, floorLevel(place, k)]).filter(x => Number.isFinite(x[1])).sort((a, b) => a[1] - b[1]);
+    const loc = String(map.loc).replace(/[~@].*$/, '');
+    // a ship's levels are its decks, from the bottom
+    if (FLOOR_DECKS.has(loc)) return T('Deck {n}', { n: 1 + hs.findIndex(x => x[0] === n) });
+    // the ground round the building as the scanner measured it ("g": the walkable ground in the open round it, see
+    // tools/outlines.js), else as the spawn points round it have it, else the map's. A map played underground
+    // (Labs, the Labyrinth, Terminal) is named from the level its spawn points are on, not the ground over it all.
+    const below = FLOOR_BELOW.has(loc);
+    const bd = place >= BUILDING && map.floors.buildings && map.floors.buildings[place - BUILDING], measured = !below && !!bd && Number.isFinite(bd.g);
+    const h = floorLevel(place, n), near = below ? spawnGround() : measured ? bd.g : localGround(place), g = Number.isFinite(near) ? near : mapGround();
+    if (!Number.isFinite(h) || !hs.length) return T('Floor {n}', { n });
+    // the place's ground floor: the one nearest the ground, not under it
+    const up = hs.filter(x => !Number.isFinite(g) || x[1] >= g - 2.5), kind = FLOOR_UNDER[String(map.loc).replace(/[~@].*$/, '')];
+    let ground = up.length ? up.reduce((a, b) => Math.abs(b[1] - g) < Math.abs(a[1] - g) || !Number.isFinite(g) && b[1] < a[1] ? b : a)[1] : NaN;
+    // Every floor under the ground: with the ground round it measured, it's all underground (a bunker). Without, only
+    // on a map with things underground (a bunker, a car park), with the spawn points round it 3.5 m or more over all of
+    // it; anywhere else it's a building on lower ground (by the sea, down a slope) and its lowest floor is its ground floor.
+    if (!Number.isFinite(ground)) ground = measured || kind && Number.isFinite(near) && hs[hs.length - 1][1] <= near - 3.5 ? Infinity : hs[0][1];
+    // Where the capture found the floor one walks into from the ground outside ("gn", see tools/outlines.js), that's
+    // the ground floor, whatever the ground's height says: under it is underground, over it the storeys.
+    const entry = !below && bd && Number.isFinite(bd.gn) ? floorLevel(place, bd.gn) : NaN;
+    if (Number.isFinite(entry)) ground = entry;
+    // (the ground not measured round it: a level under 3 m below the ground floor is part of it, not a basement, as
+    // the space under the Labyrinth's floor plates)
+    if (h < ground - 1.8 && !measured && !Number.isFinite(entry) && ground - h < 3) return T('{name} (lower)', { name: T('Ground floor') });
+    if (h < ground - 1.8) {
+      const under = T(kind || 'Basement');
+      // nearest the ground first
+      const below = hs.filter(x => x[1] < ground - 1.8).sort((a, b) => b[1] - a[1]), i = below.findIndex(x => x[0] === n);
+      if (i <= 0) return under;
+      return below.length === 2 ? T('{name} (lower)', { name: under }) : T('{name} {n}', { name: under, n: i + 1 });
+    }
+    const above = hs.filter(x => x[1] >= ground - 1.8);
+    const mid = list => { const s = list.slice().sort((a, b) => a - b); return s[s.length >> 1]; };
+    // (a split level's step, under 2.2 m, isn't a storey)
+    const steps = above.slice(1).map((x, i) => x[1] - above[i][1]).filter(d => d >= 2.2);
+    const high = steps.length ? Math.min(8, Math.max(2.8, mid(steps))) : STOREY;
+    let storey = 0, under = ground, split = false;
+    for (const [k, kh] of above) {
+      split = storey > 0 && kh - under < 2.2;
+      if (!split) storey = storey ? storey + (kh - under < 1.75 * high ? 1 : Math.round((kh - under) / high)) : 1 + Math.max(0, Math.round((kh - ground) / high));
+      under = kh;
+      if (k === n) break;
+    }
+    const parking = FLOOR_PARKING.has(loc) && place - BUILDING === biggestBuilding();
+    const name = parking ? (storey === 1 ? T('Parking') : T('{n} floor', { n: ordinal(storey - 1) }))
+      : storey === 1 ? T('Ground floor') : T('{n} floor', { n: ordinal(storey) });
+    return split ? T('{name} (upper)', { name }) : name;
   }
   // The floors of a place worth stepping to, lowest first. Of a building, the ones that look different: not a scrap
   // (a landing, a split level's step: under 15 m2, or under 4% of its biggest floor), and, once its pictures have been
   // compared (see compareFloors), not the same picture as the floor under it. Its biggest floor always counts.
+  // (the capture's floor under the whole map, if it has one, isn't a floor to step to where there are real ones)
   function floorsOf(place) {
+    const all = floorsSeen(place), under = mapUnderside();
+    if (!Number.isFinite(under)) return all;
+    const kept = all.filter(n => !(Math.abs(floorHeight(place, n) - under) <= 0.5));
+    return kept.length ? kept : all;
+  }
+  function floorsSeen(place) {
     const f = map && map.floors;
     if (!f || !place) return [];
     if (place < BUILDING) return (f.levels[place - 1] || []).map((_, i) => i + 1);
@@ -1170,7 +1693,7 @@
         under = pic;
       }
       b.seen = { v, list: kept };
-      if (floorShown.place === place) floorLabel(floorShown.n, kept);
+      if (floorShown.place === place) floorLabel(floorShown.n, floorsOf(place));
     } catch (e) {
       // (pictures that can't be read: every floor that isn't a scrap counts)
       b.seen = { v, list };
@@ -1192,10 +1715,12 @@
     tilesPrint = '';
     floorTiles = [];
     floorEdge = [];
+    floorOwn = [];
     floorEl.textContent = '';
     const on = !!(f && place > 0 && n > 0);
     floorEl.hidden = !on;
     layersEl.classList.toggle('dim', on);
+    if ($('floorShade')) $('floorShade').hidden = !on;
     dirty = true;
     const badge = $('floorBadge');
     badge.hidden = !on;
@@ -1204,8 +1729,7 @@
       showBuilding(f.buildings[place - BUILDING], n);
       return;
     }
-    const levels = f.levels[place - 1] || [];
-    floorLabel(n, levels.map((_, i) => i + 1));
+    floorLabel(n, floorsOf(place));
 
     const box = placeBox(place);
     const left = f.x + box.c0 * f.cell, right = f.x + (box.c1 + 1) * f.cell;
@@ -1294,7 +1818,7 @@
     const col0 = Math.max(0, Math.floor((left - map.min.x) / map.tile)), col1 = Math.min(map.cols - 1, Math.floor((right - map.min.x - 1e-6) / map.tile));
     const row0 = Math.max(0, Math.floor((bottom - map.min.y) / map.tile)), row1 = Math.min(map.rows - 1, Math.floor((top - map.min.y - 1e-6) / map.tile));
     // floor m's pictures, showing through the loops given but not through the ones already shown
-    const layer = (m, show, shown) => {
+    const layer = (m, show, shown, under) => {
       const shape = document.createElement('canvas');
       shape.width = w;
       shape.height = h;
@@ -1303,8 +1827,28 @@
       fill(g, show);
       g.globalCompositeOperation = 'destination-out';
       for (const loops of shown) fill(g, loops);
+      // and only on the squares that have that floor: elsewhere its picture is the view from above (on Labs, the glass
+      // roof over the basement's halls), left to the layer under it all
+      const sq = map.floors.squares, f = map.floors;
+      if (sq && !under) {
+        const bit = 1 << (m - 1), c0 = Math.max(0, Math.floor((left - f.x) / f.cell)), c1 = Math.min(f.wide - 1, Math.floor((right - f.x) / f.cell));
+        const r0 = Math.max(0, Math.floor((bottom - f.y) / f.cell)), r1 = Math.min(f.tall - 1, Math.floor((top - f.y) / f.cell));
+        g.globalCompositeOperation = 'destination-in';
+        g.beginPath();
+        for (let cy = r0; cy <= r1; cy++) {
+          for (let cx = c0; cx <= c1; cx++) {
+            if (!(sq[cy * f.wide + cx] & bit)) continue;
+            // (a little over each square, so neighbours meet with no seam)
+            g.rect((f.x + cx * f.cell - left) * S - 0.5, (top - (f.y + (cy + 1) * f.cell)) * S - 0.5, f.cell * S + 1, f.cell * S + 1);
+          }
+        }
+        g.fillStyle = '#fff';
+        g.fill();
+      }
       const el = document.createElement('div');
-      el.className = m === n ? 'floorPart' : 'floorPart other';
+      // (under it all: dimmed like another floor, since a floor's picture is the view from above wherever that floor
+      // isn't, and would show the roof over it in full colour)
+      el.className = m === n && !under ? 'floorPart' : 'floorPart other';
       const url = 'url(' + shape.toDataURL() + ')';
       el.style.webkitMaskImage = url;
       el.style.maskImage = url;
@@ -1324,7 +1868,7 @@
       floorEl.appendChild(el);
     };
     // under everything, floor n over the whole footprint: what shows in the walls and between two floors' parts
-    layer(n, b.l, []);
+    layer(n, b.l, [], true);
     const shown = [];
     for (const m of [n, ...b.floors.filter(k => k < n).reverse(), ...b.floors.filter(k => k > n)]) {
       const loops = b.parts.filter(p => p.n === m).flatMap(p => p.l);
@@ -1332,11 +1876,16 @@
       layer(m, loops, shown);
       shown.push(loops);
     }
-    floorEdge = b.l.map(loop => {
-      const points = [];
-      for (let i = 0; i + 1 < loop.length; i += 2) points.push([loop[i], loop[i + 1]]);
-      return points;
-    });
+    const points = loop => {
+      const list = [];
+      for (let i = 0; i + 1 < loop.length; i += 2) list.push([loop[i], loop[i + 1]]);
+      return list;
+    };
+    floorEdge = b.l.map(points);
+    // the floor shown itself, outlined in its own colour where it covers less of the building (the tunnels under
+    // Factory, a bunker under Reserve): what's round it in the building is another floor, darkened
+    const own = b.parts.filter(p => p.n === n), ownArea = own.reduce((a, p) => a + (p.a || 0), 0);
+    floorOwn = own.length && ownArea < b.size * 0.85 ? own.flatMap(p => p.l).map(points) : [];
   }
 
   // A floor's outlines without the bits that only look like noise: a scrap of floor under 40 m2 (a porch, a pipe
@@ -1610,6 +2159,22 @@
     ctx.strokeStyle = '#5fd4ff';
     ctx.lineWidth = 2;
     ctx.stroke();
+    if (floorOwn.length) {
+      ctx.beginPath();
+      for (const loop of floorOwn) {
+        loop.forEach((p, i) => {
+          const s = toScreen(p[0], p[1]);
+          if (i) ctx.lineTo(s[0], s[1]); else ctx.moveTo(s[0], s[1]);
+        });
+        ctx.closePath();
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1683,6 +2248,14 @@
         tiles.push({ img, col, row, at: row * map.cols + col, want: '' });
       }
     }
+    // over the map while a floor is shown, under that floor: the rest of the map darkened (Settings > View > "Map round
+    // a floor"), one layer for the whole map so moving and zooming cost nothing more
+    const shade = document.createElement('div'), pad = map.tile * 2;
+    shade.id = 'floorShade';
+    shade.hidden = true;
+    Object.assign(shade.style, { left: (map.min.x - pad) + 'px', top: (-(map.min.y + map.rows * map.tile) - pad) + 'px',
+      width: (map.cols * map.tile + 2 * pad) + 'px', height: (map.rows * map.tile + 2 * pad) + 'px' });
+    layersEl.appendChild(shade);
     floorEl = document.createElement('div');
     floorEl.id = 'floorLayer';
     floorEl.hidden = true;
@@ -1732,6 +2305,7 @@
       if (!map || map.loc !== loc) return;
       placesNone = !!(answer && answer.none);
       places = answer && !answer.none ? readPlaces(answer) : null;
+      addMore();
       placeZones();
       dirty = true;
     } catch (e) { /* asked again in a while */ }
@@ -1754,20 +2328,26 @@
       const answer = await (await fetch('api/spawns?loc=' + encodeURIComponent(loc))).json();
       if (!map || map.loc !== loc) return;
       lootNone = !!(answer && answer.none);
-      lootTable = answer && !answer.none ? readSpawns(answer) : null;
+      lootTable = answer && !answer.none ? readSpawns(answer, map) : null;
       bestPrint = bestCanPrint = null;
       dirty = true;
     } catch (e) { /* asked again in a while */ }
   }
   // {loc, loose:[[east,north,height,chance,[[tpl,share],..]],..], boxes:{containerTpl:[[tpl,chance],..]},
   //  boxChance:{containerId:chance}, names}: each point with what it can spawn, its dearest first ("best": that one's worth)
-  function readSpawns(raw) {
+  function readSpawns(raw, on) {
     const names = raw.names || {};
     const worth = tpl => (names[tpl] || {}).p || 0;
+    // the ground the map's picture covers: a point off it is in no part of the map there is to show (Factory's loot
+    // table has a hundred-odd south-east of the building, drawn over nothing)
+    const inside = !on || !on.min || !(on.tile > 0) ? () => true
+      : (x, y) => x >= on.min.x - 2 && y >= on.min.y - 2 && x <= on.min.x + on.cols * on.tile + 2 && y <= on.min.y + on.rows * on.tile + 2;
     const points = list(raw.loose).filter(p => Array.isArray(p) && p.length >= 5 && [p[0], p[1], p[2], p[3]].every(Number.isFinite) && Array.isArray(p[4]))
       // (a point at 0 never spawns: one the server can't reach, as a second point under another's id)
-      .filter(p => !(p[3] <= 0))
-      .map(p => ({ x: p[0], y: p[1], z: p[2], chance: p[3], items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])) }));
+      .filter(p => !(p[3] <= 0) && inside(p[0], p[1]))
+      .map(p => ({ x: p[0], y: p[1], z: p[2], chance: p[3], items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])),
+        // (the server lists a point's likeliest 40 and every rare one: what that leaves out, how many and their shares together)
+        more: Array.isArray(p[5]) && p[5][0] > 0 ? { n: +p[5][0] || 0, share: +p[5][1] || 0 } : null }));
     // each point's kind: the kind of loot that's at least half of what it spawns, else "mixed"; and of each kind, how
     // many points and what they spawn most (each item's shares added up)
     const kinds = new Map();
@@ -1788,7 +2368,7 @@
       k.count++;
       for (const i of pt.items) k.items.set(i[0], (k.items.get(i[0]) || 0) + (+i[1] || 0));
     }
-    return { loc: raw.loc, names, points, kinds, boxes: raw.boxes || {}, boxChance: raw.boxChance || {} };
+    return { loc: raw.loc, names, points, kinds, boxes: raw.boxes || {}, boxChance: raw.boxChance || {}, boxForced: raw.boxForced || {} };
   }
   // A loot spawn point's kind, by what it mostly spawns (the kinds of loot, see LOOT_KINDS): a name, and what it is
   const SPAWN_KINDS = {
@@ -1815,6 +2395,8 @@
   // with its inner shapes cut out, or 's' in outline].
   const ring = (x, y, r) => 'M' + (x - r) + ' ' + y + 'a' + r + ' ' + r + ' 0 1 0 ' + 2 * r + ' 0a' + r + ' ' + r + ' 0 1 0 ' + -2 * r + ' 0z';
   const ICONS = {
+    // a tick, as the game marks an item found in raid (loot a started quest wants found in raid)
+    fir: [['M5.5 12.8l4.3 4.2L18.8 7.2', 's']],
     // a five-pointed star, put in the middle by its points (a font's ★ sits a little off, and differently in each)
     star: [['M12 2.5L14.78 9.18L21.99 9.76L16.49 14.46L18.17 21.5L12 17.73L5.83 21.5L7.51 14.46L2.01 9.76L9.22 9.18Z', 'f']],
     // a cross
@@ -2302,6 +2884,7 @@
   function takeThings(answer) {
     if (!answer || answer.none) return;
     things = readThings(answer);
+    addMore();
     dirty = true;
     if (!places || !sameMap(places.loc, things.loc)) loadPlaces(false);
   }
@@ -2323,8 +2906,52 @@
     const bodies = list(raw.bodies).filter(r => Array.isArray(r) && r.length >= 4 && [r[1], r[2], r[3]].every(Number.isFinite))
       .map(r => ({ id: r[0], p: [r[1], r[2], r[3]], who: latin(r[4] || ''), whoRaw: r[4] || '', side: r[5] || '', kp: r[6] === 1, pid: r[7] || '', was: r[8] || '' }));
     // have: the containers this raid has (an older plugin doesn't say: null, and every one is drawn)
+    // more: the raid's containers and quest places the map's places.json doesn't have (a cache that spawns by chance, a
+    // quest place a mod adds), added to the places (see addMore)
+    const more = raw.more ? { boxes: list(raw.more.boxes).filter(b => at3(b.p) && b.id), zones: list(raw.more.zones).filter(z => at3(z.p) && typeof z.id === 'string') } : null;
     return { loc: shownLoc(raw.loc), loose, inside: raw.inside || {}, carried: raw.carried || {}, open: new Set(list(raw.open)), names, bodies,
-      have: Array.isArray(raw.have) ? new Set(raw.have) : null };
+      have: Array.isArray(raw.have) ? new Set(raw.have) : null, more };
+  }
+  // The raid's own containers and quest places, added to the map's places when they're of the same map: each once.
+  // The raid's own say goes over places.json's: some of a location's containers have other ids from raid to raid
+  // (about 150 of Streets'), so one of places.json's ids can be another container in this raid. The server sends the
+  // ones that are somewhere else (things.more), and a replay has all of its raid's (replay.spots, recorded as it
+  // loaded): each is moved to where the raid had it, and moved back once another raid's are what's shown.
+  function addMore() {
+    if (!places) return;
+    const more = things && things.more && sameMap(places.loc, things.loc) ? things.more : null;
+    const spots = replay && replay.spots && sameMap(places.loc, replay.spots.loc) ? replay.spots : null;
+    if (places.moreFrom === more && places.spotsFrom === spots) return;
+    if (!places.byId) {
+      places.byId = new Map();
+      for (const b of places.boxes) places.byId.set(b.id, b);
+      for (const z of places.zones) places.byId.set(z.id, z);
+      places.moved = [];
+    }
+    // (another replay's, or an earlier report's: back where places.json has them first)
+    for (let i = places.moved.length - 1; i >= 0; i--) places.moved[i][0].p = places.moved[i][1];
+    places.moved = [];
+    places.moreFrom = more;
+    places.spotsFrom = spots;
+    const ids = places.byId, names = things ? things.names : {};
+    const put = (b, list) => {
+      if (!b || !b.id || !at3(b.p)) return;
+      const had = ids.get(b.id);
+      if (!had) {
+        ids.set(b.id, b);
+        list.push(b);
+        if (b.tpl && !places.names[b.tpl] && names[b.tpl]) places.names[b.tpl] = names[b.tpl];
+      } else if (had.p !== b.p && had.p.some((v, i) => Math.abs(v - b.p[i]) > 0.5)) {
+        places.moved.push([had, had.p]);
+        had.p = b.p;
+      }
+    };
+    for (const b of spots ? spots.boxes : []) put(b, places.boxes);
+    if (more) {
+      for (const b of more.boxes || []) put(b, places.boxes);
+      for (const z of more.zones || []) put(z, places.zones);
+    }
+    dirty = true;
   }
 
   // A small picture, drawn once and kept: a glyph (an emoji, a letter or one of our pictures) on a badge, round,
@@ -2332,7 +2959,7 @@
   const badges = new Map();
   function badge(glyph, fill, rim, ink, form, size) {
     const ratio = pixelRatio();
-    const px = Math.max(6, Math.round(size * ratio));
+    const px = Math.max(form === 'tile' ? 2 : 6, Math.round(size * ratio));
     const key = [glyph, fill, rim, ink, form, px].join('|');
     let c = badges.get(key);
     if (c) return c;
@@ -2354,7 +2981,8 @@
         if (i) g.lineTo(mid + d * Math.cos(a), mid + d * Math.sin(a)); else g.moveTo(mid + d * Math.cos(a), mid + d * Math.sin(a));
       }
       g.closePath();
-    } else if (g.roundRect) g.roundRect(mid - half, mid - half, px, px, px * 0.24);
+    } else if (form === 'tile') g.rect(mid - half, mid - half, px, px);
+    else if (g.roundRect) g.roundRect(mid - half, mid - half, px, px, px * 0.24);
     else g.rect(mid - half, mid - half, px, px);
     g.lineJoin = 'round';
     g.lineWidth = Math.max(3, px * 0.3);
@@ -2429,6 +3057,8 @@
     if (!shown && !loot) return tell();
     const names = Object.assign({}, quests ? quests.names : {}, shown ? shown.names : {}, loot ? loot.names : {});
     const nameOf = tpl => (names[tpl] || {}).n || tpl;
+    // the colour another mod gives an item's name in the game, for its tooltip's title (Mods' name colours)
+    const tintOf = tpl => prefs.modTints && (names[tpl] || {}).t || '';
     const worthOf = (tpl, n) => ((names[tpl] || {}).p || 0) * (n || 1);
     const hits = findHits;
     // what a kind of container can hold that's searched for, by name (kept while the search stays as it is)
@@ -2497,11 +3127,16 @@
       ctx.strokeStyle = col;
       ctx.stroke();
     };
+    // On the player's wishlist (Loot > Mark wishlist items): a star by it and a ring round it, in WISH_COL, shown
+    // whatever it's worth; a container or body holding one the same
+    const wished = tpl => prefs.wishMarks !== false && !!wish && wish.has(tpl);
+    const star = (s, radius) => wishStar(s[0] + radius * 0.72, s[1] - radius * 0.72, Math.max(4.5, radius * 0.42));
     // what's wanted found in raid is marked (its own switch, "Found-in-raid needs")
     const firOn = !isHidden('Layer firItems');
     const wantedFor = tpl => mine && (wants.items.has(tpl) || wants.fItems.has(tpl));
     // said after an item in a list: wanted for a quest, or wanted found in raid
-    const tagOf = tpl => wantedFor(tpl) ? ' · ' + T('quest') : firOn && wants.fir.has(tpl) ? ' · ' + T('found in raid') : '';
+    // (as words the tip knows, not shown as they are: 'quest' is a Quest tag, 'fir' a FIR one; see showTip)
+    const tagOf = tpl => (wantedFor(tpl) ? ' · quest' : firOn && wants.fir.has(tpl) ? ' · fir' : '') + (wished(tpl) ? ' · wish' : '');
     ctx.save();
     ctx.lineJoin = 'round';
 
@@ -2617,10 +3252,11 @@
         const s = onScreen(l.p[0], l.p[1]);
         if (!s) continue;
         const open = loot && loot.open.has(l.id);
-        const rim = open ? '#3ddc5a' : LAYERS.locks.col;
-        // its key: with the player (bright), in their stash (gold), or not had (dim); off (the default): one colour
+        // its key: with the player (bright), in their stash (gold), or not had (dim); off (the default): one colour.
+        // The whole badge says it, its edge as well as its picture, so it shows at any zoom
         const has = prefs.keyStates === true && quests ? myKeys[l.key] || 0 : -1;
         const ink = has === 1 ? KEY_WITH : has === 2 ? KEY_STASH : has === 0 ? KEY_NONE : SPAWN_INK;
+        const rim = open ? '#3ddc5a' : has === 1 ? KEY_WITH : has === 2 ? KEY_STASH : has === 0 ? '#7c7f8f' : LAYERS.locks.col;
         put(s, l.p, badge(open ? 'i:unlocked' : LOCK_GLYPH[l.kind] || 'i:lock', '#1a1a24', rim, ink, 'hex', size));
         if (match) ring(s, size * 0.85);
         const keyLine = has === 1 ? T('You have the key with you') : has === 2 ? T('The key is in your stash') : has === 0 ? T("You don't have the key") : '';
@@ -2657,15 +3293,18 @@
         const items = loot && peeking() ? loot.inside[b.id] || [] : null;
         // not known what's in it now (no raid here, or it's not shown): what one can hold, from the loot tables
         const table = !items && lootTable && sameMap(lootTable.loc, map.loc) && !isHidden('Layer lootSpawns') ? lootTable : null;
-        const canHits = looking && table ? canHold(table, b.tpl) : [];
+        const canHits = looking && table ? canHold(table, b.tpl).concat((table.boxForced[b.id] || [])
+          .filter(t => kindOn(table.names, t) && (hits((table.names[t] || {}).n) || hits((table.names[t] || {}).s)) && !(table.boxes[b.tpl] || []).some(i => i[0] === t))
+          .map(t => (table.names[t] || {}).n || t)) : [];
         const counted = items ? items.filter(i => kindOn(names, i[0])) : null;
         const total = counted ? counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0) : 0;
         const forQuest = !!items && items.some(i => wantedFor(i[0]));
         const forFir = !!items && !forQuest && firOn && items.some(i => wants.fir.has(i[0]));
+        const forWish = !!items && items.some(i => wished(i[0]));
         const match = looking && ((items || []).some(i => itemHits(i[0])) || itemHits(b.tpl) || canHits.length > 0);
         // in a raid: the ones worth looking in, and every one up close; out of a raid, where they stand, up close
         const worth = !!items && total >= minWorth() && total > 0;
-        if (looking ? !match : isHidden('Layer boxes') || !(worth || close || forQuest || forFir)) continue;
+        if (looking ? !match : isHidden('Layer boxes') || !(worth || close || forQuest || forFir || forWish)) continue;
         found++;
         if (worth && !looking) inBuilding(b, b.p, total, true);
         if (match) {
@@ -2676,9 +3315,16 @@
         const s = onScreen(b.p[0], b.p[1]);
         if (!s) continue;
         const rim = forQuest ? LAYERS.quest.col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
-        put(s, b.p, badge(BOX_GLYPH[(names[b.tpl] || {}).c] || 'i:boxCrate', '#1a1a24', rim, SPAWN_INK, 'square', size));
-        if (match || forQuest) ring(s, size * 0.85);
-        else if (forFir) ring(s, size * 0.85, LAYERS.firItems.col);
+        const square = prefs.containerStyle === 'square';
+        const markSize = size * prefs.containerScale * (square ? .4 : 1);
+        const icon = square ? badge('', rim, rim, '', 'tile', markSize)
+          : badge(BOX_GLYPH[(names[b.tpl] || {}).c] || 'i:boxCrate', '#1a1a24', rim, SPAWN_INK, 'square', markSize);
+        put(s, b.p, icon);
+        const ringRadius = Math.max(5, markSize * .85);
+        if (match || forQuest) ring(s, ringRadius);
+        else if (forFir) ring(s, ringRadius, LAYERS.firItems.col);
+        else if (forWish) ring(s, ringRadius, WISH_COL);
+        if (forWish) star(s, ringRadius);
         // (what the box by the pointer lists: worked out only when the container is pointed at)
         const listed = () => {
           const lines = (counted || []).slice().sort((a, c) => worthOf(c[0], c[1]) - worthOf(a[0], a[1])).slice(0, 10)
@@ -2687,8 +3333,8 @@
           if (items && !items.length) lines.push(T('Empty'));
           else if (items && items.length > counted.length) lines.push(notShown(items.length - counted.length));
           if (b.key) lines.push(T('Key:') + ' ' + nameOf(b.key));
-          if (table && table.boxes[b.tpl]) {
-            const tn = table.names, all = table.boxes[b.tpl], can = all.filter(i => kindOn(tn, i[0]))
+          if (table && (table.boxes[b.tpl] || table.boxForced[b.id])) {
+            const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]))
               .sort((a, c) => ((tn[c[0]] || {}).p || 0) - ((tn[a[0]] || {}).p || 0));
             const there = table.boxChance[b.id];
             if (there !== undefined && there < 1) lines.push(T('There in {p} of raids', { p: percent(there) }));
@@ -2700,7 +3346,14 @@
           }
           return lines;
         };
-        thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: nameOf(b.tpl) + (total ? ' · ' + roubles(total) : ''), get lines() { return listed(); } } });
+        // pressed: everything it can hold, in a card that stays (see openSpawnCard)
+        const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? () => {
+          const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]));
+          const there = table.boxChance[b.id];
+          return { title: nameOf(b.tpl), sub: there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : '',
+            rows: can.map(i => spawnRow(tn, i)), hidden: all.length - can.length };
+        } : null;
+        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, tip: { title: nameOf(b.tpl) + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); } } });
       }
 
       // Where loose loot can spawn: a hollow ring each, in the colour of the dearest thing it can spawn of the kinds
@@ -2747,12 +3400,20 @@
           // what the box by the pointer says of it: worked out only when it's pointed at (there are thousands of
           // these, drawn again every frame in a raid)
           thingsDrawn.push({
-            x: s[0], y: s[1], r: pictured ? mark * 0.55 : r * 1.3, tip: {
+            x: s[0], y: s[1], r: pictured ? mark * 0.55 : r * 1.3,
+            // pressed: everything it can spawn, in a card that stays (see openSpawnCard)
+            full: () => ({
+              title: T('{kind} spawn', { kind: spawnKindName(pt.kind) }), sub: T('spawns in {p} of raids', { p: percent(pt.chance) }),
+              rows: (texts => can.map(i => spawnRow(tn, i, texts)))(shareTexts(pt.items)), hidden: pt.items.length - can.length, more: pt.more
+            }),
+            tip: {
               get title() { return T('{kind} spawn', { kind: spawnKindName(pt.kind) }) + ' · ' + T('spawns in {p} of raids', { p: percent(pt.chance) }); },
               get lines() {
-                const lines = can.slice(0, 12).map(i => ((tn[i[0]] || {}).s || (tn[i[0]] || {}).n || i[0]) + ' · ' + percent(i[1]) + ' · ' + canWorth(tn, i[0]));
+                const texts = shareTexts(pt.items);
+                const lines = can.slice(0, 12).map(i => ((tn[i[0]] || {}).s || (tn[i[0]] || {}).n || i[0]) + ' · ' + (texts.get(i) || percent(i[1])) + ' · ' + canWorth(tn, i[0]));
                 if (can.length > 12) lines.push(T('…and {n} more', { n: can.length - 12 }));
                 if (can.length < pt.items.length) lines.push(notShown(pt.items.length - can.length));
+                if (pt.more) lines.push(lessLikely(pt.more));
                 return [wanted ? T('For {quest}', { quest: wanted[0].name }) : ''].concat([T('If it spawns, one of:')], lines);
               }
             }
@@ -2799,12 +3460,16 @@
         mark.body = b;
         mark.kpr = !!kp;
         mark.kp = !!kp || bodySeen(mark);
-        if (!b) return mark;
-        const items = peeking() ? loot.inside[b.id] || [] : [];
+        // (a body the recording hasn't caught yet, as it's kept about once a minute: what they last carried)
+        const carried = !b && mark.pid && loot.carried ? loot.carried[mark.pid] : null;
+        if (!b && !carried) return mark;
+        if (!b) b = { id: '', pid: mark.pid, who: mark.t || '', side: mark.sd || '', p: mark.p, was: mark.was || '' };
+        const items = peeking() ? (carried || loot.inside[b.id] || []) : [];
         const counted = items.filter(i => kindOn(names, i[0]));
         const total = counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0);
+        mark.wish = items.some(i => wished(i[0]));
         const shownHere = !isHidden('Corpse') && (mark.kp || prefs.allCorpses);
-        if (looking && shownHere && (items.some(i => itemHits(i[0])) || hits(b.who))) {
+        if (looking && shownHere && !carried && (items.some(i => itemHits(i[0])) || hits(b.who))) {
           mark.ring = true;
           found++;
           for (const i of items) if (itemHits(i[0])) note(nameOf(i[0]), T('On a body'), b.p);
@@ -2849,12 +3514,15 @@
         if (!quest && !lootReal()) continue;
         // an ordinary item a started quest wants found in raid: marked in its own colour, whatever it's worth
         const fir = !quest && firOn ? wants.fir.get(it.tpl) : null;
+        const onWish = !quest && wished(it.tpl);
         const match = looking && itemHits(it.tpl);
-        if (looking ? !match : quest ? isHidden('Layer quest') : fir ? gone([it.x, it.y, it.z]) : isHidden('Layer loose') || it.worth < minWorth() || !kindOn(names, it.tpl) || gone([it.x, it.y, it.z])) continue;
+        if (looking ? !match : quest ? isHidden('Layer quest') : fir ? gone([it.x, it.y, it.z])
+          : onWish ? isHidden('Layer loose') || gone([it.x, it.y, it.z])
+          : isHidden('Layer loose') || it.worth < minWorth() || !kindOn(names, it.tpl) || gone([it.x, it.y, it.z])) continue;
         found++;
         note(nameOf(it.tpl), T('Loose'), [it.x, it.y]);
         if (!quest && !looking) inBuilding(it, [it.x, it.y, it.z], it.worth, false);
-        if (!quest && !fir && !match && prefs.lootArea) {
+        if (!quest && !fir && !onWish && !match && prefs.lootArea) {
           const cx = Math.floor(it.x / LOOT_CELL), cy = Math.floor(it.y / LOOT_CELL), key = cx + ':' + cy;
           let cell = cells.get(key);
           if (!cell) cells.set(key, cell = { x: (cx + 0.5) * LOOT_CELL, y: (cy + 0.5) * LOOT_CELL, n: 0, worth: 0, best: 0 });
@@ -2868,7 +3536,11 @@
         if (quest) {
           put(s, [it.x, it.y, it.z], badge('!', LAYERS.quest.col, '#0c0c12', '#0c0c12', 'diamond', size * 1.05));
         } else if (fir) {
-          put(s, [it.x, it.y, it.z], badge('F', LAYERS.firItems.col, '#0c0c12', '#0c0c12', 'diamond', size * 0.95));
+          put(s, [it.x, it.y, it.z], badge('i:fir', LAYERS.firItems.col, '#0c0c12', '#0c0c12', 'hex', size * 0.95));
+        } else if (onWish) {
+          // on the wishlist: a badge of its own, as a found-in-raid need has (one that's both keeps that one's, with
+          // the wishlist's ring and star round it)
+          put(s, [it.x, it.y, it.z], badge('i:star', WISH_COL, '#0c0c12', '#0c0c12', 'round', size * 0.95));
         } else {
           ctx.globalAlpha = away([it.x, it.y, it.z]) ? Math.max(0.15, faint) : 1;
           ctx.beginPath();
@@ -2880,16 +3552,19 @@
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
-        const marked = quest || !!fir;
+        const wishBadge = onWish && !fir, marked = quest || !!fir || wishBadge;
         if (match) ring(s, marked ? size * 0.9 : r + 4);
+        else if (onWish && !wishBadge) ring(s, size * 0.9, WISH_COL);
+        if (onWish && !wishBadge) star(s, size * 0.9);
         const short = (names[it.tpl] || {}).s || nameOf(it.tpl);
         const named = match || (marked && zoom >= 3) || (prefs.itemNames && close);
-        if (named) write(short, 10 * scale, s[0], s[1] + (marked ? size * 0.7 : r * 1.3), quest ? LAYERS.quest.col : fir ? LAYERS.firItems.col : '#e8e9eb', away([it.x, it.y, it.z]) ? 0.5 : 0.95);
+        if (named) write(short, 10 * scale, s[0], s[1] + (marked ? size * 0.7 : r * 1.3), quest ? LAYERS.quest.col : fir ? LAYERS.firItems.col : wishBadge ? WISH_COL : '#e8e9eb', away([it.x, it.y, it.z]) ? 0.5 : 0.95);
         // its worth beside its name, in its colour as a container's is (a quest item says whose quest instead)
         const whose = w => w && w[2] ? T("{who}'s quest", { who: w[2] }) : '';
         const why = want ? want[0].name + (want[1].text ? ': ' + want[1].text : '') : it.q ? T('Quest item') : '';
         const firWhy = fir ? T('Wanted found in raid for {quest}', { quest: fir[0].name }) + (fir[1].text ? ': ' + fir[1].text : '') : '';
-        thingsDrawn.push({ x: s[0], y: s[1], r: marked ? size / 2 : r * 1.2, tip: { title: nameOf(it.tpl) + (it.n > 1 ? ' ×' + it.n : '') + (why ? '' : ' · ' + roubles(it.worth)), lines: [why, whose(want), firWhy, whose(fir)] } });
+        const wishWhy = wished(it.tpl) ? T('On your wishlist') + (WISH_GROUPS[wishGroup.get(it.tpl)] ? ': ' + WISH_GROUPS[wishGroup.get(it.tpl)] : '') : '';
+        thingsDrawn.push({ x: s[0], y: s[1], r: marked ? size / 2 : r * 1.2, tip: { title: nameOf(it.tpl) + (it.n > 1 ? ' ×' + it.n : '') + (why ? '' : ' · ' + roubles(it.worth)), tint: tintOf(it.tpl), lines: [why, whose(want), firWhy, whose(fir), wishWhy] } });
       }
       for (const cell of cells.values()) {
         const s = toScreen(cell.x, cell.y), across = LOOT_CELL * 0.62 * zoom;
@@ -2947,6 +3622,112 @@
     tell();
   }
 
+  // A spawn point's or a container's whole list, kept open when it's pressed (the box by the pointer shows only the
+  // first dozen): a column of rows each, more columns to the right when there are many, sorted by pressing a
+  // column's heading (chance or flea price, dearest or likeliest first; pressed again, the other way).
+  // what a container can hold, as [tpl, chance] lists: what's always put in that one (quest items), then what its kind
+  // can hold (less what's always in it)
+  function boxPool(table, b) {
+    const sure = table.boxForced[b.id] || [], kind = table.boxes[b.tpl] || [];
+    return sure.length ? sure.map(t => [t, 1]).concat(kind.filter(i => !sure.includes(i[0]))) : kind;
+  }
+  // a loose spawn point's list cut short by the server: how many it leaves out, and how likely they are together
+  function lessLikely(more) {
+    return TP(more.n, '…and {n} less likely thing ({p} together)', '…and {n} less likely things ({p} together)', { p: percent(more.share) });
+  }
+  // [tpl, chance] from the loot table: the row the card shows
+  function spawnRow(tn, i, texts) {
+    const t = tn[i[0]] || {};
+    return { n: t.s || t.n || i[0], c: i[1], w: t.p || 0, each: t.g === 'money', cs: texts && texts.get(i) };
+  }
+  // the shares of one draw ([tpl, share], "if it spawns, one of"), shown so they add up as the shares do (100%):
+  // each rounded as percent() would (whole from 10%, a tenth below), then the tenths that rounding lost or gained
+  // given back a step at a time, to the share rounding moved furthest the other way (40.97, 35.78, 13.42 and 9.84
+  // show as 41, 36, 13 and 10, not 41, 36, 13 and 9.8). Equal shares are never shown unequal: where whole numbers
+  // would split them (8 at 12.5% as 12 and 13), all are shown to a tenth (12.5%). A Map from each entry to its text.
+  function shareTexts(list, fine) {
+    const rows = list.map(i => {
+      const v = i[1] * 1000, s = !fine && i[1] >= 0.1 ? 10 : 1;
+      return { i, v, s, r: Math.round(v / s) * s };
+    });
+    let diff = Math.round(list.reduce((a, i) => a + i[1], 0) * 1000) - rows.reduce((a, x) => a + x.r, 0);
+    for (let guard = 0; diff !== 0 && guard < 1000; guard++) {
+      const up = diff > 0;
+      const pick = rows.filter(x => x.s <= Math.abs(diff) && (up || x.r >= x.s))
+        .sort((a, b) => up ? (a.r - a.v) - (b.r - b.v) : (b.r - b.v) - (a.r - a.v))[0];
+      if (!pick) break;
+      pick.r += up ? pick.s : -pick.s;
+      diff += up ? -pick.s : pick.s;
+    }
+    if (!fine && rows.some(x => rows.some(y => y !== x && Math.abs(y.v - x.v) < 1e-6 && y.r !== x.r))) return shareTexts(list, true);
+    const out = new Map();
+    for (const x of rows) out.set(x.i, x.r >= 1000 ? '100%' : x.r >= 100 && x.r % 10 === 0 ? x.r / 10 + '%' : x.r >= 1 ? (x.r / 10).toFixed(1) + '%' : '<0.1%');
+    return out;
+  }
+  let spawnCard = null, spawnSort = { by: 'c', down: true };
+  function closeSpawnCard() {
+    if (!spawnCard) return false;
+    spawnCard.remove();
+    spawnCard = null;
+    return true;
+  }
+  function openSpawnCard(what, sx, sy) {
+    closeSpawnCard();
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const card = spawnCard = el('div', 'spawnCard');
+    card.addEventListener('pointerdown', e => e.stopPropagation());
+    card.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
+    const head = card.appendChild(el('div', 'tipHead'));
+    head.appendChild(el('strong', '', what.title));
+    if (what.sub) head.appendChild(el('span', 'more', what.sub));
+    const shut = head.appendChild(el('button', 'scClose', '×'));
+    shut.type = 'button';
+    shut.title = T('Close');
+    shut.addEventListener('click', closeSpawnCard);
+    const body = card.appendChild(el('div', 'scCols'));
+    const foot = card.appendChild(el('div', 'tipNote'));
+    const fill = () => {
+      body.textContent = '';
+      const { by, down } = spawnSort;
+      const rows = what.rows.slice().sort((a, b) => {
+        const d = by === 'n' ? a.n.localeCompare(b.n) : (a[by] - b[by]) || a.n.localeCompare(b.n);
+        return down ? -d : d;
+      });
+      // as many rows a column as fit the screen (at most 20), so a long list goes across, not down
+      const per = Math.max(6, Math.min(20, Math.floor((window.innerHeight - 170) / 21)));
+      for (let at = 0; at < rows.length; at += per) {
+        const table = body.appendChild(el('table', 'scTable'));
+        const top = table.appendChild(el('thead')).appendChild(el('tr'));
+        for (const [key, name] of [['n', T('Item')], ['c', T('Chance')], ['w', T('Flea')]]) {
+          const th = top.appendChild(el('th', key === 'n' ? '' : 'num', name + (by === key ? (down ? ' ▾' : ' ▴') : '')));
+          th.title = T('Press to sort');
+          th.addEventListener('click', () => {
+            spawnSort = by === key ? { by, down: !down } : { by: key, down: key !== 'n' };
+            fill();
+          });
+        }
+        const list = table.appendChild(el('tbody'));
+        for (const r of rows.slice(at, at + per)) {
+          const tr = list.appendChild(el('tr'));
+          tr.appendChild(el('td', 'name', r.n)).title = r.n;
+          tr.appendChild(el('td', 'num chance', r.cs || percent(r.c)));
+          const w = tr.appendChild(el('td', 'num worth', r.w ? roubles(r.w) + (r.each ? ' ' + T('each') : '') : '—'));
+          if (r.w) w.style.color = worthCol(r.w);
+        }
+      }
+      foot.textContent = [TP(what.rows.length, '{n} thing', '{n} things'), what.hidden > 0 ? notShown(what.hidden) : '', what.more ? lessLikely(what.more) : ''].filter(Boolean).join(' · ');
+      if (!what.rows.length) body.appendChild(el('div', 'tipNote', T('Empty')));
+    };
+    fill();
+    document.body.appendChild(card);
+    // beside where it was pressed, kept on the screen
+    const box = card.getBoundingClientRect();
+    const left = sx + 16 + box.width <= window.innerWidth - 8 ? sx + 16 : Math.max(8, sx - 16 - box.width);
+    card.style.left = Math.min(left, Math.max(8, window.innerWidth - 8 - box.width)) + 'px';
+    card.style.top = Math.max(8, Math.min(sy - 20, window.innerHeight - 8 - box.height)) + 'px';
+    $('tip').hidden = true;
+  }
+
   // the name and worth of what's pointed at, by the pointer
   function showTip(found, sx, sy) {
     const tip = $('tip');
@@ -2964,16 +3745,27 @@
           if (isWorth(part)) { const c = el('span', 'worth', part); c.style.color = worthCol(worthOf(part)); row.appendChild(c); }
           else if (isChance(part)) row.appendChild(el('span', 'chance', part));
           else if (part === 'quest') row.appendChild(el('span', 'tag', T('Quest')));
+          else if (part === 'fir') { const t = el('span', 'tag fir', 'FIR'); t.title = T('Needed found in raid for a quest'); row.appendChild(t); }
+          else if (part === 'wish') { const t = el('span', 'tag wish', '★'); t.title = T('On your wishlist'); row.appendChild(t); }
           else row.appendChild(el('span', 'more', part));
         }
       };
+      // a tag (Quest, FIR) goes beside the name, so every worth stays in its column
+      const TAGS = ['quest', 'fir', 'wish'];
+      const tagFirst = parts => parts.filter(p => TAGS.includes(p)).concat(parts.filter(p => !TAGS.includes(p)));
       const head = found.tip.title.split(' · ');
       const title = el('div', 'tipHead');
-      title.appendChild(el('strong', '', head[0]));
+      const named = title.appendChild(el('strong', '', head[0]));
+      if (found.tip.tint) named.style.color = found.tip.tint;
       cells(title, head.slice(1));
       tip.appendChild(title);
+      // a bot's: what it is and how it is on the left, what it wears and carries on the right (side), so the card is
+      // wide rather than long; one column on a narrow screen
+      const side = found.tip.side && found.tip.side.some(Boolean) ? found.tip.side : null;
+      tip.classList.toggle('cols', !!side);
+      const fill = (box, lines) => {
       let list = null;
-      for (const line of found.tip.lines) {
+      for (const line of lines) {
         if (!line) continue;
         const text = line.trim(), parts = text.split(' · ');
         const item = parts.length > 1 && parts.slice(1).some(p => isWorth(p) || isChance(p));
@@ -2981,10 +3773,10 @@
           list = null;
           // a heading ("Can hold:"), a key, or a line of plain words
           const cls = /[:：]$/.test(text) ? 'tipSub' : text.startsWith(T('Key:') + ' ') ? 'tipNote key' : 'tipNote';
-          tip.appendChild(el('div', cls, cls === 'tipSub' ? text.slice(0, -1) : text));
+          box.appendChild(el('div', cls, cls === 'tipSub' ? text.slice(0, -1) : text));
           continue;
         }
-        if (!list) tip.appendChild(list = el('div', 'tipList'));
+        if (!list) box.appendChild(list = el('div', 'tipList'));
         const row = el('div', 'tipRow');
         const price = parts.find(isWorth);
         const dot = el('i', 'dot');
@@ -2994,9 +3786,17 @@
         const name = el('span', 'name', many ? many[1] : parts[0]);
         if (many) name.appendChild(el('em', '', many[2]));
         row.append(dot, name);
-        cells(row, parts.slice(1));
+        cells(row, tagFirst(parts.slice(1)));
         list.appendChild(row);
       }
+      };
+      if (side) {
+        const cols = el('div', 'tipCols'), left = el('div', 'tipCol'), right = el('div', 'tipCol');
+        fill(left, found.tip.lines);
+        fill(right, side);
+        cols.append(left, right);
+        tip.appendChild(cols);
+      } else fill(tip, found.tip.lines);
     }
     tip.hidden = false;
     const w = tip.offsetWidth, h = tip.offsetHeight;
@@ -3005,6 +3805,24 @@
   }
 
   // ---- drawing -------------------------------------------------------------------------------------------------
+  // a wishlist item's mark: a small five-pointed star, rimmed dark, the colour of its ring
+  const WISH_COL = '#6ec6ff';
+  function wishStar(x, y, rad) {
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5, far = i % 2 ? rad * 0.45 : rad;
+      ctx.lineTo(x + far * Math.cos(a), y + far * Math.sin(a));
+    }
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = '#000';
+    ctx.stroke();
+    ctx.fillStyle = WISH_COL;
+    ctx.fill();
+    ctx.restore();
+  }
   // Words on the map are drawn once each into a small picture of their own, and copied onto the map from there.
   // Written straight onto the map every frame, a phone's browser keeps the letters on its graphics chip, and on some
   // phones that store breaks after a while (many names, distances changing as you walk): words turn into blocks and
@@ -3024,7 +3842,9 @@
     const font = 'bold ' + px + 'px ' + FONT, line = Math.max(2, px * 0.28), pad = Math.ceil(line / 2 + 1);
     if (!wordRuler) wordRuler = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     wordRuler.font = font;
-    const w = Math.ceil(wordRuler.measureText(text).width + pad * 2), h = Math.ceil(px * 1.4 + pad * 2);
+    wordRuler.textBaseline = 'top';
+    const metrics = wordRuler.measureText(text);
+    const w = Math.ceil(metrics.width + pad * 2), h = Math.ceil(px * 1.4 + pad * 2);
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.ceil(w * ratio));
     c.height = Math.max(1, Math.ceil(h * ratio));
@@ -3039,7 +3859,11 @@
     g.fillStyle = col;
     g.strokeText(text, w / 2, pad);
     g.fillText(text, w / 2, pad);
-    pic = { c, w, h, pad };
+    // Bot label rows share the transparent sprite margins. Keep the visible outline
+    // in the placement bounds, including accents and descenders at custom text sizes.
+    const inkTop = Math.floor(-(metrics.actualBoundingBoxAscent ?? 0) - line / 2);
+    const inkBottom = Math.ceil((metrics.actualBoundingBoxDescent ?? px) + line / 2);
+    pic = { c, w, h, pad, inkTop, inkBottom };
     wordPics.set(key, pic);
     if (wordPics.size > WORD_PICS) wordPics.delete(wordPics.keys().next().value);
     return pic;
@@ -3082,12 +3906,24 @@
     if (m.c !== 'Extract' || !m.sec) return null;
     return { title: m.t || T('Extract'), lines: [T('Secret extract'), m.st === 3 ? T('Not found yet: its note opens it') : ''] };
   }
+  // A level worth saying: a player's or a PMC's, and any bot's above 1 (PBT gives its bots levels). Every other bot is
+  // level 1 whatever it is, so that isn't said.
+  const levelShown = (lv, kind) => lv > 1 || (lv > 0 && ['Main Player', 'Friendly Player', 'Enemy Player'].includes(kind));
+  // the floor of a building somebody or something is on, by its name ("3rd floor"); '' out in the open
+  function floorSaid(m) {
+    if (!Number.isFinite(m.cz)) return '';
+    const place = buildingAt(m.cx, m.cy, m.cz), n = place ? buildingFloor(place, m.cx, m.cy, m.cz) : 0;
+    return n ? floorName(place, n) : '';
+  }
   function markerText(m) {
     if (m.c === 'Transit') return transitText(m);
     if (m.c === 'Airdrop') return (DROPS[m.t] || T('Airdrop')) + (m.fall ? ' · ' + T('coming down') : '');
     if (m.c === 'Corpse') return prefs.corpseKind && m.was ? (ONE[m.was] || m.was) + (m.t ? ' · ' + m.t : '') : m.t || '';
-    return m.t ? m.t + (m.lv ? ' · ' + T('Lv {n}', { n: m.lv }) : '') : '';
+    return m.t ? m.t + (levelShown(m.lv, m.c) ? ' · ' + T('Lv {n}', { n: m.lv }) : '') + teamText(m) : '';
   }
+  // by the name of somebody who came in with others: their team's number (Settings > Team number by names)
+  const teamOn = m => prefs.teamNames !== false && m.dyn && teamKey(m) && m.c !== 'Corpse' && squadOf(m);
+  const teamText = m => teamOn(m) ? ' · #' + squadNo(teamKey(m)) : '';
 
   // What a bot is like and is up to, as the game's plugin tells it (when the server lets it): how hard it is, the
   // personality SAIN gave it, and who is deciding for it now: SAIN (it's in a fight), COMET (the move it's making in
@@ -3110,16 +3946,22 @@
   // What COMET has a bot doing with its squad ("sq" on its marker, and each "comet.squad" event): the squad's tactic,
   // the bot's part in it, and whether COMET has it doing that yet or only means to.
   const SQUAD_TACTICS = { S01: T('Crossfire angles'), S02: T('Second way in'), S03: T('Support and flank'), S04: T('Covering a teammate'),
-    S05: T("Answering a teammate's death"), S06: T('Squad assault') };
+    S05: T("Answering a teammate's death"), S06: T('Squad assault'), S10: T('Grenade suppression'), S11: T('Siege') };
   const SQUAD_ANGLE = { planning: T('Planning'), ready: T('Ready'), moving: T('Moving to an angle'), holding: T('Holding an angle') };
   const SQUAD_DOOR = { planning: T('Planning'), moving: T('Moving to it'), watching: T('Watching it'), 'preparing-entry': T('About to go in'),
     opening: T('Opening it'), entering: T('Going in') };
   const squadTactic = q => SQUAD_TACTICS[q.f] || T('Squad tactic');
   const squadOver = q => q.s === 'ended' || q.u === 'ended';
   function squadPart(q) {
+    // (a move the squad thought of and didn't make, or one cut short, as Raid Review says them)
+    if (q.u === 'declined') return T('Declined');
+    if (q.u === 'interrupted') return T('Interrupted');
+    if (q.f === 'S03' && q.r === 'unassigned') return T('No role assigned');
     if (squadOver(q)) return T('Over');
     if (q.f === 'S03') return q.r === 'support' ? (q.x ? T('Suppressing') : T('Supporting')) : q.r === 'rear' ? T('Watching the rear') : q.s === 'moving' ? T('Flanking') : T('Holding the flank');
     if (q.f === 'S06') return q.a ? T('Going in') : T('Getting ready');
+    if (q.f === 'S10') return q.r === 'throw' ? T('Throwing a grenade') : T('Holding an angle');
+    if (q.f === 'S11') return T('Watching a way out');
     if (q.f === 'S05') return q.r === 'push' ? T('Pushing the killer') : q.s === 'moving' ? T('Moving to watch') : T('Watching where they fell');
     if (q.f === 'S04') return q.s === 'moving' ? T('Going to cover {who}', { who: q.m ? latin(q.m) : T('a teammate') }) : T('Covering {who}', { who: q.m ? latin(q.m) : T('a teammate') });
     if (q.f === 'S02') return SQUAD_DOOR[q.u] || SQUAD_ANGLE[q.s] || T('Second way in');
@@ -3216,10 +4058,11 @@
     if (!killTipKept || killTipKept.title !== title || killTipKept.lines[0] !== line) killTipKept = { title, lines: [line] };
     return killTipKept;
   }
-  const MOD_OPTIONS = [['optOrbitLines', 'ORBIT'], ['optOrbitMain', 'ORBIT'], ['optOrbitRush', 'ORBIT'], ['optOrbitField', 'ORBIT'], ['optOrbitNames', 'ORBIT'], ['optOrbitFights', 'ORBIT'], ['optOrbitHear', 'ORBIT'],
-    ['optRosterGhosts', 'ORBIT'], ['optSquadParts', 'COMET'], ['optPhobosField', 'Phobos']];
+  const MOD_OPTIONS = [['optOrbitLines', 'ORBIT'], ['optOrbitTactics', 'ORBIT'], ['optOrbitMain', 'ORBIT'], ['optOrbitRush', 'ORBIT'], ['optOrbitField', 'ORBIT'], ['optOrbitNames', 'ORBIT'], ['optOrbitFights', 'ORBIT'], ['optOrbitHear', 'ORBIT'],
+    ['optRosterGhosts', 'ORBIT'], ['optSquadParts', 'COMET'], ['optTacticWords', 'COMET'], ['optPhobosField', 'Phobos']];
   const modHere = n => (prefs.brains || []).includes(n);
-  const modOn = n => modHere(n) && prefs['bot' + n] !== false;
+  // (in a replay always: what SAIN, COMET and ORBIT had the bots doing is what a replay is watched for)
+  const modOn = n => modHere(n) && (HIST || prefs['bot' + n] !== false);
   function nameBotDetails() {
     for (const n of Object.keys(BOT_MODS)) {
       const box = $('optBot' + n), row = $('optBot' + n + 'Row'), here = modHere(n);
@@ -3233,7 +4076,7 @@
     // switched off above), saying why
     for (const [id, n] of MOD_OPTIONS) {
       const box = $(id), row = box.closest('label');
-      if (row.dataset.tip === undefined) row.dataset.tip = row.title;
+      if (row.dataset.tip === undefined) row.dataset.tip = titleOf(row);
       const on = modOn(n);
       box.disabled = !on;
       row.classList.toggle('unavailable', !on);
@@ -3253,7 +4096,8 @@
   function trimBrains(m) {
     if (prefs.botDiff === false) delete m.df;
     if (!modOn('SAIN')) delete m.ps;
-    if (!modOn('ORBIT') && !m.os) { delete m.gh; delete m.ob; delete m.og; }
+    // (a bot ORBIT parked is drawn as a ghost whenever ORBIT is in the game, its details switch or not)
+    if (!modOn('ORBIT') && !m.os) { if (!modHere('ORBIT')) delete m.gh; delete m.ob; delete m.og; }
     if (!modOn('COMET')) { delete m.cm; delete m.sq; }
   }
   // what a living bot wears and carries, when asked for (off unless switched on): its worth, and the dearest first
@@ -3263,35 +4107,83 @@
   const WORN = [['FirstPrimaryWeapon', T('Primary')], ['SecondPrimaryWeapon', T('Secondary')], ['Holster', T('Sidearm')], ['Headwear', T('Helmet')],
     ['Earpiece', T('Headset')], ['FaceCover', T('Face')], ['Eyewear', T('Eyes')], ['ArmorVest', T('Armour')], ['TacticalVest', T('Rig')],
     ['Backpack', T('Backpack')], ['Scabbard', T('Melee')]];
+  // What can't be taken off somebody, so it's not counted in what they're worth: as the game has it for the item
+  // ("u": "slot|sides", from the server), else (older servers and recordings) as the game has it for every item:
+  // a PMC's melee, and an armband, a special slot's tool or the pockets themselves on anybody. Only what's worn in
+  // that slot: the same knife in a backpack can be looted.
+  const UNLOOTABLE_SLOTS = { Scabbard: ['Bear', 'Usec'], ArmBand: null, SpecialSlot: null, Pockets: null, SecuredContainer: null };
+  function cantLoot(names, i, side) {
+    if (!i[2]) return false;
+    const u = (names[i[0]] || {}).u, who = side || 'Savage';
+    if (typeof u === 'string') {
+      const [slot, sides] = u.split('|');
+      return slot === i[2] && (!sides || sides.split(',').includes(who));
+    }
+    if (!(i[2] in UNLOOTABLE_SLOTS)) return false;
+    const sides = UNLOOTABLE_SLOTS[i[2]];
+    return !sides || sides.includes(who);
+  }
   function carriedBy(m) {
     // its own switch (Raid > Bot loot), with Show what's inside things: whatever the Loot tab shows on the map, which
     // is about loot lying about, not what bots carry
     const loot = prefs.botLoot && prefs.peek && m.pid && m.c !== 'Corpse' && inRaidHere() && things ? things : null;
     const items = loot ? loot.carried[m.pid] : null;
     if (!items || !items.length) return null;
-    const worthOf = i => ((loot.names[i[0]] || {}).p || 0) * (i[1] || 1);
-    const said = i => ((loot.names[i[0]] || {}).s || (loot.names[i[0]] || {}).n || i[0]) + (i[1] > 1 ? ' ×' + i[1] : '');
+    const worthOf = i => cantLoot(loot.names, i, m.sd) ? 0 : ((loot.names[i[0]] || {}).p || 0) * (i[1] || 1);
+    const said = i => ((loot.names[i[0]] || {}).s || (loot.names[i[0]] || {}).n || i[0]) + (i[1] > 1 ? ' ×' + i[1] : '') + (cantLoot(loot.names, i, m.sd) ? ' (' + T('can\'t be looted') + ')' : '');
     const worn = [];
     for (const [slot, label] of WORN) for (const i of items) if (i[2] === slot) worn.push({ label, text: said(i), worth: worthOf(i) });
     const rest = items.filter(i => !i[2]).sort((a, b) => worthOf(b) - worthOf(a));
     const held = rest.slice(0, 12).map(i => ({ text: said(i), worth: worthOf(i) }));
+    // (what's in its secure container: a newer game plugin says, the slot "SecuredContainer"; worth nothing to a looter)
+    const price = i => ((loot.names[i[0]] || {}).p || 0) * (i[1] || 1);
+    const secure = items.filter(i => i[2] === 'SecuredContainer' && prefs.secureShown).sort((a, b) => price(b) - price(a))
+      .map(i => ({ text: ((loot.names[i[0]] || {}).s || (loot.names[i[0]] || {}).n || i[0]) + (i[1] > 1 ? ' ×' + i[1] : ''), worth: price(i) }));
     const more = rest.length - held.length;
-    const lines = worn.map(g => g.label + ': ' + g.text + (g.worth ? ' · ' + roubles(g.worth) : ''));
-    if (worn.length && held.length) lines.push(T('Carrying:'));
-    for (const h of held) lines.push((worn.length ? '   ' : '') + h.text + ' · ' + roubles(h.worth));
-    if (more > 0) lines.push((worn.length ? '   ' : '') + T('…and {n} more', { n: more }));
-    return { total: items.reduce((sum, i) => sum + worthOf(i), 0), lines, worn, held, more };
+    // (by the pointer, either part may be folded into one line: how many things and their worth, Settings > Gear in
+    // full, What it carries in full)
+    const sum = list => list.reduce((n, g) => n + g.worth, 0);
+    const lines = prefs.tipGear === false ? (worn.length ? [T('Gear') + ' (' + worn.length + ') · ' + roubles(sum(worn))] : [])
+      : worn.map(g => g.label + ': ' + g.text + (g.worth ? ' · ' + roubles(g.worth) : ''));
+    if (prefs.tipCarry === false) {
+      if (rest.length) lines.push(T('Carrying') + ' (' + rest.length + ') · ' + roubles(rest.reduce((n, i) => n + worthOf(i), 0)));
+    } else {
+      if (worn.length && held.length) lines.push(T('Carrying:'));
+      for (const h of held) lines.push((worn.length ? '   ' : '') + h.text + ' · ' + roubles(h.worth));
+      if (more > 0) lines.push((worn.length ? '   ' : '') + T('…and {n} more', { n: more }));
+    }
+    // what it picked up this raid and put in its secure container (each pick-up says, a newer game plugin's): said even
+    // with the secure container itself left out, so a find that seems to vanish (the Mona Lisa) doesn't
+    const stashed = prefs.secureShown ? [] : otherEvents.filter(e => e.k === 'loot' && e.p === m.pid && e.d && e.d.in === 'SecuredContainer');
+    if (stashed.length) {
+      lines.push(T('Put in its secure container (can\'t be looted):'));
+      for (const e of stashed.slice(-8).reverse()) { const v = lootWorth(e.d); lines.push('   ' + e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : '') + (Number.isFinite(v) ? ' · ' + roubles(v) : '')); }
+    }
+    if (secure.length) {
+      lines.push(T('In its secure container (can\'t be looted):'));
+      for (const k of secure.slice(0, 8)) lines.push('   ' + k.text + (k.worth ? ' · ' + roubles(k.worth) : ''));
+      if (secure.length > 8) lines.push('   ' + T('…and {n} more', { n: secure.length - 8 }));
+    }
+    return { total: items.reduce((sum, i) => sum + worthOf(i), 0), lines, worn, held, more, secure, stashed };
   }
   // said by the pointer; made once for each report of a marker
   function botTip(m) {
     const carried = carriedBy(m);
-    if (!hasDetails(m) && !carried) return null;
-    if (!m.botTip) {
+    if (!hasDetails(m) && !carried && !m.ch && !m.psc) return null;
+    // (made again once a part of it is folded or unfolded)
+    const folds = (prefs.tipGear !== false) + '|' + (prefs.tipCarry !== false) + '|' + !!prefs.secureShown;
+    if (!m.botTip || m.botTipFolds !== folds || m.botTipOrbit !== orbitMain?.n || m.botTipInventory !== things?.carried[m.pid]) {
+      m.botTipFolds = folds;
+      m.botTipOrbit = orbitMain?.n;
+      m.botTipInventory = things?.carried[m.pid];
+      const goal = hasDetails(m) ? orbitGoalOf(m.pid) : null;
       const brain = hasDetails(m) ? brainOf(m) : null, like = hasDetails(m) ? likeOf(m) : '';
       m.botTip = { title: (m.t || ONE[m.c] || m.c) + (carried && carried.total ? ' · ' + roubles(carried.total) : ''),
-        lines: [(ONE[m.c] || m.c) + (m.bl ? ' · ' + T('Lv {n}', { n: m.bl }) : '') + (like ? ' · ' + like : ''), m.dn ? T('Down: can be got up again') : '', brain ? brain.by + ': ' + brain.text : '',
-          m.ch ? T('PBT cheater') : '', prefs.health && Array.isArray(m.hp) ? T('Health {hp} / {max}', { hp: m.hp[0], max: m.hp[1] }) : '',
-          hasDetails(m) && m.sq ? T('Squad:') + ' ' + squadSaid(m.sq) + (squadFoe(m.sq) ? ' · ' + T('against {who}', { who: squadFoe(m.sq) }) : '') : ''].concat(carried ? carried.lines : []) };
+        lines: [(m.psc ? T('AI player scav') : ONE[m.c] || m.c) + (levelShown(m.bl, m.c) ? ' · ' + T('Lv {n}', { n: m.bl }) : '') + (like ? ' · ' + like : ''), m.dn ? T('Down: can be got up again') : '', brain ? brain.by + ': ' + brain.text : '',
+          m.ch ? T('PBT cheater') + (m.chd ? ' · ' + cheatSaid(m.chd) : '') : '', ...(prefs.health && Array.isArray(m.hp) ? hpSaid(m).split('\n') : ['']),
+          hasDetails(m) && m.sq ? T('Squad:') + ' ' + squadSaid(m.sq) + (squadFoe(m.sq) ? ' · ' + T('against {who}', { who: squadFoe(m.sq) }) : '') : '',
+          hasDetails(m) && goal ? T('ORBIT goal:') + ' ' + goal.text : '',
+          hasDetails(m) && m.xr ? T('Leaving the raid: {why}', { why: extractReason(m.xr) }) : ''], side: carried ? carried.lines : null };
     }
     return m.botTip;
   }
@@ -3303,29 +4195,138 @@
     write(text, px, x, under, col, alpha);
   }
 
+  // a PMC who came in with others: their team's colour (Settings > Team colours), for their marker and trail
+  const teamColOf = m => m.c === 'Enemy Player' && prefs.squadCols && teamKey(m) && squadOf(m) ? squadCol(squadNo(teamKey(m))) : null;
   const DOING_COL = { SAIN: '#ff8d84', COMET: '#ffc56e', ORBIT: '#9fd8ff', QuestingBots: '#b7e3a1', Phobos: '#b7e3a1' };
+  // Living bot markers use pid. Human Fika players use u, including player scavs.
+  function isMapBot(m, kind) {
+    return kind.shape === 'arrow' && m.c !== 'Main Player' && (m.c !== 'Friendly Player' || !!m.pid);
+  }
+  function showBotName(mode, m, kind) {
+    const pmc = m.c === 'Enemy Player' || (m.c === 'Friendly Player' && (m.sd === 'Usec' || m.sd === 'Bear'));
+    if (mode === 'some' || mode === 'players') return kind.label || (mode === 'players' && pmc);
+    return mode === 'all' || (mode === 'pmc' && pmc) || (mode === 'other' && !pmc);
+  }
+  // a colour as the canvas gives it back ("#rrggbb", or "rgba(..)" once it's see-through), at alpha a
+  const seeThrough = (col, a) => {
+    if (/^#[0-9a-f]{6}$/i.test(col)) return col + Math.round(a * 255).toString(16).padStart(2, '0');
+    const m = /^rgba?\(([^,]+),([^,]+),([^,)]+)/.exec(col);
+    return m ? 'rgba(' + m[1] + ',' + m[2] + ',' + m[3] + ',' + a + ')' : col;
+  };
+  // Lay out text in screen space after drawing the map. Pins, paths and hit tests stay at their world positions.
+  const botLabels = [];
+  function drawBotLabels(scale) {
+    const blocks = botLabels;
+    if (!blocks.length) return;
+    const bounds = [], gap = 3 * scale, ratio = pixelRatio();
+    blocks.sort((a, b) => b.priority - a.priority || a.id - b.id);
+    const shared = new Map();
+    for (const block of blocks) {
+      const team = teamKey(block.marker);
+      for (const line of block.lines) {
+        if (team && line.objective && block.lines.length > 1) {
+          const key = team + '|' + line.objective;
+          const speakers = shared.get(key);
+          if (speakers?.some(m => Math.hypot(m.x - block.x, m.y - block.y) < 48 * scale)) {
+            line.hidden = true;
+            continue;
+          }
+          if (speakers) speakers.push(block);
+          else shared.set(key, [block]);
+        }
+        const pic = wordPic(line.text, line.px * prefs.textScale, inkOf(line.col), ratio);
+        block.width = Math.max(block.width, pic.w);
+        if (block.height) block.height += 1 / ratio;
+        line.top = block.height - pic.inkTop;
+        block.height += pic.inkBottom - pic.inkTop;
+      }
+    }
+    function fits(box, block) {
+      const overlaps = other => box.left < other.right + gap && box.right + gap > other.left
+        && box.top < other.bottom + gap && box.bottom + gap > other.top;
+      if (bounds.some(overlaps)) return false;
+      return !blocks.some(other => other !== block && box.left < other.x + other.r && box.right > other.x - other.r
+        && box.top < other.y + other.r && box.bottom > other.y - other.r);
+    }
+    for (const block of blocks) {
+      const { x, y, width, height, r } = block;
+      let place;
+      function tryAt(cx, top) {
+        if (place) return;
+        const left = Math.max(2, Math.min(vw - width - 2, cx - width / 2));
+        top = Math.max(2, Math.min(vh - height - 2, top));
+        const box = { left, right: left + width, top, bottom: top + height };
+        if (fits(box, block)) place = box;
+      }
+      if (block.lines[0].tactic) block.top = y - r - gap - height;
+      // (Keep bunched names apart off: each stays under its own bot, as it always was, whatever it overlaps)
+      if (!prefs.spreadNames) {
+        const left = x - width / 2;
+        place = { left, right: left + width, top: block.top, bottom: block.top + height };
+      }
+      tryAt(x, block.top);
+      const reach = width / 2 + r + gap;
+      for (let row = 0; !place && row <= 4; row++) {
+        const shift = row * (height + gap);
+        for (const dx of [reach, -reach, 0]) {
+          tryAt(x + dx, block.top + shift);
+          tryAt(x + dx, y - r - gap - height - shift);
+        }
+      }
+      if (!place) continue;
+      bounds.push(place);
+      const cx = (place.left + place.right) / 2;
+      drawn.push({ m: block.marker, x: cx, y: place.top + height / 2, w: width, h: height });
+      if (Math.abs(cx - x) > r || Math.abs(place.top - block.top) > r) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(Math.max(place.left, Math.min(x, place.right)), Math.max(place.top, Math.min(y, place.bottom)));
+        ctx.lineWidth = Math.max(1, scale);
+        ctx.strokeStyle = 'rgba(210,224,239,0.7)';
+        ctx.stroke();
+      }
+      for (const line of block.lines) if (!line.hidden) write(line.text, line.px, cx, place.top + line.top, line.col, line.alpha);
+    }
+  }
   function drawMarker(m, strong, scale) {
     const kind = KINDS[m.c] || OTHER;
     const at = toScreen(m.cx, m.cy);
     const x = at[0], y = at[1];
     if (x < -150 || y < -150 || x > vw + 150 || y > vh + 150) return;
-    const r = 8 * scale * kind.size * (strong ? 1.2 : 1);
+    // (people and bots all one size, unless Bigger me, bosses and friends is on: then each kind's own size, and the
+    // one followed bigger again)
+    const even = prefs.sizeByKind !== true && PEOPLE_OR_BOTS(m.c);
+    const r = 8 * scale * (even ? 1 : kind.size * (strong ? 1.2 : 1));
     const col = m.c === 'Extract' && m.st !== undefined ? EXIT_COL[m.st] || kind.col
       : m.c === 'Transit' && m.st === 0 ? EXIT_COL[0]
-      : m.c === 'Corpse' && prefs.corpseKind && m.was && KINDS[m.was] ? KINDS[m.was].col : kind.col;
-    // on another floor than the player: fainter, with an arrow up or down
-    const apart = m.c !== 'Main Player' && m.c !== 'Extract' && m.c !== 'Transit' && m.c !== 'BTR' && m.c !== 'Airdrop' ? otherFloor(m.cx, m.cy, m.cz) : 0;
+      : m.c === 'Corpse' && prefs.corpseKind && m.was && KINDS[m.was] ? KINDS[m.was].col
+      : teamColOf(m) || kind.col;
+    // on another floor than the player: fainter, with an arrow up or down (an extract or a transit too, as loot is, and
+    // the floor it's on named under it: an elevator's on the 3rd floor)
+    const apart = m.c !== 'Main Player' && m.c !== 'BTR' && m.c !== 'Airdrop' ? otherFloor(m.cx, m.cy, m.cz) : 0;
     const away = apart !== 0;
 
+    const bot = isMapBot(m, kind);
+    const effects = replay && bot && m.pid && !prefs.hpNoEvents;
+    const hop = effects && !m.gh && prefs.hpGestures !== false && modOn('COMET')
+      ? markerHop(gestureTrack(replay, m.pid, chased === m.id), replay.at, r) : 0;
+    if (hop > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 0.8, r * 0.35, 0, 0, 2 * Math.PI);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(x, y - hop);
     ctx.globalAlpha = away && !strong ? 0.6 : 1;
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(1.5, r * 0.22);
     ctx.strokeStyle = edgeOf(col);
     ctx.fillStyle = col;
     ctx.beginPath();
-    const brain = kind.shape === 'arrow' && hasDetails(m) ? brainOf(m) : null;
+    const brain = kind.shape === 'arrow' && (m.gh || hasDetails(m)) ? brainOf(m) : null;
     if (brain && brain.ghost) {
       // parked by ORBIT: a ghost, not an arrow (it has no body to face any way)
       ctx.globalAlpha *= 0.8;
@@ -3344,6 +4345,12 @@
       ctx.arc(-r * 0.3, -r * 0.2, r * 0.17, 0, Math.PI * 2);
       ctx.arc(r * 0.3, -r * 0.2, r * 0.17, 0, Math.PI * 2);
       ctx.fill();
+    } else if (kind.shape === 'arrow' && HIST && prefs.hpNoFacing) {
+      // (a replay with Facing arrows off: a dot, which way it faces left out)
+      ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
     } else if (kind.shape === 'arrow') {
       // in a fight (SAIN deciding for it): a red ring round it
       if (brain && brain.fight) {
@@ -3359,13 +4366,75 @@
 
       // headings are from the game's north, which the map may have turned
       ctx.rotate(((m.cr || 0) - turn) * RAD);
-      ctx.moveTo(0, -r * 1.25);
-      ctx.lineTo(r * 0.85, r * 0.9);
-      ctx.lineTo(0, r * 0.4);
-      ctx.lineTo(-r * 0.85, r * 0.9);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
+      // the shape picked (Settings > Markers): one for bots, one for you and your friends; each within the arrow's
+      // reach (r × 1.25), where the health bar, team badge and name are put
+      const shape = m.c === 'Main Player' || m.c === 'Friendly Player' ? prefs.meShape : prefs.botShape;
+      if (shape === 'disc' || shape === 'dart') {
+        // a dot a little behind the middle, and just ahead of it, the way it faces, an arrowhead with its tip rounded
+        // off: a broad one (Circle with a pointer), or a slim dart with a deep notch (Circle with a dart)
+        const dart = shape === 'dart', tip = -r * (dart ? 1.25 : 1.2), wing = r * (dart ? 0.5 : 0.64);
+        const back = -r * (dart ? 0.3 : 0.32), notch = -r * (dart ? 0.58 : 0.5);
+        ctx.arc(0, r * (dart ? 0.3 : 0.28), r * (dart ? 0.54 : 0.56), 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.moveTo(-r * 0.12, tip + r * 0.16);
+        ctx.quadraticCurveTo(0, tip - r * 0.04, r * 0.12, tip + r * 0.16);
+        ctx.lineTo(wing, back);
+        ctx.lineTo(0, notch);
+        ctx.lineTo(-wing, back);
+        ctx.closePath();
+        if (!dart) ctx.lineWidth *= 1.15;
+        ctx.stroke();
+        ctx.fill();
+      } else if (shape === 'drop') {
+        // a drop: a round body, narrowing to a point the way it faces (the body a little behind the middle, so the
+        // whole of it stays within the arrow's reach)
+        const cy = r * 0.15, R = r * 0.8, tip = -r * 1.25, side = Math.acos(R / (cy - tip));
+        ctx.lineJoin = 'round';
+        ctx.moveTo(0, tip);
+        ctx.arc(0, cy, R, -Math.PI / 2 + side, Math.PI * 1.5 - side);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      } else if (shape === 'chevron') {
+        // slim arms, tapering to a sharp point
+        ctx.moveTo(0, -r * 1.25);
+        ctx.lineTo(r * 0.95, r * 0.78);
+        ctx.lineTo(r * 0.5, r * 0.95);
+        ctx.lineTo(0, -r * 0.12);
+        ctx.lineTo(-r * 0.5, r * 0.95);
+        ctx.lineTo(-r * 0.95, r * 0.78);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      } else if (shape === 'cone') {
+        // a small dot, and the way it looks: a cone in its colour, fading out with distance
+        const fade = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 2.3);
+        fade.addColorStop(0, seeThrough(ctx.fillStyle, 0.5));
+        fade.addColorStop(1, seeThrough(ctx.fillStyle, 0));
+        ctx.save();
+        ctx.fillStyle = fade;
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, r * 2.3, -Math.PI / 2 - 0.48, -Math.PI / 2 + 0.48);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fill();
+      } else if (shape === 'dot') {
+        ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fill();
+      } else {
+        ctx.moveTo(0, -r * 1.25);
+        ctx.lineTo(r * 0.85, r * 0.9);
+        ctx.lineTo(0, r * 0.4);
+        ctx.lineTo(-r * 0.85, r * 0.9);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      }
     } else if (kind.shape === 'cross') {
       ctx.lineCap = 'round';
       ctx.moveTo(-r * 0.7, -r * 0.7); ctx.lineTo(r * 0.7, r * 0.7);
@@ -3471,17 +4540,106 @@
     }
     if (away) write(apart > 0 ? '▲' : '▼', 9 * scale, x + r * 1.5, y - r * 0.9, col, strong ? 1 : 0.6);
     const person = m.c === 'Enemy Player' || m.c === 'Friendly Player';
-    const named = kind.label || strong || (prefs.names === 'players' && person)
+    const named = bot ? strong || showBotName(prefs.names, m, kind) : kind.label || strong || (prefs.names === 'players' && person)
       || (m.c === 'Main Player' && (prefs.myName || live.some(o => o.c === 'Friendly Player')))
       || (prefs.names === 'all' && m.c !== 'Corpse' && m.c !== 'Main Player' && m.c !== 'Extract' && m.c !== 'Transit');
-    if (named && (m.t || m.c === 'Transit')) label(markerText(m), 12 * scale, x, y + r * 1.35 + under, y - r * 1.35, col, away && !strong ? 0.6 : 1);
+    const floorSays = away && (m.c === 'Extract' || m.c === 'Transit') ? floorSaid(m) : '';
+    // (names and what they're doing each sized on top of Text size: Settings > Names, What they're doing)
+    const namePx = 12 * scale * prefs.nameScale;
+    const lines = [];
+    const alpha = away && !strong ? 0.6 : 1;
+    const top = y + r * 1.35 + under;
+    if (named && (m.t || m.c === 'Transit')) {
+      const text = markerText(m) + (floorSays ? ' · ' + floorSays : '');
+      if (bot) lines.push({ text, px: namePx, col, alpha });
+      else label(text, namePx, x, top, y - r * 1.35, col, alpha);
+    }
+    if (bot && (m.psc || prefs.mapDifficulty || prefs.mapPersonality)) {
+      const details = [];
+      if (m.psc) details.push(T('AI player scav'));
+      if (prefs.mapDifficulty && m.df) details.push(DIFFICULTY[m.df] || m.df);
+      if (prefs.mapPersonality && m.ps) details.push(m.ps);
+      if (details.length) lines.push({ text: details.join(' · '), px: 10 * scale, col: m.psc ? '#9ff4c8' : '#e1e5ec', alpha });
+    }
+    if (bot && m.ch) {
+      const d = Math.max(6, r * 0.72), bx = x + r + d * 0.65, by = y - r * 0.7;
+      const icon = badge('!', '#ffc857', '#221a10', '#221a10', 'diamond', d * 1.85);
+      const size = icon.width / pixelRatio();
+      ctx.globalAlpha = away && !strong ? 0.65 : 1;
+      ctx.drawImage(icon, bx - size / 2, by - size / 2, size, size);
+      ctx.globalAlpha = 1;
+      drawn.push({ m, x: bx, y: by, w: d * 2, h: d * 2 });
+    }
     // what it's doing, under its name ("What each bot is doing"): as a mod has it, not the game's own brain
     if (prefs.mapDoing && brain && !inArea(m)) {
-      const said = brain.ghost ? m.ob || '' : brain.by === 'EFT' ? '' : brain.text;
-      if (said) write(said.length > 30 ? said.slice(0, 29) + '…' : said, 9.5 * scale, x, y + r * 1.35 + under + (named && m.t ? 14 * scale : 0),
-        brain.ghost ? '#c2c5ca' : DOING_COL[brain.by] || '#dadcdf', away && !strong ? 0.55 : 0.95);
+      const said = brain.by === 'EFT' ? '' : currentAction(m, brain, true);
+      const context = mapContext(m, brain);
+      if (said) lines.push({ text: said.length > 30 ? said.slice(0, 29) + '…' : said, px: 9.5 * scale * prefs.doingScale,
+        col: brain.ghost ? '#c2c5ca' : DOING_COL[brain.by] || '#dadcdf', alpha,
+        objective: brain.by === 'ORBIT' ? said : null });
+      if (context && context !== said) lines.push({ text: context.length > 40 ? context.slice(0, 39) + '…' : context,
+        px: 9 * scale * prefs.doingScale, col: '#b4d5df', alpha });
     }
-    drawn.push({ m, x, y, w: r * 2.6, h: r * 2.6 });
+    const role = m.sq;
+    if (bot && !m.gh && role?.a && prefs.tacticWords !== false && modOn('COMET') && !squadOver(role)
+        && role.u !== 'declined' && role.u !== 'interrupted') {
+      lines.unshift({ tactic: true, text: tacticWord(role), px: 9.5 * scale, col: '#ffc56e', alpha });
+    }
+    if (lines.length && x >= 0 && x <= vw && y >= 0 && y <= vh) botLabels.push({ marker: m, id: m.id, x, y, r, top, width: 0, height: 0, lines,
+      priority: m.id === chased ? 2 : m.id === rosterOver ? 1 : 0 });
+    if (replay && bot && m.pid && prefs.hpGestures !== false && !prefs.hpNoEvents && !inArea(m) && modOn('COMET'))
+      drawGestures(m, replay, x, y - r * 2.5 - 10 * scale, scale);
+    if (bot && m.pid && (!replay || effects) && prefs.actionIcons !== false) {
+      const calls = replay?.signals.voices.get(m.pid);
+      const voice = replay ? (calls && calls[lastAt(calls, replay.at)]) : liveVoices.get(m.pid);
+      if (prefs.voiceIcons !== false && voice && (replay ? replay.at : performance.now()) - voice.t < SHARE_MS) {
+        const pic = actionPic('voice', ACTION_RADIUS * scale);
+        ctx.drawImage(pic.c, x - pic.w - 6 * scale, y - hop - pic.w - 6 * scale, pic.w, pic.w);
+      }
+      const contacts = replay?.sightings.get(m.pid);
+      const last = contacts ? lastAt(contacts, replay.at) : -1;
+      if (prefs.sightIcons !== false && (replay ? last >= 0 && replay.at - contacts[last].t < SIGHT_MS : performance.now() < liveSightUntil.get(m.pid))) {
+        const pic = actionPic('sight', ACTION_RADIUS * scale);
+        ctx.drawImage(pic.c, x - pic.w / 2, y - hop - r * 1.6 - pic.w, pic.w, pic.w);
+      }
+    }
+    drawn.push({ m, x, y: y - hop / 2, w: r * 2.6, h: r * 2.6 + hop });
+  }
+
+  // The arrow points from the reporting bot to the squadmate who accepted the contact.
+  function drawSharedContacts(scale) {
+    if (!prefs.actionIcons || prefs.shareIcons === false || (replay && (prefs.hpNoPeople || prefs.hpNoEvents))) return;
+    const now = replay ? replay.at : performance.now();
+    if (!replay && liveShares.length) liveShares = liveShares.filter(s => now - s.t < SHARE_MS);
+    const shares = replay ? recentSignals(replay.signals.shares, now, SHARE_MS) : liveShares;
+    if (!shares.length) return;
+    const visible = new Map();
+    for (const m of live) if (m.pid && m.c !== 'Corpse' && !isHidden(m.c) && !inArea(m)
+      && Number.isFinite(m.cx) && !offFloor(m.cx, m.cy, m.cz)) visible.set(m.pid, m);
+    const sent = new Set();
+    ctx.save();
+    ctx.strokeStyle = '#d4a2ff'; ctx.fillStyle = '#d4a2ff'; ctx.lineWidth = 2 * scale;
+    for (const share of shares) {
+      const from = visible.get(share.from), to = visible.get(share.to);
+      if (!from || !to) continue;
+      const [x, y] = toScreen(from.cx, from.cy), [tx, ty] = toScreen(to.cx, to.cy);
+      const angle = Math.atan2(ty - y, tx - x), length = Math.hypot(tx - x, ty - y);
+      if (length > 9 * scale) {
+        const dx = Math.cos(angle), dy = Math.sin(angle), tipX = tx - dx * 6 * scale, tipY = ty - dy * 6 * scale;
+        ctx.setLineDash([4 * scale, 3 * scale]); ctx.beginPath();
+        ctx.moveTo(x, y); ctx.lineTo(tipX, tipY); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - (dx * 7 + dy * 4) * scale, tipY - (dy * 7 - dx * 4) * scale);
+        ctx.lineTo(tipX - (dx * 7 - dy * 4) * scale, tipY - (dy * 7 + dx * 4) * scale);
+        ctx.closePath(); ctx.fill();
+      }
+      if (!sent.has(share.from)) {
+        sent.add(share.from);
+        const pic = actionPic('share', ACTION_RADIUS * scale);
+        ctx.drawImage(pic.c, x + 6 * scale, y - pic.w - 6 * scale, pic.w, pic.w);
+      }
+    }
+    ctx.restore();
   }
 
   // slanting stripes in a colour, to fill a shape with
@@ -3700,7 +4858,10 @@
       // its name: in the middle of where it kills, or the nearest spot to that inside it (an area of zones that
       // overlap can have its middle outside all of them)
       let mid = toScreen(area.x, area.y);
-      if (kill.length) {
+      // (worked out again only when the zoom or the turn changes: it tries the shape at a few hundred spots)
+      const labelKey = turn + '|' + Math.round(Math.log2(zoom) * 4);
+      if (kill.length && area.labelAt && area.labelAt.key === labelKey) mid = toScreen(area.labelAt.x, area.labelAt.y);
+      else if (kill.length) {
         trace(kill);
         const inside = (x, y) => g.isPointInPath(x * ratio, y * ratio, 'nonzero');
         if (!inside(mid[0], mid[1])) {
@@ -3718,6 +4879,8 @@
           }
           if (best) mid = best;
         }
+        const at = toMap(mid[0], mid[1]);
+        area.labelAt = { key: labelKey, x: at[0], y: at[1] };
       }
       if (area.k === 'mine') drawMines(g, area, kill, trace);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3918,16 +5081,21 @@
   function drawHeadings(scale) {
     drawGhostEvents(scale);
     const focus = [pointed, rosterOver, chased];
+    let labelled;
     for (const m of live) {
       if (!(m.os ? prefs.botDetails : modOn('ORBIT'))) continue;
       if (!Array.isArray(m.og) || m.c === 'Corpse' || inArea(m) || isHidden(m.c || 'None') || !Number.isFinite(m.cx)) continue;
       const strong = focus.includes(m.id);
-      if (!strong && !prefs.orbitLines) continue;
+      const tactical = orbitTacticalOrder(m);
+      if (!strong && !prefs.orbitLines && !tactical) continue;
+      if (tactical && (offFloor(m.cx, m.cy, m.cz) || offFloor(m.og[0], m.og[1], m.og[2]))) continue;
+      const team = tactical && orbitSquadOf(m.pid);
+      const tint = team && Number.isInteger(team.SquadId) && team.SquadId >= 0 ? squadCol(team.SquadId + 1) : '#6fbcff';
       const a = toScreen(m.cx, m.cy), b = toScreen(m.og[0], m.og[1]);
-      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 14 * scale) continue;
+      if (!tactical && Math.hypot(a[0] - b[0], a[1] - b[1]) < 14 * scale) continue;
       const r = Math.max(5 * scale, 4 * zoom);
       ctx.save();
-      ctx.globalAlpha = strong ? 1 : 0.5;
+      ctx.globalAlpha = strong ? 1 : tactical ? .8 : .5;
       ctx.lineCap = 'round';
       ctx.setLineDash([2 * scale, 6 * scale]);
       ctx.beginPath();
@@ -3937,7 +5105,7 @@
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.stroke();
       ctx.lineWidth = strong ? 2 : 1.3;
-      ctx.strokeStyle = '#6fbcff';
+      ctx.strokeStyle = tint;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.beginPath();
@@ -3946,12 +5114,20 @@
       ctx.strokeStyle = 'rgba(0,0,0,0.7)';
       ctx.stroke();
       ctx.lineWidth = 1.6;
-      ctx.strokeStyle = '#6fbcff';
+      ctx.strokeStyle = tint;
       ctx.stroke();
       ctx.fillStyle = 'rgba(111, 188, 255, 0.18)';
       ctx.fill();
       ctx.restore();
-      if ((strong || prefs.orbitNames) && m.ob) write(m.ob, 10 * scale, b[0], b[1] + r + 3 * scale, '#9fd8ff', strong ? 0.95 : 0.7);
+      if (tactical) {
+        const action = m.ob.split(/\s*[:(]/, 1)[0].trim(), key = (team ? 's' + team.SquadId : 'b' + m.id) + '/' + action;
+        if (strong || !labelled?.has(key)) {
+          (labelled ??= new Set()).add(key);
+          const caption = (team ? T('Squad {n}', { n: team.SquadId }) : m.t || m.c) + ' · ' + (strong || prefs.orbitNames ? m.ob : spaced(action));
+          write(caption, 10 * scale, b[0], b[1] + r + 3 * scale, tint, strong ? .95 : .85);
+        }
+      } else if ((strong || prefs.orbitNames) && m.ob)
+        write(m.ob, 10 * scale, b[0], b[1] + r + 3 * scale, '#9fd8ff', strong ? .95 : .7);
     }
   }
 
@@ -3961,8 +5137,8 @@
   const SHOT_MS = 900;
   let tracers = [];
   function takeShots(list, now) {
-    if (!Array.isArray(list) || (!prefs.shots && prefs.hitFlash === false)) return;
-    for (const s of list) {
+    if (!Array.isArray(list)) return;
+    if (prefs.shots || prefs.hitFlash !== false) for (const s of list) {
       if (!Array.isArray(s) || s.length < 5) continue;
       tracers.push({ who: s[0], a: [s[1], s[2]], b: [s[3], s[4]], at: now });
       // (a sixth: the marker of whoever it hit)
@@ -3970,10 +5146,11 @@
     }
     if (hitFlashes.length > 60) hitFlashes.splice(0, hitFlashes.length - 60);
     // a grenade going off (its fragments, all from one spot): a burst there, and an arc to it from the thrower
-    if (!replaySeeking && prefs.grenades !== false) {
+    if (!replaySeeking && !replay?.scan?.done && prefs.grenades !== false) {
       for (const b of blastsOf(list, id => { const m = liveById.get(id); return m && Number.isFinite(m.cx) ? [m.cx, m.cy] : null; })) {
         const thrower = b.who ? liveById.get(b.who) : null;
-        blastMarks.push({ x: b.x, y: b.y, at: now, fx: thrower ? thrower.cx : NaN, fy: thrower ? thrower.cy : NaN });
+        const inferred = { x: b.x, y: b.y, t: replay ? replay.at : now, pid: thrower?.pid, fx: thrower?.cx, fy: thrower?.cy };
+        if (!blastMarks.some(mark => mark.confirmed && sameBurst(mark, inferred))) blastMarks.push(inferred);
       }
       if (blastMarks.length > 30) blastMarks.splice(0, blastMarks.length - 30);
     }
@@ -4172,7 +5349,7 @@
       ctx.fill();
       ctx.restore();
       // its part in it, at the place it's sent to
-      if (strong && prefs.squadParts) label(squadPart(q), 11 * scale, b[0], b[1] + r + 3, b[1] - r - 3, q.a ? '#ffb13d' : '#ffe2a8');
+      if (strong && prefs.squadParts) label(squadPart(q), 11 * scale * prefs.doingScale, b[0], b[1] + r + 3, b[1] - r - 3, q.a ? '#ffb13d' : '#ffe2a8');
     }
   }
 
@@ -4231,6 +5408,53 @@
         thingsDrawn.push({ x, y, r: r * 1.6, tip: { title: q.t, lines: [T('One of your quests, off the screen')] } });
       }
     }
+    // The extracts shown on the map (yours only, unless Mine only is off), off the screen: the extract's own diamond
+    // at the edge, in its colour (open, wants something first, closed), with a tip showing which way and how far.
+    if (prefs.edgeExits !== false && inRaidHere() && !isHidden('Extract')) {
+      const r = 6.5 * scale;
+      for (const m of live) {
+        if (m.c !== 'Extract' || !Number.isFinite(m.cx) || (m.st === 0 && !prefs.goneExits)) continue;
+        const at = toScreen(m.cx, m.cy);
+        if (inSight(box, at)) continue;
+        const [x, y, turn] = edgeAt(box, at, pad);
+        const col = m.st !== undefined ? EXIT_COL[m.st] || KINDS.Extract.col : KINDS.Extract.col;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.lineJoin = 'round';
+        ctx.save();
+        ctx.rotate(turn);
+        ctx.beginPath();
+        ctx.moveTo(r * 1.9, 0);
+        ctx.lineTo(r * 0.8, -r * 0.62);
+        ctx.lineTo(r * 0.8, r * 0.62);
+        ctx.closePath();
+        ctx.lineWidth = Math.max(2, r * 0.3);
+        ctx.strokeStyle = '#000';
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.restore();
+        ctx.rotate(Math.PI / 4);
+        ctx.beginPath();
+        ctx.rect(-r * 0.8, -r * 0.8, r * 1.6, r * 1.6);
+        ctx.lineWidth = Math.max(1.5, r * 0.3);
+        ctx.strokeStyle = '#000';
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.restore();
+        // on the inner side: its name, and under it how far (with ▲▼ and its floor when that's another than yours)
+        const far = me ? Math.hypot(m.cx - me.cx, m.cy - me.cy) : NaN, up = otherFloor(m.cx, m.cy, m.cz), floor = up ? floorSaid(m) : '';
+        const px = 10 * scale, name = m.t ? (m.t.length > 28 ? m.t.slice(0, 27) + '…' : m.t) : '';
+        const said = (up ? (up > 0 ? '▲ ' : '▼ ') : '') + (Number.isFinite(far) ? (far >= 1000 ? (far / 1000).toFixed(1) + ' km' : Math.round(far) + ' m') : '') + (floor ? ' · ' + floor : '');
+        ctx.font = 'bold ' + px * prefs.textScale + 'px ' + FONT;
+        const half = Math.max(ctx.measureText(said).width, ctx.measureText(name).width) / 2 + 4;
+        const tx = x - Math.cos(turn) * (r * 1.4 + half), ty = y - Math.sin(turn) * (r * 1.4 + px * 1.6);
+        if (name) write(name, px, tx, ty - px * 1.1, col, 1);
+        if (said) write(said, px, tx, ty + (name ? px * 0.1 : -px * 0.55), col, 1);
+        thingsDrawn.push({ x, y, r: r * 1.6, tip: { title: m.t || T('Extract'), lines: [T('An extract, off the screen')].concat(floor ? [floor] : []) } });
+      }
+    }
     if (!prefs.edge) return;
     for (const m of live) {
       if (!prefs.edgeKinds.includes(m.c) && m.id !== chased) continue;
@@ -4266,9 +5490,61 @@
   }
 
   // the REC sign: the raid shown live is being recorded on the server (its reports say "rec"), not in a replay
+  // a person or a bot (not an extract, a body, the BTR or an airdrop)
+  const PEOPLE_OR_BOTS = c => !['Extract', 'Transit', 'Corpse', 'BTR', 'Airdrop'].includes(c);
+  // Recording as the server has it: on (config.jsonc's history.record) and stopped (the REC button), asked at the start,
+  // once a minute and when it's pressed
+  let recState = { on: true, paused: false }, recPrint = '';
+  // Prices as the server gives them (Loot > Filters > Prices): the most it sells for (the flea's or the best trader's),
+  // the best trader's, the flea's, or the handbook's for a game without it. Changed, the page is loaded again, so everything already
+  // priced is priced the new way. (A server older than 1.1.0 says only "handbook", and knows no "most".)
+  async function askPrices(mode) {
+    try {
+      const r = await fetch('api/prices' + (mode === undefined ? '' : '?mode=' + mode + '&handbook=' + (mode === 'handbook' ? 1 : 0)), mode === undefined ? undefined : { method: 'POST' });
+      const j = await answered(r).json();
+      $('optPrices').value = ['most', 'trader', 'flea', 'handbook'].includes(j.mode) ? j.mode : j.handbook ? 'handbook' : 'flea';
+      if (mode !== undefined) location.reload();
+    } catch (e) { /* as it was */ }
+  }
+  $('optPrices').onchange = e => askPrices(e.target.value);
+  askPrices();
+  async function askRec(paused) {
+    if (!RECORDING) return;
+    try {
+      const r = await fetch('api/history/pause' + (paused === undefined ? '' : '?paused=' + (paused ? 1 : 0)), paused === undefined ? undefined : { method: 'POST' });
+      const j = await answered(r).json();
+      recState = { on: j.on !== false, paused: !!j.paused };
+    } catch (e) { /* as it was */ }
+    showRec();
+    if (HIST && paused !== undefined) loadHistory();
+  }
+  // REC: only while a raid is recorded (blinking), or, stopped, "REC off" (pressed, it starts again). Out of a raid
+  // with recording on: not there. A raid recorded that ends says so once, in a toast.
+  let recLiveSince = 0;
   function showRec() {
-    const on = prefs.recSign !== false && !replay && !!report && report.rec === 1 && inRaidHere();
-    if ($('recBadge').hidden === on) $('recBadge').hidden = !on;
+    const btn = $('recBtn');
+    const off = !recState.on || recState.paused;
+    const live = !off && !replay && !!report && report.rec === 1 && inRaidHere();
+    const shown = RECORDING && !HIST && prefs.recSign !== false && (live || (off && recState.on));
+    const print = [shown, off, live, recState.on].join();
+    if (print === recPrint) return;
+    recPrint = print;
+    if (live && !recLiveSince) recLiveSince = performance.now();
+    else if (!live && recLiveSince) {
+      // (over, as this game says, and long enough for the server to keep it: 45 s)
+      const long = performance.now() - recLiveSince;
+      const kept = long > 45000 && !off && !!report && report.raid === false;
+      recLiveSince = 0;
+      if (kept) recToast(long, () => window.open(ROOT + 'raids/', '_blank'));
+    }
+    btn.hidden = !shown;
+    btn.classList.toggle('off', off);
+    btn.classList.toggle('live', live);
+    $('recText').textContent = off ? T('REC off') : 'REC';
+    btn.title = !recState.on ? T('Raids aren\'t recorded: history.record is off in the server\'s config.jsonc.')
+      : recState.paused ? T('Recording is stopped: no raid is recorded until this is pressed again.')
+      : live ? T('This raid is being recorded. Press to stop recording: this raid and every one after, until pressed again.')
+      : T('Raids are recorded. Press to stop recording, until pressed again.');
   }
   function draw() {
     showRec();
@@ -4282,7 +5558,7 @@
     drawn = [];
     showScale();
     if (!map) return;
-    const scale = prefs.scale;
+    const scale = prefs.scale * zoomScale();
     drawZones(scale);
     drawHeat();
     drawFloorEdge();
@@ -4319,6 +5595,7 @@
     drawSwitches(scale);
     drawOrbitMain(scale);
     drawTrails(scale);
+    botLabels.length = 0;
     let top = null;
     // the corpses first, under everyone: the ones a player killed, or every one when asked
     if (!isHidden('Corpse')) {
@@ -4341,7 +5618,7 @@
           ctx.strokeStyle = by === 'me' ? '#ffc94d' : by === 'ai' ? '#ff5148' : '#f2f2f5';
           ctx.stroke();
         }
-        if (m.ring) {
+        if (m.ring || m.wish) {
           const s = toScreen(m.cx, m.cy);
           ctx.beginPath();
           ctx.arc(s[0], s[1], 14 * scale, 0, Math.PI * 2);
@@ -4349,11 +5626,15 @@
           ctx.strokeStyle = '#000';
           ctx.stroke();
           ctx.lineWidth = 2;
-          ctx.strokeStyle = LAYERS.quest.col;
+          ctx.strokeStyle = m.ring ? LAYERS.quest.col : WISH_COL;
           ctx.stroke();
+          // (one holding something on the wishlist: its star)
+          if (m.wish) wishStar(s[0] + 10 * scale, s[1] - 10 * scale, 6 * scale);
         }
       }
     }
+    // kills: under the living, so a killer stood by the one they killed isn't covered by its mark
+    if (!(HIST && prefs.hpNoEvents)) drawKills(scale);
     for (const m of live) {
       if (m.c === 'Corpse' || isHidden(m.c || 'None')) continue;
       // an extract that isn't there this raid (a car that never came), when only the ones to be had are wanted
@@ -4362,24 +5643,33 @@
       if (m.c === 'Extract' && !prefs.secretExits && m.st === 3) continue;
       if (inArea(m)) continue;
       if (m.dyn && m.c !== 'Main Player' && offFloor(m.cx, m.cy, m.cz)) continue;
+      // (a replay with Players off: nobody drawn, only what happened)
+      if (HIST && prefs.hpNoPeople && m.dyn && PEOPLE_OR_BOTS(m.c)) continue;
       if (pointed === m.id) { top = m; continue; }
       drawMarker(m, false, scale);
     }
     drawBadges(scale);
+    drawDoing(scale);
     drawAreas(scale);
     drawShots();
-    drawHits(scale);
-    drawBlasts(scale);
-    drawKills(scale);
-    drawFloats(scale);
+    // (a replay with Events off: no kills, hits, grenades or pick-ups drawn)
+    if (!(HIST && prefs.hpNoEvents)) {
+      drawHits(scale);
+      drawBlasts(scale);
+      drawMags(scale);
+      drawFloats(scale);
+    }
     drawPlane(scale);
     drawHeadings(scale);
     drawSquads(scale);
-    if (prefs.edge || prefs.edgeQuests) drawEdge(scale);
+    if (prefs.edge || prefs.edgeQuests || prefs.edgeExits !== false) drawEdge(scale);
     // the one pointed at: bigger, named, over the others
     if (top) drawMarker(top, true, scale);
+    drawBotLabels(scale);
+    drawSharedContacts(scale);
     // the one the pointer is over in the Raid list: ringed; and the one followed, in blue
-    for (const id of chased !== null && chased !== rosterOver ? [rosterOver, chased] : [rosterOver]) {
+    // (Settings > Ring round the one followed: off, only the white one)
+    for (const id of chased !== null && chased !== rosterOver && prefs.chaseRing !== false ? [rosterOver, chased] : [rosterOver]) {
       const over = id !== null ? liveById.get(id) : null;
       if (!over || !Number.isFinite(over.cx)) continue;
       const s = toScreen(over.cx, over.cy);
@@ -4613,16 +5903,37 @@
       seenRoster.set(m.id, { id: m.id, c: m.c, t: m.t, lv: m.lv, g: m.g, df: m.df, ps: m.ps, pid: m.pid });
     }
   }
-  function toast(text, col) {
+  // (go: what pressing it does, as well as putting it away)
+  function toast(text, col, go) {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'toast';
     item.style.borderColor = col;
     item.textContent = text;
-    item.title = T('Press to dismiss');
+    item.title = go ? T('Press to open it') : T('Press to dismiss');
     const gone = () => item.remove();
-    item.onclick = gone;
+    item.onclick = () => { gone(); if (go) go(); };
     setTimeout(gone, 12000);
+    $('toasts').appendChild(item);
+    while ($('toasts').children.length > 5) $('toasts').firstChild.remove();
+  }
+
+  // a raid recorded that's over: a card of its own, with the record dot, how long it was and a way to watch it
+  function recToast(ms, go) {
+    const item = document.createElement('button'), dot = document.createElement('i'), words = document.createElement('span');
+    const head = document.createElement('b'), sub = document.createElement('small'), arrow = document.createElement('em');
+    const s = Math.round(ms / 1000);
+    item.type = 'button';
+    item.className = 'toast recToast';
+    item.title = T('Press to watch it');
+    head.textContent = T('Raid recorded');
+    sub.textContent = T('Press to watch it') + ' · ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    arrow.textContent = '›';
+    words.append(head, sub);
+    item.append(dot, words, arrow);
+    const gone = () => item.remove();
+    item.onclick = () => { gone(); go(); };
+    setTimeout(gone, 15000);
     $('toasts').appendChild(item);
     while ($('toasts').children.length > 5) $('toasts').firstChild.remove();
   }
@@ -4656,6 +5967,7 @@
     killEvents = [];
     eventsSeen = new Set();
     eventsRaid = '';
+    liveSightUntil.clear(); liveLastSight.clear(); liveVoices.clear(); liveShares = [];
   }
 
   // a raid began, ended or moved on, or its location's map arrived: show that map
@@ -4682,7 +5994,8 @@
   const gameName = g => (g.name || T('Game') + ' …' + g.sid.slice(-4)) + (g.hl ? ' (' + T('headless') + ')' : '');
   function listGames() {
     const pick = $('session');
-    const rows = games.map(g => ({ sid: g.sid, text: gameName(g) + (g.raid ? ' · ' + T('in raid') : '') }));
+    // (every profile on the server is listed, the ones not playing too, so the page can be kept on one)
+    const rows = games.map(g => ({ sid: g.sid, text: gameName(g) + (g.off ? ' · ' + T('not playing') : g.raid ? ' · ' + T('in raid') : '') }));
     if (prefs.player && !games.some(g => g.sid === prefs.player.sid)) {
       rows.push({ sid: prefs.player.sid, text: gameName(prefs.player) + ' · ' + T('not playing') });
     }
@@ -4727,9 +6040,10 @@
       if (mine && mine.name && mine.name !== prefs.player.name) { prefs.player.name = mine.name; save(); }
       // Nobody picked, and the game shown isn't in a raid (or has gone): another that is in one is shown instead.
       // (Told here, since only the game shown is listened to.)
-      if (!prefs.player && games.length) {
-        const shownGame = games.find(g => g.sid === sid);
-        const better = shownGame && shownGame.raid ? null : games.find(g => g.raid) || (shownGame ? null : games[0]);
+      const playing = games.filter(g => !g.off);
+      if (!prefs.player && playing.length) {
+        const shownGame = playing.find(g => g.sid === sid);
+        const better = shownGame && shownGame.raid ? null : playing.find(g => g.raid) || (shownGame ? null : playing[0]);
         if (better && better.sid !== sid) { forget(); sid = better.sid; listen(); }
       }
     } catch (e) { /* asked again in a moment */ }
@@ -4747,12 +6061,20 @@
   if (!['real', 'can', 'both', 'off'].includes(prefs.loot)) {
     prefs.loot = !switchedOff('Layer lootSpawns') ? (hidden.has('Layer loose') ? 'can' : 'both') : 'real';
   }
+  // The history page keeps its own (prefs.hpLootMap): the loot that lay there at the moment shown is on the map to
+  // begin with, where loot can spawn only once asked for (+ Spawns, in the Loot fold beside the map: see sideLoot).
+  // (hpLoot, an earlier one that started with no loot at all, is left behind)
+  if (HIST) prefs.loot = ['real', 'both', 'off'].includes(prefs.hpLootMap) ? prefs.hpLootMap : 'real';
   const lootReal = () => prefs.loot === 'real' || prefs.loot === 'both';
-  // (out of a raid nothing is really there: what can spawn is shown then, whichever of the two is picked)
-  const lootCan = () => prefs.loot === 'can' || prefs.loot === 'both' || (prefs.loot === 'real' && !inRaidHere());
+  // (out of a raid nothing is really there: what can spawn is shown then, whichever of the two is picked; never on
+  // the history page, where what lay there was recorded)
+  const lootCan = () => prefs.loot === 'can' || prefs.loot === 'both' || (prefs.loot === 'real' && !HIST && !inRaidHere());
   // what's in containers, on bodies and on bots may be shown
   const peeking = () => !!prefs.peek && lootReal();
-  const isHidden = c => c === 'Layer lootSpawns' ? !lootCan()
+  // (the history page leaves the quests out: they'd be the quests the player has now, not those of the raid recorded)
+  const HIST_NO = ['Layer quest', 'Layer questZones', 'Layer firItems'];
+  const isHidden = c => HIST && HIST_NO.includes(c) ? true
+    : c === 'Layer lootSpawns' ? !lootCan()
     : (c === 'Layer loose' || c === 'Layer bodies') && !lootReal() ? true
     : c === 'Layer boxes' && prefs.loot === 'off' ? true
     : switchedOff(c);
@@ -4899,6 +6221,7 @@
   function setCol(key, col) {
     const look = colLook(key);
     if (!look) return;
+    if (blackRefused(key, col)) col = null;
     if (!col || col === COL_HOME[key]) delete prefs.cols[key];
     else prefs.cols[key] = col;
     look.col = prefs.cols[key] || COL_HOME[key];
@@ -4956,7 +6279,9 @@
           back.hidden = !prefs.cols[key];
           row.classList.toggle('changed', !!prefs.cols[key]);
         };
-        pick.oninput = () => { setCol(key, hex6(pick.value)); show(); };
+        // (kept only once the colour is picked: Firefox on Windows says black as its colour window opens, and says
+        // nothing more when it's shut with nothing new picked, so what's said while it's open isn't kept)
+        pick.onchange = () => { setCol(key, hex6(pick.value)); show(); };
         text.oninput = () => {
           const col = hex6(text.value);
           text.classList.toggle('bad', !col);
@@ -4981,7 +6306,14 @@
   // everything the page remembers, forgotten: it starts again as a page opened for the first time
   $('resetAll').onclick = () => {
     if (!confirm(T('Put every setting on this page back to its default? Switches, colours and layout are all reset.'))) return;
-    try { localStorage.removeItem('livemap'); } catch (e) { /* private window */ }
+    // (the player's own presets are kept: they're what they made, not a setting)
+    try {
+      // (Raid history's own, this page's: its presets tab shown again, and ORBIT's plans on as on a new page)
+      const kept = HIST ? { botPlansOff: true, orbitOnOnce: true, hpTab: 'presets' } : { tab: 'presets' };
+      if (myPresets().length) kept.myPresets = myPresets();
+      if (HIST || kept.myPresets) localStorage.setItem(STORE, JSON.stringify(kept));
+      else localStorage.removeItem(STORE);
+    } catch (e) { /* private window */ }
     again(() => location.reload());
   };
   // every setting to a file, and back from one: the page then starts again with them, read the way they always are
@@ -5014,10 +6346,174 @@
       for (const key of Object.keys(from)) if (key !== 'player') next[key] = from[key];
       if (!Object.keys(next).some(key => key in prefs)) { wrong(); return; }
       if (prefs.player) next.player = prefs.player;
-      try { localStorage.setItem('livemap', JSON.stringify(next)); } catch (e) { /* private window */ }
+      try { localStorage.setItem(STORE, JSON.stringify(next)); } catch (e) { /* private window */ }
       again(() => location.reload());
     }, wrong);
   };
+
+  // ---- Presets: ready-made sets of switches ------------------------------------------------------------------------
+  // Each sets what's shown (every kind, layer and zone, on or off) and the switches that say more than that, and
+  // leaves the rest alone: colours, layout, language, the map's view, whose game. Put on through the stored settings
+  // and a reload, as Import does, so every switch in the menu reads them the way it always does. The settings from
+  // before are kept (livemapBefore; Raid history's in satelliteHistoryBefore), so one press puts them back.
+  const BEFORE = STORE + 'Before';
+  const PRESET_ALL = () => Object.keys(KINDS).concat(Object.keys(LAYERS).map(k => 'Layer ' + k), Object.keys(ZONES).map(k => 'Zone ' + k));
+  // what's shown: the ones listed on, every other one off
+  const shownOnly = on => {
+    const all = PRESET_ALL();
+    return { hide: all.filter(c => !on.includes(c)), show: on.filter(c => startOff.includes(c)), areaKinds: [] };
+  };
+  // the switches that tell of bots, whichever preset: on for everything, off for the other two. What's for finding out
+  // what a mod is doing (its fields, hearing circles, ghost fights, lines to where every bot is heading) is never put
+  // on by a preset: turned on by hand only.
+  const botSwitches = v => ({ mapDoing: v, squadParts: v, actionIcons: v, sightIcons: v, shareIcons: v, voiceIcons: v, tacticWords: v, squadPane: v, orbitTactics: v, orbitMain: v, orbitRush: v,
+    doorEvents: v, grenades: v, botLoot: v,
+    orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false });
+  const PRESETS = [
+    // (all but where people spawn: on every map at once, they bury it)
+    { id: 'all', name: T('All info'), says: T('Everything Satellite can show: every bot and what it is doing, all the loot and where it can spawn, what is inside containers and bodies, every kill, doors and switches.'),
+      patch: () => Object.assign(shownOnly(PRESET_ALL().filter(k => !k.startsWith('Layer spawn'))), botSwitches(true), {
+        loot: 'both', peek: true, worth: 0, wishOnly: false, lootArea: false, itemNames: true, lootFloats: true,
+        allCorpses: true, myCorpses: false, botKills: true, seenDead: true, corpseKind: true,
+        myExits: false, goneExits: true, secretExits: true, switches: true, lightSwitches: true, keyStates: true,
+        shots: true, hitFlash: true, killLines: true, health: true, healthAll: true, names: 'all', rosterFog: false,
+        botDetails: true, botDiff: true,
+        feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true,
+        edge: true, edgeKinds: EDGE_ABLE.slice(), edgeQuests: true, edgeExits: true }) },
+    // Standard: the author's own page through the alphas: everybody and all that's in the raid, with what the mods say
+    // of the bots, but none of the extras (spawn points, where loot can spawn, bots' plans, the squads pane)
+    { id: 'std', name: T('Standard'), says: T('Everybody and everything in the raid, without the extras: every bot with its difficulty and what SAIN, COMET and ORBIT say of it, action icons and tactic words; all the loot and what is inside things; doors, switches, shots and grenades. No spawn points, no loot spawn chances, no bot plans.'),
+      patch: () => ({ hide: [], show: [], areaKinds: [], mapDoing: false, squadParts: true, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, tacticWords: true, squadPane: false,
+        orbitMain: false, orbitRush: false, orbitField: false, phobosField: false, orbitLines: false, orbitNames: false, orbitHear: false, orbitFights: false,
+        doorEvents: true, grenades: true, botLoot: true, botDetails: true, botDiff: true,
+        loot: 'real', peek: true, worth: 0, wishOnly: false, lootArea: false, itemNames: true, lootFloats: true,
+        allCorpses: true, myCorpses: false, botKills: false, seenDead: true, corpseKind: true,
+        myExits: true, goneExits: false, secretExits: false, switches: true, lightSwitches: false, keyStates: false,
+        shots: true, hitFlash: true, killLines: true, health: true, healthAll: true, names: 'all', rosterFog: false,
+        feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true,
+        edge: true, edgeKinds: EDGE.slice(), edgeQuests: true, edgeExits: true }) },
+    { id: 'min', name: T('Minimal'), says: T('Only what matters, without the clutter: everybody in the raid, without what each is up to; loot worth 50,000 ₽ or more; your quests; your extracts and the airdrop. No bot plans, no shot lines.'),
+      patch: () => Object.assign(shownOnly(Object.keys(KINDS).concat([
+        'Layer quest', 'Layer questZones', 'Layer firItems', 'Layer loose', 'Layer boxes', 'Layer locks', 'Zone mine', 'Zone sniper'])), botSwitches(false), {
+        loot: 'real', peek: true, worth: 50000, wishOnly: false, lootArea: false, itemNames: false, lootFloats: false,
+        allCorpses: false, myCorpses: false, botKills: false, seenDead: true, corpseKind: true,
+        myExits: true, goneExits: false, secretExits: false, switches: false, lightSwitches: false,
+        shots: false, hitFlash: false, killLines: true, health: true, healthAll: false, names: 'players', rosterFog: false,
+        feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: false,
+        edge: true, edgeKinds: EDGE_ABLE.slice(), edgeQuests: true, edgeExits: true }) },
+    { id: 'fair', name: T('Fair play'), says: T("Only what you'd know in the game: you, your friends, the kills you make, your extracts, quest places, power switches and the airdrop. No bots, no loot or what spawned, no quest items, no alerts, nothing that gives away where anybody else is."),
+      patch: () => Object.assign(shownOnly(['Main Player', 'Friendly Player', 'Corpse', 'Extract', 'Transit', 'Airdrop',
+        'Layer questZones', 'Layer btrRoad', 'Layer locks', 'Layer switches', 'Zone mine', 'Zone sniper']), botSwitches(false), {
+        loot: 'off', peek: false, wishOnly: false, lootFloats: false,
+        allCorpses: false, myCorpses: true, botKills: false, seenDead: true, corpseKind: true,
+        myExits: true, goneExits: false, secretExits: false, switches: true, lightSwitches: false, heat: false,
+        shots: true, hitFlash: true, killLines: true, names: 'some', rosterFog: false, alerts: [],
+        feed: true, feedMine: true, feedPmc: false, feedBoss: false, feedAi: false,
+        edge: true, edgeKinds: ['Friendly Player', 'Airdrop'], edgeQuests: true, edgeExits: true }) }
+  ];
+  // a preset is in use while every switch it sets is as it sets it (a list in any order)
+  const sameVal = (a, b) => Array.isArray(a) || Array.isArray(b)
+    ? Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|')
+    : a === b;
+  const presetOn = p => {
+    const patch = p.patch(), now = Object.assign({}, prefs, { hide: [...hidden], show: [...shown] });
+    return Object.keys(patch).every(k => patch[k] === undefined || sameVal(now[k], patch[k]));
+  };
+  // The player's own presets (prefs.myPresets: [{ name, patch }]): the switches the ready-made ones set, as they were
+  // when saved. Kept with the rest of the settings, so Export and Import take them along.
+  const MY_MAX = 20;
+  const PRESET_KEYS = [...new Set([...PRESETS.flatMap(p => Object.keys(p.patch())), 'mapDifficulty', 'mapPersonality'])];
+  const myPresets = () => (Array.isArray(prefs.myPresets) ? prefs.myPresets : []).filter(p => p && typeof p.name === 'string' && p.patch && typeof p.patch === 'object' && !Array.isArray(p.patch));
+  const asPreset = mine => ({ name: mine.name, says: '', mine: true, patch: () => JSON.parse(JSON.stringify(mine.patch)) });
+  function switchesNow() {
+    const now = {};
+    for (const k of PRESET_KEYS) {
+      const v = k === 'hide' ? [...hidden] : k === 'show' ? [...shown] : prefs[k];
+      if (v !== undefined) now[k] = JSON.parse(JSON.stringify(v));
+    }
+    return now;
+  }
+  $('presetSave').onclick = () => {
+    const list = myPresets();
+    const name = (prompt(T('A name for this preset:'), '') || '').trim().slice(0, 40);
+    if (!name) return;
+    const same = list.findIndex(p => p.name.toLowerCase() === name.toLowerCase());
+    if (same >= 0 && !confirm(T('There is a preset called {name} already. Put these switches in it instead?', { name: list[same].name }))) return;
+    if (same < 0 && list.length >= MY_MAX) { alert(T('You can keep up to {n} presets. Delete one first.', { n: MY_MAX })); return; }
+    const mine = { name, patch: switchesNow() };
+    if (same >= 0) list[same] = mine; else list.push(mine);
+    prefs.myPresets = list;
+    save();
+    listPresets();
+  };
+  function putPreset(p) {
+    save();
+    const now = read(), patch = p.patch();
+    try {
+      localStorage.setItem(BEFORE, JSON.stringify({ name: p.name, prefs: now }));
+      for (const k of Object.keys(patch)) if (patch[k] !== undefined) now[k] = patch[k];
+      localStorage.setItem(STORE, JSON.stringify(now));
+    } catch (e) { return; /* private window: nothing kept, so nothing to reload with */ }
+    again(() => location.reload());
+  }
+  function listPresets() {
+    const box = $('presetList');
+    if (!box) return;
+    const card = (p, into, del) => {
+      const b = document.createElement('div'), head = document.createElement('b');
+      const on = presetOn(p);
+      b.className = 'presetCard' + (on ? ' on' : '');
+      b.tabIndex = 0;
+      b.setAttribute('role', 'button');
+      head.appendChild(document.createTextNode(p.name));
+      if (on) { const tag = document.createElement('i'); tag.textContent = T('In use'); head.appendChild(tag); }
+      if (del) {
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'presetDel';
+        x.textContent = '×';
+        x.title = T('Delete this preset');
+        x.setAttribute('aria-label', T('Delete this preset'));
+        x.onclick = e => { e.stopPropagation(); del(); };
+        head.appendChild(x);
+      }
+      b.appendChild(head);
+      if (p.says) { const says = document.createElement('small'); says.textContent = p.says; b.appendChild(says); }
+      b.onclick = () => putPreset(p);
+      b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); putPreset(p); } };
+      into.appendChild(b);
+    };
+    box.textContent = '';
+    // (not Fair play in Raid history: a recording has nothing to keep back, and it shows everybody)
+    for (const p of PRESETS) if (!(HIST && p.id === 'fair')) card(p, box);
+    const own = $('myPresetList'), list = myPresets();
+    own.textContent = '';
+    if (!list.length) { const none = document.createElement('p'); none.textContent = T('None yet.'); own.appendChild(none); }
+    list.forEach((mine, i) => card(asPreset(mine), own, () => {
+      if (!confirm(T('Delete the preset {name}?', { name: mine.name }))) return;
+      prefs.myPresets = myPresets().filter((_, k) => k !== i);
+      save();
+      listPresets();
+    }));
+    let before = null;
+    try { before = JSON.parse(localStorage.getItem(BEFORE) || 'null'); } catch (e) { /* private window */ }
+    const undo = $('presetUndo');
+    undo.hidden = !(before && before.prefs && typeof before.prefs === 'object');
+    if (!undo.hidden) {
+      undo.textContent = '↶ ' + T('Undo {name}', { name: before.name || T('the preset') });
+      undo.title = T('The switches as they were before you pressed {name}.', { name: before.name || T('the preset') });
+      undo.onclick = () => {
+        try {
+          const back = before.prefs;
+          if (prefs.player) back.player = prefs.player;
+          if (HIST) back.hpTab = 'presets'; else back.tab = 'presets';
+          localStorage.setItem(STORE, JSON.stringify(back));
+          localStorage.removeItem(BEFORE);
+        } catch (e) { return; }
+        again(() => location.reload());
+      };
+    }
+  }
   $('colorReset').onclick = () => {
     for (const key of Object.keys(prefs.cols)) { const look = colLook(key); if (look) look.col = COL_HOME[key]; }
     prefs.cols = {};
@@ -5201,12 +6697,12 @@
   // ---- this raid, on the left: who is in it, and its best loot ---------------------------------------------------
   // Who is in the raid, of the kinds shown on this page only (the list tells no more than the map does): the people
   // playing, then bosses and their like, the PMCs by the group they came in with, and the scavs last.
-  // the Raid list's order: friends, then bosses (and the Goons), their guards, Black Division, PMCs, Rogues, the
-  // kinds mods bring and the cultists, Raiders, and the scavs last
-  const ROSTER = ['Friendly Player', 'Boss', 'Goon', 'Guard', 'Black Division', 'ISB WT', 'ISB', 'Enemy Player', 'Rogue', 'RUAF', 'RUAF Remnant', 'UNTAR', 'Cultist',
+  // the Raid list's order: the player, friends, then bosses (and the Goons), their guards, Black Division, PMCs,
+  // Rogues, the kinds mods bring and the cultists, Raiders, and the scavs last
+  const ROSTER = ['Main Player', 'Friendly Player', 'Boss', 'Goon', 'Guard', 'Black Division', 'ISB WT', 'ISB', 'Enemy Player', 'Rogue', 'RUAF', 'RUAF Remnant', 'UNTAR', 'Cultist',
     'Bloodhound', 'Mercenary', 'Combine', 'Smuggler', 'Civilian', 'Infected', 'Other AI', 'Raider', 'Scav', 'Sniper'];
   // the kinds that can be shown as a rough area only, each with its switch
-  const AREA_ABLE = ROSTER.filter(k => k !== 'Friendly Player');
+  const AREA_ABLE = ROSTER.filter(k => k !== 'Friendly Player' && k !== 'Main Player');
   let rosterPrint = null, bestPrint = null;
   const sideRow = (text, note, col, go) => {
     const row = document.createElement('button');
@@ -5231,6 +6727,13 @@
   // fights; COMET amber, likewise; ORBIT blue; an ORBIT ghost dashed grey; the game's own brain plain) and what it
   // carries, in its worth's colour.
   const PS_HOT = ['wreckless', 'gigachad', 'chad', 'snappingturtle'], PS_MEEK = ['timmy', 'coward', 'rat'];
+  // a bot's difficulty and SAIN personality, added to what its row says when pointed at
+  const traitsSaid = (row, m) => {
+    const lines = [];
+    if (m.df && prefs.botDiff !== false) lines.push(T('Difficulty') + ': ' + (DIFFICULTY[m.df] || m.df));
+    if (m.ps && prefs.botSAIN !== false) lines.push(T('SAIN personality') + ': ' + m.ps);
+    if (lines.length) row.title = (row.title ? row.title + '\n' : '') + lines.join('\n');
+  };
   const chip = (text, cls, title) => {
     const c = document.createElement('i');
     c.className = 'chip ' + cls;
@@ -5238,17 +6741,30 @@
     if (title) c.title = title;
     return c;
   };
+  // How hurt somebody is: a bar along the row's foot and the number beside their name, in green, amber or red. Pointed
+  // at: each part of the body ("hb", sent while hurt), and a person's energy and water ("eh").
+  const HP_PARTS = [[T('Head'), 35], [T('Chest'), 85], [T('Stomach'), 70], [T('Left arm'), 60], [T('Right arm'), 60], [T('Left leg'), 65], [T('Right leg'), 65]];
+  const hpCol = part => part > 0.6 ? '#4cd964' : part > 0.3 ? '#ffb13d' : '#ff5148';
+  function hpSaid(m) {
+    const lines = [T('Health {hp} / {max}', { hp: m.hp[0], max: m.hp[1] })];
+    if (Array.isArray(m.hb) && m.hb.length === HP_PARTS.length) {
+      HP_PARTS.forEach(([name, max], i) => { const v = m.hb[i]; lines.push('   ' + name + ' ' + Math.round(v) + ' / ' + max + (v <= 0 ? ' · ' + T('blacked out') : '')); });
+    } else if (m.hp[0] >= m.hp[1]) lines.push('   ' + T('Not hurt'));
+    if (Array.isArray(m.eh) && m.eh.length === 2) lines.push(T('Energy {e} · Water {w}', { e: Math.round(m.eh[0]), w: Math.round(m.eh[1]) }));
+    return lines.join('\n');
+  }
   const hpBar = (row, m) => {
     if (!prefs.rosterHp || !prefs.health || !Array.isArray(m.hp) || !(m.hp[1] > 0)) return;
     const part = Math.max(0, Math.min(1, m.hp[0] / m.hp[1]));
     const bar = document.createElement('u'), fill = document.createElement('b');
     bar.className = 'hpBar';
     fill.style.width = Math.round(part * 100) + '%';
-    fill.style.background = part > 0.6 ? '#4cd964' : part > 0.3 ? '#ffb13d' : '#ff5148';
-    if (part >= 0.98) fill.style.opacity = '0.35';
+    fill.style.background = hpCol(part);
+    if (part >= 0.98) fill.style.opacity = '0.45';
     bar.appendChild(fill);
     row.appendChild(bar);
-    row.title = (row.title ? row.title + '\n' : '') + T('Health {hp} / {max}', { hp: m.hp[0], max: m.hp[1] });
+    // (no number by the name: the bar says it, and pointed at, the row gives it in full)
+    row.title = (row.title ? row.title + '\n' : '') + hpSaid(m);
   };
   const botLine = (row, m) => {
     hpBar(row, m);
@@ -5260,7 +6776,7 @@
     const doingTags = () => {
       const tags = [];
       if (!details || prefs.rosterDoing === false) return tags;
-      if (m.ch) tags.push(chip(T('Cheater'), 'cheat', T('One of PBT\'s cheaters')));
+      if (m.ch) tags.push(chip(T('Cheater'), 'cheat', T('One of PBT\'s cheaters') + (m.chd ? '\n' + cheatSaid(m.chd) : '')));
       if (brain) {
         // who decides for it is the tag's colour (and in its hint): the room is for what it's doing
         const text = brain.ghost ? m.ob || T('Idle') : brain.text;
@@ -5285,23 +6801,22 @@
       const chips = document.createElement('span');
       chips.className = 'chips';
       if (details) {
-        if (m.df) chips.appendChild(chip(DIFFICULTY[m.df] || m.df, 'df df-' + String(m.df).toLowerCase(), T('Difficulty')));
-        if (m.ps) {
-          const key = String(m.ps).toLowerCase().replace(/[^a-z]/g, '');
-          chips.appendChild(chip(m.ps, 'ps' + (PS_HOT.includes(key) ? ' hot' : PS_MEEK.includes(key) ? ' meek' : ''), T('SAIN personality')));
-        }
-        if (!modOn('SAIN')) chips.classList.add('noPs');
+        // (how hard it is and its SAIN personality: said when it's pointed at, so the row holds only what it's doing
+        // and what it's worth)
+        traitsSaid(row, m);
         if (prefs.rosterDoing !== false) {
           // there for every bot, so the rows don't change as what they do comes and goes
           const doing = document.createElement('span');
           doing.className = 'doing';
           for (const tag of doingTags()) doing.appendChild(tag);
-          chips.appendChild(doing);
+          if (doing.childNodes.length) chips.appendChild(doing);
         }
       }
       if (carried && carried.total) {
-        const loot = chip(shortWorth(carried.total), 'loot', T('What it wears and carries is worth {worth}. Press the row for the list.', { worth: roubles(carried.total) }));
+        // (pressed: what it has, set out under it; the row itself only follows it on the map)
+        const loot = chip(shortWorth(carried.total) + (rosterOpen === m.id ? ' ▴' : ' ▾'), 'loot gearBtn', T('What it wears and carries is worth {worth}. Press for the list.', { worth: roubles(carried.total) }));
         loot.style.color = worthCol(carried.total);
+        loot.onclick = e => { e.stopPropagation(); rosterOpen = rosterOpen === m.id ? null : m.id; rosterPrint = null; listRoster(); };
         chips.appendChild(loot);
       }
       if (chips.childNodes.length) {
@@ -5325,6 +6840,8 @@
       for (const g of carried.worn) line(g.label, g.text, g.worth);
       carried.held.forEach((h, i) => line(i ? '' : carried.worn.length ? T('Carrying') : T('Has'), h.text, h.worth));
       if (carried.more > 0) line('', T('…and {n} more', { n: carried.more }), 0);
+      (carried.secure || []).forEach((k, i) => line(i ? '' : T('Secure container'), k.text + ' (' + T('can\'t be looted') + ')', 0));
+      (carried.stashed || []).forEach((e, i) => line(i ? '' : T('Secure container'), e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : '') + ' (' + T('picked up, can\'t be looted') + ')', 0));
       row.appendChild(gear);
     }
     return row;
@@ -5334,7 +6851,8 @@
   // how far each one listed is from the player, kept up to date without making the list again
   let rosterFar = new Map();
   const farText = d => (d < 100 ? Math.round(d / 5) * 5 : Math.round(d / 10) * 10) + ' m';
-  const farOf = m => me && inRaidHere() && Number.isFinite(m.cx) ? Math.hypot(m.cx - me.cx, m.cy - me.cy) : NaN;
+  // (how far from the player: not said of the player)
+  const farOf = m => me && inRaidHere() && m.c !== 'Main Player' && Number.isFinite(m.cx) ? Math.hypot(m.cx - me.cx, m.cy - me.cy) : NaN;
   function showFar() {
     for (const [id, el] of rosterFar) {
       const m = liveById.get(id);
@@ -5363,7 +6881,8 @@
     return head;
   };
   // The Raid list is a panel of its own beside the map; on a phone it's in the menu's Raid tab
-  const rosterShown = () => phone.matches ? !$('panel').hidden && tab === 'raid' : !$('side').hidden;
+  // (on the history page it's always the panel's, a sheet on a phone: see placeQuick)
+  const rosterShown = () => phone.matches && !HIST ? !$('panel').hidden && tab === 'raid' : !$('side').hidden;
   function listRoster() {
     if (!rosterShown()) { showSquadPane(); return; }
     const raid = inRaid();
@@ -5394,10 +6913,10 @@
     const box = $('roster');
     box.textContent = '';
     rosterFar = new Map();
-    // how many of each kind, at the top
+    // how many of each kind, at the top: only while the list is nearest first (in groups, each group's title says)
     const sum = $('rosterSum');
     sum.textContent = '';
-    for (const kind of ROSTER) {
+    for (const kind of near ? ROSTER : []) {
       const count = rows.filter(m => m.c === kind).length;
       if (!count) continue;
       const tag = chip((ONE[kind] || kind) + ' ' + count, 'count' + (rosterIsShut(kind) && !near ? ' shut' : ''), KINDS[kind].name + (near ? '' : '. ' + T('Press to fold these away, or show them')));
@@ -5407,19 +6926,29 @@
       tag.prepend(swatch);
       sum.appendChild(tag);
     }
-    if (!raid) { box.textContent = T('Not in a raid.'); showSquadPane(); return; }
+    // (out of a raid: said in the middle of the list's box)
+    if (!raid) { box.textContent = ''; box.appendChild(mk('p', 'rosterNone', T('Not in a raid.'))); showSquadPane(); return; }
     if (!rows.length) { box.textContent = phone.matches ? T('Nobody to list. Who is listed is set under Who\'s shown, below.') : T('Nobody to list. Who is listed is set under Who\'s shown, in the menu\'s Raid tab.'); showSquadPane(); return; }
-    // Pressing somebody: the map goes to them and stays on them, and their gear is set out under their name (pressed
-    // again: put away). A drag, or a press anywhere else, lets them go.
+    // Pressing somebody: the map goes to them and stays on them (their gear is set out from the worth beside their
+    // name, not by following them). A drag, or a press anywhere else, lets them go.
     const go = m => () => {
       const now = liveById.get(m.id);
-      rosterOpen = rosterOpen === m.id ? null : m.id;
       rosterPrint = null;
+      // (the player pressed: the map follows them again)
+      if (m.c === 'Main Player' && !HIST) { setFollow(true); listRoster(); return; }
       if (now && inRaidHere()) watch(now);
       listRoster();
     };
+    // after the name: the team's number in its colour, as on the map
+    const teamDot = (row, m) => {
+      if (!teamOn(m)) return;
+      const n = squadNo(teamKey(m)), dot = mk('i', 'squadDot', String(n));
+      dot.style.background = squadCol(n);
+      dot.title = T('Team {n}', { n });
+      row.children[1].after(dot);
+    };
     // beside the name: the level, and the kind too when the list isn't in groups (nearest first)
-    const sub = m => near ? (ONE[m.c] || m.c) + (m.lv ? ' · ' + T('Lv {n}', { n: m.lv }) : '') : m.lv ? T('Lv {n}', { n: m.lv }) : ' ';
+    const sub = m => near ? (ONE[m.c] || m.c) + (levelShown(m.lv, m.c) ? ' · ' + T('Lv {n}', { n: m.lv }) : '') : levelShown(m.lv, m.c) ? T('Lv {n}', { n: m.lv }) : ' ';
     const one = m => {
       if (fog || inArea(m)) {
         // a name, its kind's colour, its level, and alive or not as far as anyone can tell
@@ -5431,14 +6960,8 @@
         state.textContent = m.fogDead ? T('Dead') : '?';
         state.title = m.fogDead ? T('Killed by a player, or you have been by its body') : T('Not known whether still alive');
         row.insertBefore(state, row.children[2] || null);
-        if (prefs.botDetails && (m.df || m.ps)) {
-          const chips = document.createElement('span');
-          chips.className = 'chips';
-          if (m.df) chips.appendChild(chip(DIFFICULTY[m.df] || m.df, 'df df-' + String(m.df).toLowerCase(), T('Difficulty')));
-          if (m.ps) chips.appendChild(chip(m.ps, 'ps', T('SAIN personality')));
-          row.classList.add('two');
-          row.appendChild(chips);
-        }
+        teamDot(row, m);
+        if (prefs.botDetails) traitsSaid(row, m);
         return row;
       }
       const row = sideRow(m.t || (ONE[m.c] || m.c), sub(m), KINDS[m.c].col, go(m));
@@ -5448,6 +6971,7 @@
       const far = document.createElement('small');
       far.className = 'far';
       row.insertBefore(far, row.children[2] || null);
+      teamDot(row, m);
       rosterFar.set(m.id, far);
       return botLine(row, m);
     };
@@ -5511,11 +7035,61 @@
   // number in the raid, when on the raid's clock in ms, its kind, whose, their name, the rest). They come with the
   // full reports ("rid" the raid, "ev" the new ones); a page opened later asks the server for the raid so far.
   // So far only "comet.squad": what COMET has a bot doing with its squad, whenever that changes.
+  const SIGHT_MS = 1400, SIGHT_REARM_MS = 5000, SHARE_MS = 2400;
+  const liveSightUntil = new Map(), liveLastSight = new Map();
+  // A brief loss of visibility is still the same encounter. Remember the last report,
+  // but only the start of a contact pulses the marker.
+  function startsSightContact(lastSight, observer, target, time) {
+    if (!observer || !target || !Number.isFinite(time)) return false;
+    let targets = lastSight.get(observer);
+    if (!targets) {
+      targets = new Map();
+      lastSight.set(observer, targets);
+    }
+    const last = targets.get(target);
+    if (last !== undefined && time <= last) return false;
+    targets.set(target, time);
+    return last === undefined || time - last >= SIGHT_REARM_MS;
+  }
+  let liveShares = [];
+  const liveVoices = new Map();
   let squadEvents = [], eventsRaid = '', eventsSeen = new Set(), squadLogOpen = false;
-  function addEvents(list, fresh) {
+  function addEvents(list, fresh, clock) {
     let added = false, killed = false, others = false;
     for (const e of list || []) {
       if (!e || !Number.isFinite(e.n) || eventsSeen.has(e.n) || !e.d) continue;
+      if (e.k === 'bot.share' || e.k === 'bot.voice' || e.k === 'grenade.blast') {
+        eventsSeen.add(e.n);
+        const age = clock - e.t, now = performance.now();
+        if (!replay && fresh && age >= 0) {
+          if (e.k === 'bot.share' && e.p && e.d.to && age < SHARE_MS) {
+            liveShares = liveShares.filter(s => now - s.t < SHARE_MS);
+            liveShares.push({ t: now - age, from: e.p, to: e.d.to });
+            dirty = true;
+          } else if (e.k === 'bot.voice' && e.p && e.d.phrase && age < SHARE_MS) {
+            liveVoices.set(e.p, { t: now - age, phrase: e.d.phrase });
+            dirty = true;
+          } else if (e.k === 'grenade.blast' && Array.isArray(e.d.at) && age < BLAST_MS) {
+            const b = blastEvent(e, now - age);
+            const who = b.pid && live.find(m => m.pid === b.pid);
+            b.fx = who?.cx; b.fy = who?.cy;
+            blastMarks = blastMarks.filter(old => old.confirmed || !sameBurst(old, b));
+            blastMarks.push(b);
+            dirty = true;
+          }
+        }
+        continue;
+      }
+      if (e.k === 'bot.sight') {
+        eventsSeen.add(e.n);
+        const age = clock - e.t;
+        if (!replay && startsSightContact(liveLastSight, e.p, e.d.target, e.t) && fresh && age >= 0 && age < SIGHT_MS) {
+          const until = performance.now() + SIGHT_MS - age;
+          liveSightUntil.set(e.p, Math.max(liveSightUntil.get(e.p) || 0, until));
+          dirty = true;
+        }
+        continue;
+      }
       if (e.k === 'kill') {
         eventsSeen.add(e.n);
         // heard as it happened (not asked for afterwards): shown at the top of the map for a few seconds
@@ -5524,18 +7098,27 @@
         killed = true;
         continue;
       }
-      if (e.k === 'loot' || e.k === 'orbit.wake' || e.k === 'orbit.fight' || e.k === 'orbit.hear') {
+      if (e.k === 'loot' || e.k === 'door' || e.k === 'orbit.wake' || e.k === 'orbit.fight' || e.k === 'orbit.hear' || e.k === 'orbit.leave') {
         eventsSeen.add(e.n);
         otherEvents.push(e);
-        if (fresh && e.k === 'loot') floatLoot(e);
-        if (otherEvents.length > 600) otherEvents.splice(0, otherEvents.length - 600);
+        if (e.k === 'loot') fromAirdrop(e);
+        if (fresh && (e.k === 'loot' || e.k === 'door')) floatLoot(e);
+        if (otherEvents.length > 600) {
+          // (doors go first: a busy map's doors aren't to push the pick-ups out)
+          const doors = otherEvents.filter(x => x.k === 'door');
+          if (doors.length > 200) { const old = new Set(doors.slice(0, doors.length - 200)); otherEvents = otherEvents.filter(x => !old.has(x)); }
+          if (otherEvents.length > 600) otherEvents.splice(0, otherEvents.length - 600);
+        }
         if (fresh && e.k === 'orbit.fight' && Array.isArray(e.d.a) && Array.isArray(e.d.b)) ghostMarks.push({ k: 'fight', a: e.d.a, b: e.d.b, n: e.d.n, until: performance.now() + FIGHT_MS });
         if (fresh && e.k === 'orbit.hear' && Array.isArray(e.d.l) && Array.isArray(e.d.s)) ghostMarks.push({ k: 'hear', l: e.d.l, s: e.d.s, r: e.d.r || 0, inv: !!e.d.inv, until: performance.now() + HEAR_MS });
         others = true;
         continue;
       }
-      if (e.k === 'switch') { eventsSeen.add(e.n); if (e.d.id) switchNow.set(e.d.id, e); dirty = true; continue; }
-      if (e.k === 'orbit.main') { eventsSeen.add(e.n); orbitMain = e; dirty = true; continue; }
+      // (a room's light switch, as an older plugin told them too: left out)
+      if (e.k === 'switch') { eventsSeen.add(e.n); if (e.d.id && !lightSwitch(e.d)) switchNow.set(e.d.id, e); dirty = true; continue; }
+      // a magazine dropped in a quick reload, and a bot going back for it (COMET): the latest of each
+      if (e.k === 'comet.mag') { eventsSeen.add(e.n); if (e.d.id) magNow.set(e.d.id, e); dirty = true; continue; }
+      if (e.k === 'orbit.main') { eventsSeen.add(e.n); orbitMain = e; orbitReceivedAt = performance.now(); dirty = true; continue; }
       if (e.k === 'orbit.field') { eventsSeen.add(e.n); orbitField = e; dirty = true; continue; }
       if (e.k === 'phobos.field') { eventsSeen.add(e.n); phobosField = e; dirty = true; continue; }
       if (e.k === 'drop') { eventsSeen.add(e.n); if (fresh) floatLoot(e); continue; }
@@ -5559,12 +7142,16 @@
     const rid = d.raid && d.rid ? d.rid : '';
     if (rid !== eventsRaid) {
       eventsRaid = rid;
+      liveSightUntil.clear(); liveLastSight.clear(); liveVoices.clear(); liveShares = [];
       squadEvents = [];
       otherEvents = [];
       ghostMarks = [];
       killEvents = [];
       switchNow = new Map();
+      magNow = new Map();
       orbitMain = orbitField = phobosField = null;
+      huntSnapshot = null; huntsByMember.clear();
+      indexedOrbitMain = null; orbitByMember.clear();
       eventsSeen = new Set();
       if (!replay) forgetSquads();
       showKills();
@@ -5573,7 +7160,7 @@
           .then(j => { if (j && j.rid === eventsRaid) addEvents(j.ev); }).catch(() => {});
       }
     }
-    addEvents(d.ev, true);
+    addEvents(d.ev, true, d.clk);
   }
   // ---- the kill feed ----
   // Who killed whom ("kill" events), in a corner of the map as it happens: the latest few (or each for FEED_MS). Its
@@ -5619,6 +7206,16 @@
     // with nobody else to say it by, what did it (a grenade, a fall)
     const more = [d.k ? '' : d.w || '', PARTS[d.bp] || '', Number.isFinite(d.m) && d.k && killerSeen ? d.m + ' m' : ''].filter(Boolean).join(' · ');
     if (more) { const s = document.createElement('small'); s.textContent = more; row.appendChild(s); }
+    // in a replay: a way to the fight it ended (as Raid Review's [VIEW])
+    if (HIST && replay) {
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'killView';
+      view.textContent = T('View');
+      view.title = T('Play the fight that ended in this kill');
+      view.onclick = () => viewKill(e);
+      row.appendChild(view);
+    }
     return row;
   }
   // in the bottom corner on the menu's side, beside the menu when it's open; on a phone, at the top (the stylesheet)
@@ -5633,7 +7230,21 @@
       const W = window.innerWidth, H = window.innerHeight;
       box.classList.toggle('toLeft', !!at.l);
       box.classList.toggle('toTop', !!at.t);
-      const ax = Math.max(4, Math.round(at.x * W)), ay = Math.max(4, Math.round(at.y * H));
+      let ax = Math.max(4, Math.round(at.x * W));
+      const ay = Math.max(4, Math.round(at.y * H));
+      // moved aside while the menu is open over where it was put, on the menu's side (back once the menu is shut)
+      if (open) {
+        const p = panel.getBoundingClientRect(), w = box.offsetWidth;
+        const onLeft = p.left + p.width / 2 < W / 2;
+        if (p.width && onLeft === !!at.l) {
+          const edge = at.l ? p.right + 8 : W - p.left + 8;
+          if (ax < edge) ax = edge;
+        } else if (p.width && w) {
+          // (grown towards the menu from the other side: kept short of it)
+          const reach = at.l ? ax + w : W - ax - w;
+          if (at.l ? reach > p.left - 8 : reach < p.right + 8) ax = at.l ? Math.max(4, p.left - 8 - w) : Math.max(4, W - p.right - 8 - w);
+        }
+      }
       box.style.left = at.l ? ax + 'px' : 'auto';
       box.style.right = at.l ? 'auto' : ax + 'px';
       box.style.top = at.t ? ay + 'px' : 'auto';
@@ -5702,32 +7313,73 @@
   // the last dozen, the newest first, shut until asked for; pressing one goes to that bot, when it's still on the map
   // what's picked up, and what ORBIT's ghosts do: the other events the panel lists
   let otherEvents = [];
-  const EVENT_KINDS = [['tactic', 'Tactic', 'What each squad is doing together (COMET). Press one, or a bot in one, to see its members.'], ['all', 'All'], ['squad', 'Squads'], ['loot', 'Loot'], ['orbit', 'ORBIT']];
-  const eventKind = e => e.k === 'comet.squad' ? 'squad' : e.k === 'loot' ? 'loot' : 'orbit';
+  const EVENT_KINDS = [['all', 'All'], ['tactic', 'Tactic', 'What each squad is doing together (COMET). Press one, or a bot in one, to see its members.'], ['squad', 'Squads'], ['loot', 'Loot'], ['door', 'Doors', 'Doors opened, shut and unlocked, and by whom (the one nearest the door).'], ['orbit', 'ORBIT']];
+  const eventKind = e => e.k === 'comet.squad' ? 'squad' : e.k === 'loot' ? 'loot' : e.k === 'door' ? 'door' : 'orbit';
+  // a door opened, shut or unlocked (the game's plugin says by whom: the one nearest it)
+  // (a recording from before the plugin knew how a door last stood says "Interacting" for before: shut then could be
+  // an unlock as well, so it isn't guessed)
+  const doorSaid = d => d.was === 'Locked' ? T('Unlocked a door') : d.st === 'Open' ? T('Opened a door') : d.was === 'Open' ? T('Shut a door') : T('Used a door');
+  // A pick-up from an airdrop's crate: one by an airdrop on the map as it's picked up (worked out once, then kept on
+  // the event, so the lists say it later too)
+  function fromAirdrop(e) {
+    if (e.d.ad === undefined && Array.isArray(e.d.at)) {
+      const drop = live.find(m => m.c === 'Airdrop' && !m.fall && Number.isFinite(m.cx) && Math.hypot(m.cx - e.d.at[0], m.cy - e.d.at[1]) < 4);
+      if (drop || live.length) e.d.ad = drop ? 1 : 0;
+    }
+    return e.d.ad === 1;
+  }
   const lootWorth = d => { const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null; return n && n.p ? n.p * (d.q || 1) : NaN; };
-  function eventListed(e, tab) {
+  // a bot's kind by its profile id: as it is now, or as it was first seen this raid (gone since, or dead); worked out
+  // again only when the game has sent the markers anew
+  let pidKinds = new Map(), pidKindsOf = null, pidKindsSeen = -1;
+  function kindOfPid(pid) {
+    if (pidKindsOf !== live || pidKindsSeen !== seenRoster.size) {
+      pidKinds = new Map();
+      for (const m of seenRoster.values()) if (m.pid) pidKinds.set(m.pid, m.c);
+      for (const m of live) if (m.pid && m.c !== 'Corpse') pidKinds.set(m.pid, m.c);
+      pidKindsOf = live;
+      pidKindsSeen = seenRoster.size;
+    }
+    return pidKinds.get(pid) || null;
+  }
+  // whoever it was is shown (or isn't known): not of a kind switched off, nor shown only as a rough area
+  const pidShown = pid => { const c = pid ? kindOfPid(pid) : null; return !c || (!isHidden(c) && !prefs.areaKinds.includes(c)); };
+  // the events the panel can list
+  const EVENT_KEPT = new Set(['comet.squad', 'loot', 'door', 'orbit.wake', 'orbit.fight', 'orbit.hear']);
+  // (least: what loot must be worth to be told of; the map's Worth at least unless said)
+  function eventListed(e, tab, least = prefs.worth) {
     const kind = eventKind(e);
     if (tab !== 'all' && tab !== kind) return false;
-    if (kind === 'squad') return modOn('COMET') && !prefs.areaKinds.includes('Enemy Player');
-    if (kind === 'orbit') return modOn('ORBIT');
+    // What a bot did (with its squad, or as one of ORBIT's ghosts) is told only while its kind is shown, so a kind
+    // switched off isn't given away here either. Not knowing whose it is (a ghost fight): only while some bot is shown.
+    if (kind === 'squad' || kind === 'orbit') {
+      if (!(kind === 'squad' ? modOn('COMET') && !prefs.areaKinds.includes('Enemy Player') : modOn('ORBIT'))) return false;
+      const c = e.p ? kindOfPid(e.p) : null;
+      return c ? !isHidden(c) && !prefs.areaKinds.includes(c) : !ROSTER.every(k => k === 'Main Player' || k === 'Friendly Player' || isHidden(k));
+    }
+    // (a door, by who it was: not while their kind is switched off)
+    if (kind === 'door') return prefs.doorEvents !== false && pidShown(e.p);
     if (prefs.areaKinds.includes(e.d.wk)) return false;
     if (e.d.wk && isHidden(e.d.wk)) return false;
     // what isn't worth showing as loot isn't worth telling of either (a quest item always is)
     const worth = lootWorth(e.d);
-    return !!e.d.qi || !Number.isFinite(worth) || worth >= prefs.worth;
+    return !!e.d.qi || !Number.isFinite(worth) || worth >= least;
   }
   function eventSaid(e) {
     const d = e.d;
     if (e.k === 'comet.squad') return ['', squadSaid(d), '#ffc56e'];
     if (e.k === 'loot') {
       const worth = lootWorth(d);
-      return ['', T('Picked up {item}', { item: d.i }) + (d.q > 1 ? ' ×' + d.q : '') + (Number.isFinite(worth) ? ' · ' + roubles(worth) : '') + (d.qi ? ' · ' + T('quest item') : ''),
-        Number.isFinite(worth) ? worthCol(worth) : '#e8e9eb'];
+      return ['', T('Picked up {item}', { item: d.i }) + (d.q > 1 ? ' ×' + d.q : '') + (Number.isFinite(worth) ? ' · ' + roubles(worth) : '') + (d.qi ? ' · ' + T('quest item') : '')
+        + (d.ad === 1 ? ' · ' + T('from the airdrop') : '') + (d.in === 'SecuredContainer' ? ' · ' + T('into its secure container') : ''), Number.isFinite(worth) ? worthCol(worth) : '#e8e9eb'];
     }
+    if (e.k === 'door') return ['', doorSaid(d), '#d9c29a'];
     if (e.k === 'orbit.wake') return ['', T('Woke') + ' · ' + words(d.c || 'woken') + (d.by ? ' · ' + T('by {who}', { who: latin(d.by) }) : '') + (d.m ? ' · ' + d.m + ' m' : ''), '#9fd8ff'];
     if (e.k === 'orbit.fight') return [T('Ghost fight'), T('{n} dead', { n: d.n || 0 }) + ' · ' + (d.s || 0) + ' s', '#ff8d84'];
+    if (e.k === 'orbit.leave') return ['', T('Heading out: {why}', { why: extractReason(d.why) || '' }), '#9fd8ff'];
     return [e.nm ? '' : T('A ghost'), (d.sh ? TP(d.sh, 'Heard {n} shot', 'Heard {n} shots') : T('Heard a noise')) + (d.m ? ' · ' + T('{n} m off', { n: d.m }) : '') + (d.inv ? ' · ' + T('going to look') : ''), '#9fd8ff'];
   }
+  // (in a replay, pressing it plays the raid from a moment before it)
   const squadRow = e => {
     const row = document.createElement('button');
     row.type = 'button';
@@ -5741,6 +7393,7 @@
     row.append(when, who, what);
     row.title = who.textContent + '\n' + what.textContent;
     row.onclick = () => {
+      if (replay && Number.isFinite(e.rt)) { seekReplay(Math.max(0, e.rt - 2000)); replay.playing = true; rvWas = true; replayShown = ''; showReplay(); squadPanePrint = ''; }
       if (!inRaidHere()) return;
       const m = e.p ? live.find(x => x.pid === e.p && x.c !== 'Corpse') : null;
       if (m && !inArea(m)) { watch(m); return; }
@@ -5942,13 +7595,15 @@
   // panel has its one place.
   // snap(x, y), when given: where the panel would stand for a top left corner there, shown while it's moved (on a grid
   // drawn faintly over the map meanwhile)
-  function draggable(handle, box, drop, snap) {
+  function draggable(handle, box, drop, snap, allowTouch = false) {
     handle.classList.add('dragHandle');
     handle.addEventListener('pointerdown', e => {
-      if (phone.matches || e.button !== 0 || e.target.closest('input, select, #sideClose, #squadClose, #panelClose, #killClose')) return;
+      if ((!allowTouch && phone.matches) || e.button !== 0 || e.target.closest('input, select, #sideClose, #squadClose, #panelClose, #killClose')) return;
+      if (allowTouch) e.preventDefault();
       const start = box.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
       let moved = false;
       const move = ev => {
+        if (ev.pointerId !== e.pointerId) return;
         const dx = ev.clientX - x0, dy = ev.clientY - y0;
         if (!moved && Math.hypot(dx, dy) < 6) return;
         if (!moved) {
@@ -5962,6 +7617,7 @@
         box.style.transform = 'translate(' + (at ? at[0] - start.left : dx) + 'px, ' + (at ? at[1] - start.top : dy) + 'px)';
       };
       const up = ev => {
+        if (ev.pointerId !== e.pointerId) return;
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
@@ -5969,6 +7625,7 @@
         box.classList.remove('panelMoving');
         document.body.classList.remove('gridOn');
         box.style.transform = '';
+        if (ev.type === 'pointercancel') return;
         // the click that follows letting go is the drag's, not a press
         const eat = c => { c.stopPropagation(); c.preventDefault(); };
         window.addEventListener('click', eat, { capture: true, once: true });
@@ -6006,9 +7663,14 @@
       pane = document.createElement('aside');
       pane.id = 'squadPane';
       pane.className = 'ui';
-      pane.innerHTML = '<div id="squadHead"><b>' + T('Raid events') + '</b><button id="squadClose" type="button" aria-label="' + T('Close') + '">×</button></div><div class="seg" id="squadKinds"></div><div id="squadBody"></div>';
+      pane.innerHTML = '<div id="squadHead"><b>' + T('Raid events') + '</b><button id="squadClose" type="button" aria-label="' + T('Close') + '">×</button></div><div class="seg" id="squadKinds"></div><div class="seg" id="squadSpan"></div><div id="squadBody"></div>';
       document.body.appendChild(pane);
       segment($('squadKinds'), EVENT_KINDS, kind => { prefs.eventsKind = kind; save(); squadPanePrint = ''; showSquadPane(); });
+      // (a replay: what had happened by the moment shown, or the whole raid's, each with its time)
+      segment($('squadSpan'), [['now', 'So far', 'What had happened by the moment shown. Tactic: the squads as they are at that moment.'],
+        ['all', 'Whole raid', 'Everything of this kind in the whole raid, in order, each with its time in the raid. Press one to go to that moment. Tactic: every move COMET had a squad make.']],
+      v => { prefs.hpEventsAll = v === 'all'; save(); squadPanePrint = ''; showSquadPane(); });
+      $('squadSpan').hidden = !HIST;
       $('squadClose').onclick = () => { prefs.squadPane = false; save(); squadPanePrint = ''; showSquadPane(); };
       // picked up by its title: put down in the nearest of its places; its title pressed twice, back beside the Raid list
       draggable($('squadHead'), pane, (x, y) => {
@@ -6022,8 +7684,12 @@
     const can = !phone.matches && inRaid();
     button.hidden = !can;
     button.classList.toggle('on', can && !!prefs.squadPane);
-    // only beside a Raid list that lists somebody (a group folded away still counts): with nobody in it, nor is this
-    const open = can && !!prefs.squadPane && !$('side').hidden && !!$('roster').querySelector('.sideRow, .filterHead.fold');
+    // only beside a Raid list that lists somebody (a group folded away still counts): with nobody in it, nor is this.
+    // (On the history page it's a fold of the panel down a replay's right, open or shut there: see sideEvents.)
+    const onHistMap = HIST && document.body.classList.contains('hpMap');
+    // (and only once it's in its fold: made, it's put loose on the page until the fold is first opened, and shown there
+    // it'd sit at the top of the page, over everything)
+    const open = HIST ? onHistMap && !!pane.closest('#hpSide') : can && !!prefs.squadPane && !$('side').hidden && !!$('roster').querySelector('.sideRow, .filterHead.fold');
     pane.hidden = !open;
     if (!open) return;
     // the tabs of a mod this game hasn't (or that's switched off) are left out; one left on such a tab sees All
@@ -6031,31 +7697,38 @@
     for (const b of $('squadKinds').children) b.hidden = !tabOk(b.dataset.v);
     // (the tab picked is kept, so it's back once the mod is: before the game has said which mods it has, say)
     const kind = tabOk(prefs.eventsKind) ? prefs.eventsKind : 'all';
-    placeEvents(pane);
-    if (kind === 'tactic') { showTactic(); return; }
-    const listed = squadEvents.concat(otherEvents).filter(e => eventListed(e, kind)).sort((a, b) => a.n - b.n).slice(-80).reverse();
-    const print = kind + '|' + listed.length + '|' + (listed.length ? listed[0].n : 0) + '|' + (things ? 1 : 0);
+    if (!HIST) placeEvents(pane);
+    const whole = HIST && prefs.hpEventsAll !== false && !!replay;
+    for (const b of $('squadSpan').children) b.classList.toggle('on', b.dataset.v === (whole ? 'all' : 'now'));
+    if (kind === 'tactic' && !whole) { showTactic(); return; }
+    // the whole raid: every event of the kind, oldest first (Tactic: COMET's squad moves); otherwise the latest 80 of
+    // what had happened, newest first
+    const listed = whole
+      ? replay.events.filter(e => EVENT_KEPT.has(e.k) && eventListed(e, kind === 'tactic' ? 'squad' : kind)).slice(0, 1500)
+      : squadEvents.concat(otherEvents).filter(e => eventListed(e, kind)).sort((a, b) => a.n - b.n).slice(-80).reverse();
+    const print = kind + '|' + whole + '|' + listed.length + '|' + (listed.length ? listed[0].n : 0) + '|' + (things ? 1 : 0);
     if (print === squadPanePrint) return;
     squadPanePrint = print;
     for (const b of $('squadKinds').children) b.classList.toggle('on', b.dataset.v === kind);
     const body = $('squadBody');
     body.textContent = '';
-    for (const e of listed) body.appendChild(squadRow(e));
-    if (!listed.length) body.textContent = T('Nothing of this kind yet.');
+    for (const e of listed) body.appendChild(squadRow(e, whole));
+    if (!listed.length) body.textContent = whole ? T('Nothing of this kind in this raid.') : T('Nothing of this kind yet.');
   }
   function squadLog(box) {
     showSquadPane();
     if (!phone.matches || prefs.areaKinds.includes('Enemy Player')) return;
-    if (!modOn('COMET') || !squadEvents.length) return;
+    const told = squadEvents.filter(e => eventListed(e, 'squad'));
+    if (!modOn('COMET') || !told.length) return;
     const log = document.createElement('details');
     log.className = 'squadLog';
     log.open = squadLogOpen;
     log.ontoggle = () => { squadLogOpen = log.open; };
     const head = document.createElement('summary');
-    head.textContent = T('Squad events') + ' · ' + squadEvents.length;
+    head.textContent = T('Squad events') + ' · ' + told.length;
     head.title = T('What COMET had squads doing together, as it changed. Time is since the raid was first seen.');
     log.appendChild(head);
-    for (const e of squadEvents.slice(-12).reverse()) {
+    for (const e of told.slice(-12).reverse()) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'squadEvent';
@@ -6260,7 +7933,7 @@
       for (const b of shownPlaces.boxes) {
         if (boxHidden(b) || (loot && lootReal() && loot.have && !loot.have.has(b.id))) continue;
         const there = table.boxChance[b.id] === undefined ? 1 : table.boxChance[b.id];
-        for (const i of table.boxes[b.tpl] || []) add(tn, i[0], 1, b.p, there * (+i[1] || 0));
+        for (const i of boxPool(table, b)) add(tn, i[0], 1, b.p, there * (+i[1] || 0));
       }
     }
     return found;
@@ -6378,6 +8051,7 @@
     const sorts = $('exSort');
     sorts.onchange = () => { prefs.exSort = sorts.value; save(); listExplore(); };
     const text = $('exFind');
+    clearable(text);
     text.oninput = () => { exploreText = text.value; listExplore(); };
     // (typed letters are the item's name, not the page's keys)
     text.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') { text.value = ''; exploreText = ''; listExplore(); } };
@@ -6463,6 +8137,7 @@
     tab = TABS.includes(name) ? name : 'raid';
     if (tab === 'settings') showPhone();
     if (tab === 'history') loadHistory();
+    if (tab === 'presets') listPresets();
     for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
     for (const part of $('panelBody').children) part.hidden = part.dataset.tab !== tab;
     $('panelBody').scrollTop = 0;
@@ -6491,6 +8166,28 @@
     // when the panel comes down that far (a short Raid list doesn't)
     const low = left && left.getBoundingClientRect().bottom > window.innerHeight - 70;
     document.body.style.setProperty('--left-cover', (low ? left.offsetWidth + 8 : 0) + 'px');
+    edgeTabs();
+  }
+  // The live map's menu and Raid list, put away: a tab on the screen's edge brings each back, as Raid history's
+  // Details does (the menu's on the right and the list on the left, or the other way round when they're swapped)
+  function edgeTabs() {
+    if (HIST) return;
+    const swap = !!prefs.swap;
+    for (const [id, open, label, right, go] of [
+      ['edgeMenu', !$('panel').hidden, T('Menu'), !swap, () => togglePanel(true)],
+      ['edgeList', !$('side').hidden, T('Raid list'), swap, () => toggleSide(true)]]) {
+      let b = document.getElementById(id);
+      if (!b) {
+        b = document.createElement('button');
+        b.id = id;
+        b.type = 'button';
+        b.onclick = go;
+        document.body.appendChild(b);
+      }
+      b.className = 'ui edgeTab' + (right ? '' : ' left');
+      b.textContent = right ? '« ' + label : label + ' »';
+      b.hidden = open || phone.matches;
+    }
   }
   // a tab's key: opens the menu on it; pressed again, shuts the menu
   function openTab(name) {
@@ -6501,8 +8198,11 @@
   // what the menu covers of a phone's screen (it's beside the map on a bigger one)
   function measureCover() {
     const p = $('panel');
-    // beside the map on a bigger screen: what's laid over the map's middle (a replay's bar) keeps clear of it
-    document.body.style.setProperty('--menu-r', (p.hidden || phone.matches ? 0 : p.offsetWidth + 14) + 'px');
+    // beside the map on a bigger screen: what's laid over the map's middle (a replay's bar) keeps clear of it.
+    // (On the history page that's the panel down the replay's right, and the Raid list down its left.)
+    const right = HIST ? $('hpSide') : p, left = HIST && !$('side').hidden ? $('side') : null;
+    document.body.style.setProperty('--menu-r', (!right || right.hidden || phone.matches ? 0 : right.offsetWidth + 14) + 'px');
+    document.body.style.setProperty('--menu-l', (!left || phone.matches ? 0 : left.offsetWidth + 14) + 'px');
     const next = p.hidden || !phone.matches ? { r: 0, b: 0 }
       : window.innerWidth <= 700 ? { r: 0, b: Math.min(p.offsetHeight, vh * 0.6) } : { r: Math.min(p.offsetWidth, vw * 0.6), b: 0 };
     if (next.r === cover.r && next.b === cover.b) return;
@@ -6517,7 +8217,8 @@
   function placeQuick() {
     const bar = $('bar');
     // the Raid list: in the menu's Raid tab on a phone, otherwise in its own panel beside the map
-    const home = phone.matches ? $('panelBody').querySelector('section[data-tab="raid"]') : $('sideBody');
+    // (the history page has no menu: its Raid list is always the panel's, a sheet on a phone)
+    const home = phone.matches && !HIST ? $('panelBody').querySelector('section[data-tab="raid"]') : $('sideBody');
     if ($('roster').parentNode !== home) { home.prepend($('rosterTools'), $('roster')); rosterPrint = null; }
     // its buttons (Events, Nearest): in the panel's title bar beside the map, so the counts have the whole width;
     // on a phone, beside the counts in the menu
@@ -6529,6 +8230,8 @@
     }
     const phoneHome = { session: $('status'), map: $('mapPick'), fit: $('mapTools'), reveal: $('mapTools'), full: $('mapTools'), langBox: $('langHome') };
     for (const id of ['session', 'map', 'fit', 'reveal', 'full', 'langBox']) {
+      // (the history page has these in the raid's row: see HIST)
+      if (HIST && (id === 'fit' || id === 'full' || id === 'langBox')) continue;
       const el = $(id);
       if (phone.matches) { if (el.parentNode !== phoneHome[id]) phoneHome[id].appendChild(el); }
       else if (el.parentNode !== bar) bar.insertBefore(el, id === 'session' || id === 'map' ? $('findBox') : $('options'));
@@ -6618,7 +8321,7 @@
       says = report.raid ? T('In raid') + ' · ' + placeName(report.loc) : T('Not in a raid');
       if (who) says = who + ' · ' + says;
     }
-    if (text.textContent !== says) text.textContent = says;
+    if (text.textContent !== says) { text.textContent = says; text.title = says; }
     box.className = kind;
     // looking at another map than the raid's: a way straight back (the status pressed does the same)
     const away = awayFromRaid();
@@ -6720,6 +8423,7 @@
     if (remember !== false) { prefs.panel = !$('panel').hidden; save(); }
     sidesNow();
     measureCover();
+    if ($('killFeed')) placeFeed($('killFeed'));
     dirty = true;
   }
   function fullScreen() {
@@ -6818,6 +8522,9 @@
 
   let last = performance.now();
   let sinceStatus = 1;
+  const LOW_POWER_MS = 66;
+  let drawnAt = -1e9, lowPowerOwed = false;
+  let zoomSettle = 0;
   function frame(now) {
     playHeld();
     const began = performance.now();
@@ -6836,17 +8543,23 @@
         // (past 1: the next report is late, which a phone on Wi-Fi gets often; it goes on the way it went for up to
         // one more report's time, instead of standing still until it comes)
         const k = far ? 1 : Math.min(2, Math.max(0, (clock - o.t0) / (period * 1.1)));
-        if (k > 1) dirty = true;
+        // (still on its way: drawn again. Not once it's as far as it goes: a paused replay, or a game gone quiet, kept
+        // the whole map drawn again sixty times a second with nothing moving)
+        if (k > 1 && k < 2) dirty = true;
         o.cx = o.fx + (x - o.fx) * k;
         o.cy = o.fy + (y - o.fy) * k;
       };
       if (raidHere) {
         for (const m of live) {
           if (!m.dyn) continue;
-          if (m.cx !== m.p[0] || m.cy !== m.p[1] || m.cr !== m.r) dirty = true;
+          // drawn again only when it moved or turned this frame: its facing eases towards where it looks and never
+          // quite gets there, and one gone past its last report stays where it went, so "not there yet" kept the map
+          // drawn sixty times a second with nothing moving (a paused replay)
+          const ox = m.cx, oy = m.cy, or = m.cr;
           glide(m, m.p[0], m.p[1]);
           m.cz = m.p[2];
           m.cr += ((((m.r - m.cr) % 360) + 540) % 360 - 180) * ease;
+          if (!(Math.abs(m.cx - ox) < 0.002 && Math.abs(m.cy - oy) < 0.002 && Math.abs(m.cr - or) < 0.05)) dirty = true;
         }
       }
       if (me && raidHere) {
@@ -6896,7 +8609,9 @@
           if (insideShut && insideShut !== mine) insideShut = 0;
           // or walk on: a few steps from where they stood when it was pressed away, and the inside is back
           if (insideShut && here && insideShutAt && Math.hypot(here[0] - insideShutAt[0], here[1] - insideShutAt[1]) > WALK_BACK) insideShut = 0;
-          if (!wantPlace && mine && prefs.insideMine && insideShut !== mine) {
+          // (only while the map follows them, or a bot: looking about elsewhere, the player walking into a building
+          // across the map doesn't grey the map round it)
+          if (!wantPlace && mine && prefs.insideMine && insideShut !== mine && (following() || them)) {
             wantN = myFloor(mine);
             wantPlace = wantN ? mine : 0;
           }
@@ -6952,7 +8667,9 @@
         zoomState = null;
       }
 
-      const zooming = Math.abs(zoomTarget - zoom) > zoom * 0.0005;
+      // (done within a fifth of a percent: what's left moves the map less than a pixel or two, and waiting out the
+      // last of it kept the map soft for longer)
+      const zooming = Math.abs(zoomTarget - zoom) > zoom * 0.002;
       if (zooming) {
         const hold = zoomAt || [vw / 2, vh / 2];
         const under = toMap(hold[0], hold[1]);
@@ -6962,7 +8679,13 @@
         panY += hold[1] - moved[1];
         dirty = true;
       } else if (zoom !== zoomTarget) {
+        // (the last of it about the same spot, so it doesn't jump)
+        const hold = zoomAt || [vw / 2, vh / 2];
+        const under = toMap(hold[0], hold[1]);
         zoom = zoomTarget;
+        const moved = toScreen(under[0], under[1]);
+        panX += hold[0] - moved[0];
+        panY += hold[1] - moved[1];
         dirty = true;
       }
 
@@ -6989,17 +8712,36 @@
       layTiles();
       refreshTiles();
       layersEl.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')' + (turn ? ' rotate(' + -turn + 'deg)' : '');
+      // While it zooms, the pictures as drawn are only stretched (smooth, a little soft); a moment after it stops,
+      // drawn again sharp at the size it settled on. (Drawn again at every step of a zoom, the browser stuttered.)
+      // That moment is long enough for a zoom stopped and started again (a wheel turned in bursts) to go on as one;
+      // and the big pictures are ready by then (fetched while it zoomed, see refreshTiles), so being drawn sharp is
+      // all there is to it.
+      if (zooming) {
+        layersEl.classList.add('zooming');
+        clearTimeout(zoomSettle);
+        zoomSettle = setTimeout(() => layersEl.classList.remove('zooming'), 350);
+      }
     }
 
     sinceStatus += dt;
     if (sinceStatus > 0.25) {
       sinceStatus = 0;
       showStatus();
-      dirty = true;
+      // (drawn again four times a second for what fades by the clock, only while something can: a raid going on or a
+      // replay playing. A paused replay or a map with no raid was drawn over and over for nothing: a quarter of a CPU
+      // core on Woods, its minefields' crosses drawn each time.)
+      if (replay ? replay.playing : inRaidHere()) dirty = true;
     }
+    // the history page on a tab other than the map: nothing of the map is seen, so it isn't drawn
+    if (HIST && !document.body.classList.contains('hpMap')) dirty = false;
+    // performance mode (Settings > Screen): the map drawn at most 15 times a second; what's due waits for the next
+    if (prefs.lowPower && dirty && now - drawnAt < LOW_POWER_MS) dirty = false, lowPowerOwed = true;
+    else if (lowPowerOwed && now - drawnAt >= LOW_POWER_MS) { dirty = true; lowPowerOwed = false; }
     const drew = dirty;
     if (dirty) {
       dirty = false;
+      drawnAt = now;
       draw();
     }
     speedFrame(now, began, drew);
@@ -7114,6 +8856,17 @@
       const d = drawn[i];
       if (Math.abs(sx - d.x) <= d.w / 2 + slack && Math.abs(sy - d.y) <= d.h / 2 + slack) mark = d.m;
     }
+    // a spawn point or a container pressed: its whole list, kept open; anywhere else shuts the one open
+    const hadCard = closeSpawnCard();
+    if (!mark) {
+      let near = null, best = Infinity;
+      for (const t of thingsDrawn) {
+        const far = Math.hypot(sx - t.x, sy - t.y);
+        if (t.full && far <= t.r + 4 + slack && far < best) { best = far; near = t; }
+      }
+      if (near) { openSpawnCard(near.full(), sx, sy); return; }
+      if (hadCard) return;
+    }
     if (mark && mark.c === 'Main Player') setFollow(true);
     else if (mark && ROSTER.includes(mark.c)) chase(mark.id);
     else if (floorTo(sx, sy)) dirty = true;
@@ -7222,6 +8975,8 @@
 
   window.addEventListener('keydown', e => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.ctrlKey || e.metaKey || e.altKey) return;
+    // the history page: the map's keys only on its Map tab, and none for the live map's menu or search
+    if (HIST && (hp.tab !== 'map' || 'mMlLqQ/'.includes(e.key))) return;
     const step = 80;
     switch (e.key) {
       case ';': setFollow(true); break;
@@ -7244,7 +8999,7 @@
       case 'b': case 'B': if (!e.repeat) revealDown(); break;
       case ']': case 'PageUp': stepFloor(1); break;
       case '[': case 'PageDown': stepFloor(-1); break;
-      case 'Escape': if (!raidWin.hidden) rvShut(false); else if (!histWin.hidden) openHistWin(false); else if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
+      case 'Escape': if (closeSpawnCard()) break; if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
       default: return;
     }
     e.preventDefault();
@@ -7262,6 +9017,9 @@
   window.addEventListener('resize', resized);
 
   $('follow').onclick = () => setFollow(roaming ? true : !prefs.follow);
+  // REC: stops recording (the raid going on, and every one after) or starts it again
+  $('recBtn').onclick = () => { if (recState.on) askRec(!recState.paused); };
+  if (RECORDING && !HIST) { askRec(); setInterval(() => { if (!serverAway()) askRec(); }, 60000); }
   $('fit').onclick = wholeMap;
   $('unbare').onclick = () => document.body.classList.remove('bare');
   $('options').onclick = () => togglePanel();
@@ -7279,11 +9037,14 @@
   $('sideClose').onclick = () => toggleSide(false);
   $('noticeClose').onclick = () => { noticeShut = noticeKey($('noticeText').textContent); $('notice').hidden = true; };
   $('listBtn').onclick = () => toggleSide();
-  // always opens the History tab: pressed while it's open, it stays open and looks for new raids
-  $('histBtn').onclick = () => openHistWin();
+  // the live map and the raid history: two pages, one switch between them at the top of both (links, so Ctrl or the
+  // middle button opens the other in a tab of its own)
+  $('modeLive').classList.toggle('on', !HIST);
+  $('histRaids').classList.toggle('on', HIST);
   $('optSwap').checked = !!prefs.swap;
   $('optSwap').onchange = e => { prefs.swap = e.target.checked; save(); sidesNow(); keepOnMap(); dirty = true; };
-  for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab);
+  // (a tab pressed while searching: the search is put away and the tab shown, as it is)
+  for (const b of $('tabs').children) b.onclick = () => { if (finding || $('setFind').value) { $('setFind').value = ''; findSettings(); } showTab(b.dataset.tab); };
   // a tab in parts (Loot: filters, best loot, legend): one part shown at a time, the one left open remembered
   for (const nav of document.querySelectorAll('nav.subTabs')) {
     const part = nav.parentNode, name = part.dataset.tab;
@@ -7326,6 +9087,7 @@
     };
     entry($('keyForms'), picture('i:boxCrate', 'square', '#7c7f8f'), T('Container'));
     entry($('keyForms'), picture('i:lock', 'hex', LAYERS.locks.col), T('Lock'));
+    entry($('keyForms'), (() => { const b = picture('i:star', 'round', '#0c0c12'); b.firstChild.src = badge('i:star', WISH_COL, '#0c0c12', '#0c0c12', 'round', 22).toDataURL(); return b; })(), T('On your wishlist'));
     // the Map tab's key was written with emoji: each is swapped for the picture the map draws (an emoji may or may
     // not carry a variation selector, U+FE0F, so they're matched without it)
     const plain = text => text.replace(/️/g, '');
@@ -7464,6 +9226,9 @@
   $('optWorth').value = String(prefs.worth);
   if ($('optWorth').value !== String(prefs.worth)) $('optWorth').value = '20000';
   $('optWorth').onchange = e => { prefs.worth = +e.target.value || 0; save(); dirty = true; };
+  $('optFloatWorth').value = String(prefs.floatWorth);
+  if ($('optFloatWorth').value !== String(prefs.floatWorth)) $('optFloatWorth').value = '0';
+  $('optFloatWorth').onchange = e => { prefs.floatWorth = Math.max(0, +e.target.value || 0); save(); };
   // which way up this map is: as the maps people know have it, or turned by hand (kept for each map)
   $('optTurn').onchange = e => {
     if (!map) return;
@@ -7472,8 +9237,21 @@
     save();
     setTurn(turnFor(map.loc));
   };
+  for (const [id, key] of [['optBotShape', 'botShape'], ['optMeShape', 'meShape'], ['optContainerStyle', 'containerStyle']]) {
+    $(id).value = prefs[key];
+    $(id).onchange = e => { prefs[key] = e.target.value; save(); dirty = true; };
+  }
+  if (prefs.names === 'some' || prefs.names === 'players') {
+    const legacy = new Option(prefs.names === 'some' ? T('Bosses and friends') : T('PMCs, bosses and friends'), prefs.names);
+    legacy.hidden = true;
+    $('optNames').add(legacy);
+  }
   $('optNames').value = prefs.names;
-  $('optNames').onchange = e => { prefs.names = e.target.value; save(); dirty = true; };
+  $('optNames').onchange = e => {
+    prefs.names = e.target.value;
+    save();
+    dirty = true;
+  };
   // the slider runs from far to near, like the zoom ones
   $('optClose').min = -CLOSE_SPAN[1];
   $('optClose').max = -CLOSE_SPAN[0];
@@ -7500,11 +9278,11 @@
     shot: ['shot', 'gun', 'bullet', 'hit', 'grenade'], door: ['door', 'lock', 'key', 'switch'], key: ['key', 'lock', 'door', 'keycard'],
     extract: ['extract', 'exit', 'transit'], building: ['building', 'roof', 'floor'], floor: ['floor', 'building', 'level']
   };
-  const FIND_TABS = ['raid', 'loot', 'quests', 'map', 'settings'], FIND_VIEWS = ['filters', 'options'];
+  const FIND_TABS = ['raid', 'loot', 'quests', 'map', 'presets', 'settings'], FIND_VIEWS = ['filters', 'options'];
   let finding = false;
   const findWasOpen = new Map();
   const findTerms = q => q.toLowerCase().split(/\s+/).filter(Boolean).map(w => FIND_ALIKE[w] || FIND_ALIKE[w.replace(/s$/, '')] || [w]);
-  const findSays = (el, words) => { const text = (el.textContent + ' ' + (el.title || '')).toLowerCase(); return words.every(alike => alike.some(a => text.includes(a))); };
+  const findSays = (el, words) => { const text = (el.textContent + ' ' + titleOf(el)).toLowerCase(); return words.every(alike => alike.some(a => text.includes(a))); };
   // marks what of a part is shown: a row that says the words, or all of a group whose heading does; true: any is
   function findMark(part, words, all, inGroup) {
     let any = false;
@@ -7579,11 +9357,12 @@
       requestAnimationFrame(() => { again = false; findSettings(); });
     }).observe($('panelBody'), { childList: true, subtree: true });
   }
-  for (const [id, key] of [['optItemNames', 'itemNames'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
-    ['optInsideMine', 'insideMine'], ['optInsideLook', 'insideLook'], ['optPressOpen', 'pressOpen'], ['optEdge', 'edge'], ['optEdgeQuests', 'edgeQuests'], ['optMyName', 'myName'], ['optRecSign', 'recSign'], ['optShots', 'shots'], ['optHealth', 'health'], ['optFeed', 'feed'], ['optPhoneLight', 'phoneLight'], ['optAwake', 'awake'], ['optSpeed', 'speed'], ['optFeedMine', 'feedMine'], ['optFeedPmc', 'feedPmc'], ['optFeedBoss', 'feedBoss'], ['optFeedAi', 'feedAi'], ['optOrbitLines', 'orbitLines'], ['optBotLoot', 'botLoot'],
+  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optSpreadNames', 'spreadNames'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
+    ['optInsideMine', 'insideMine'], ['optInsideLook', 'insideLook'], ['optPressOpen', 'pressOpen'], ['optEdge', 'edge'], ['optEdgeQuests', 'edgeQuests'], ['optEdgeExits', 'edgeExits'], ['optMyName', 'myName'], ['optRecSign', 'recSign'], ['optShots', 'shots'], ['optHealth', 'health'], ['optFeed', 'feed'], ['optPhoneLight', 'phoneLight'], ['optAwake', 'awake'], ['optLowPower', 'lowPower'], ['optSpeed', 'speed'], ['optFeedMine', 'feedMine'], ['optFeedPmc', 'feedPmc'], ['optFeedBoss', 'feedBoss'], ['optFeedAi', 'feedAi'], ['optOrbitLines', 'orbitLines'], ['optBotLoot', 'botLoot'],
     ['optPeek', 'peek'], ['optFog', 'rosterFog'], ['optRosterDoing', 'rosterDoing'], ['optRosterHp', 'rosterHp'],
     ['optRosterSlim', 'rosterSlim'], ['optHealthAll', 'healthAll'], ['optMapDoing', 'mapDoing'], ['optSquadParts', 'squadParts'], ['optOrbitNames', 'orbitNames'],
-    ['optOrbitFights', 'orbitFights'], ['optOrbitHear', 'orbitHear'], ['optRoofLoot', 'roofLoot'], ['optRoofTotals', 'roofTotals'], ['optRoofTotalsUnder', 'roofTotalsUnder'], ['optAlertSound', 'alertSound'], ['optFeedKeep', 'feedKeep'], ['optFeedBox', 'feedBox']]) {
+    ['optOrbitFights', 'orbitFights'], ['optOrbitHear', 'orbitHear'], ['optRoofLoot', 'roofLoot'], ['optRoofTotals', 'roofTotals'], ['optRoofTotalsUnder', 'roofTotalsUnder'], ['optAlertSound', 'alertSound'], ['optFeedKeep', 'feedKeep'], ['optFeedBox', 'feedBox'],
+    ['optChaseRing', 'chaseRing'], ['optTipGear', 'tipGear'], ['optTipCarry', 'tipCarry'], ['optSecureShown', 'secureShown'], ['optWishMarks', 'wishMarks'], ['optModTeams', 'modTeams'], ['optWorldScale', 'worldScale'], ['optSizeByKind', 'sizeByKind']]) {
     $(id).checked = !!prefs[key];
     $(id).onchange = e => { prefs[key] = e.target.checked; save(); dirty = true; rosterPrint = bestPrint = null; tipFor = null; feedPrint = ''; listRoster(); showKills(); };
   }
@@ -7597,9 +9376,17 @@
   const healthDeps = () => { const off = !prefs.health; $('optRosterHp').disabled = off; $('optRosterHp').closest('label').classList.toggle('unavailable', off); };
   $('optHealth').addEventListener('change', healthDeps);
   healthDeps();
+  // sightings, shared contacts and voice calls are action icons: greyed while those are off
+  const iconDeps = () => { for (const id of ['optSightIcons', 'optShareIcons', 'optVoiceIcons']) { $(id).disabled = !prefs.actionIcons; $(id).closest('label').classList.toggle('unavailable', !prefs.actionIcons); } };
+  $('optActionIcons').addEventListener('change', iconDeps);
+  iconDeps();
   // text size and map brightness
   $('optTextScale').value = prefs.textScale;
   $('optTextScale').oninput = e => { prefs.textScale = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
+  for (const [id, key] of [['optNameScale', 'nameScale'], ['optDoingScale', 'doingScale'], ['optContainerScale', 'containerScale']]) {
+    $(id).value = prefs[key];
+    $(id).oninput = e => { prefs[key] = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
+  }
   const mapLight = () => { $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
   $('optMapLight').value = prefs.mapLight;
   $('optMapLight').oninput = e => { prefs.mapLight = +e.target.value || 100; save(); mapLight(); };
@@ -7721,6 +9508,23 @@
   const showOther = () => { $('optOtherLoot').value = prefs.otherLoot; $('otherLootText').textContent = prefs.otherLoot > 0 ? Math.round(prefs.otherLoot) + '%' : 'hidden'; };
   showOther();
   $('optOtherLoot').oninput = e => { prefs.otherLoot = +e.target.value || 0; showOther(); save(); dirty = true; };
+  // how dark the rest of the map is while a floor is shown
+  const showFloorDim = () => {
+    if (!Number.isFinite(prefs.floorDim)) prefs.floorDim = 70;
+    $('optFloorDim').value = prefs.floorDim;
+    $('floorDimText').textContent = prefs.floorDim > 0 ? Math.round(prefs.floorDim) + '%' : T('not darkened');
+    document.body.style.setProperty('--floor-dim', String(Math.max(0, Math.min(0.95, prefs.floorDim / 100))));
+  };
+  showFloorDim();
+  $('optFloorDim').oninput = e => { prefs.floorDim = +e.target.value || 0; showFloorDim(); save(); };
+  // and grey: the rest of the map and the building's other floors without their colour, so the floor shown stands out
+  const showFloorGrey = () => { $('optFloorGrey').checked = prefs.floorGrey !== false; document.body.classList.toggle('floorGrey', prefs.floorGrey !== false); };
+  showFloorGrey();
+  $('optFloorGrey').onchange = e => { prefs.floorGrey = e.target.checked; showFloorGrey(); save(); };
+  // or hidden: only the floor shown is drawn of the building, the rest of it dark
+  const showFloorHide = () => { $('optFloorHide').checked = !!prefs.floorHide; document.body.classList.toggle('floorHide', !!prefs.floorHide); };
+  showFloorHide();
+  $('optFloorHide').onchange = e => { prefs.floorHide = e.target.checked; showFloorHide(); save(); };
   // the search box: loot, keys and quests by name, as you type
   $('find').oninput = e => { setFind(e.target.value); findOpen = true; findNext.clear(); loadSpawns(); dirty = true; };
   $('find').onfocus = () => { findOpen = true; dirty = true; };
@@ -7737,7 +9541,9 @@
   window.addEventListener('resize', () => { findShown = ''; dirty = true; });
   $('optScale').value = prefs.scale;
   // marker and text size, each with its size in percent beside it (100%: as usual)
-  const sizesSaid = () => { $('scaleText').textContent = Math.round(prefs.scale * 100) + '%'; $('textScaleText').textContent = Math.round(prefs.textScale * 100) + '%'; };
+  const sizesSaid = () => { $('scaleText').textContent = Math.round(prefs.scale * 100) + '%'; $('textScaleText').textContent = Math.round(prefs.textScale * 100) + '%';
+    $('containerScaleText').textContent = Math.round(prefs.containerScale * 100) + '%';
+    $('nameScaleText').textContent = Math.round(prefs.nameScale * 100) + '%'; $('doingScaleText').textContent = Math.round(prefs.doingScale * 100) + '%'; };
   $('optScale').oninput = e => { prefs.scale = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
   sizesSaid();
   window.addEventListener('keyup', e => { if (e.key === 'b' || e.key === 'B') revealUp(); });
@@ -7801,8 +9607,10 @@
     for (const list of groups.values()) list.sort((a, b) => { const x = order(a), y = order(b); return x[0] - y[0] || x[1].localeCompare(y[1]) || x[2] - y[2]; });
     return [...groups.values()];
   }
+  // the map picker's words: the map shown; before the maps have come, "Connecting…", as the status says, so the box
+  // is there with words in it from the moment the page opens
   function mapBtnSays() {
-    $('mapBtnText').textContent = map ? map.name + seasonSays(map) : '';
+    $('mapBtnText').textContent = map ? map.name + seasonSays(map) : T('Connecting…');
   }
   const mapRow = (text, note) => {
     const row = document.createElement('button');
@@ -7922,7 +9730,8 @@
       if (fresh) showMap(shownNow, true); else { map = shownNow; placeZones(); }
       $('map').value = map.loc;
     }
-    raidKey = '';
+    // (the raid's map as it may be now: only a raid's map that's new or captured again counts as the raid changing. A
+    // map written again, any of them, took the map back to the player and its starting zoom mid-raid.)
     if (report) raidChanged();
     if (!map) showMap(maps.find(m => m.loc === prefs.map) || maps[0], false);
   }
@@ -7954,7 +9763,11 @@
       const j = await (await fetch('api/history')).json();
       historyRaids = list(j.raids).filter(r => r && typeof r.id === 'string');
       historyOn = j.on !== false;
-      historyInfo = { bytes: j.bytes || 0, keep: j.keep || 30, rr: !!j.rr };
+      recState = { on: historyOn, paused: !!j.paused };
+      historyInfo = { bytes: j.bytes || 0, keep: Number.isFinite(j.keep) ? j.keep : 30, mb: j.mb || 0, per: j.per === 'player' ? 'player' : 'all', held: new Set(list(j.held)), rr: !!j.rr, counting: j.counting || 0 };
+      // older raids still being counted for the records: asked again in a while (the raids page only)
+      clearTimeout(loadHistory.again);
+      if (HIST && historyInfo.counting) loadHistory.again = setTimeout(() => { if (hp.tab === 'list') loadHistory(); }, 5000);
     } catch (e) { historyRaids = historyRaids || []; }
     listHistory();
   }
@@ -7966,67 +9779,51 @@
       : !historyOn && !historyRaids.length ? T('Raids aren\'t recorded: history.record is off in the server\'s config.jsonc.')
       : !historyRaids.length ? T('No raids recorded yet. Play one: it shows here once it has begun.') : '');
     $('historyNote').hidden = !$('historyNote').textContent;
-    for (const r of historyRaids || []) {
+    // (the live map's own list: the last few raids, each a way into it on the raid history page)
+    for (const r of (historyRaids || []).slice(0, 12)) {
       const row = document.createElement('div');
-      row.className = 'histRow' + (replay && replay.about.id === r.id ? ' on' : '');
-      const play = document.createElement('button');
-      play.type = 'button';
-      play.className = 'histPlay';
-      play.title = T('Play this raid back on the map');
+      row.className = 'histRow';
+      const look = document.createElement('a');
+      look.className = 'histPlay';
+      look.href = 'raids/' + encodeURIComponent(r.id);
+      look.title = T('Look into this raid');
       const name = document.createElement('b'), when = document.createElement('small'), what = document.createElement('span');
       name.textContent = placeName(r.loc);
       when.textContent = new Date(r.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
-      what.textContent = [clockText(r.ms - (r.lead || 0)), r.name ? latin(r.name) + (r.hl ? ' (' + T('headless') + ')' : '') : '', TP(r.kills || 0, '{n} kill', '{n} kills') + (r.mine ? ' (' + T('{n} yours', { n: r.mine }) + ')' : ''),
-        r.exit ? (EXITS[r.exit] || r.exit) + (r.exitName && r.exit === 'Survived' ? ' (' + r.exitName + ')' : '') : r.died ? T('died') : '', r.live ? T('recording now') : '', r.imported ? T('imported') : ''].filter(Boolean).join(' · ');
-      play.append(name, when, what);
-      play.onclick = () => startReplay(r);
-      row.appendChild(play);
-      const look = document.createElement('button');
-      look.type = 'button';
-      look.className = 'histDrop histLook';
-      look.textContent = '☰';
-      look.title = T('Look into this raid');
-      look.onclick = () => startReplay(r, true);
+      what.textContent = [clockText(r.ms - (r.lead || 0)), r.name ? latin(r.name) + (r.hl ? ' (' + T('headless') + ')' : '') : '', TP(r.kills || 0, '{n} kill', '{n} kills') + (r.mine ? ' (' + T('{n} by the player', { n: r.mine }) + ')' : ''),
+        r.exit ? (EXITS[r.exit] || r.exit) + (r.exitName && r.exit === 'Survived' ? ' (' + exitShown(r) + ')' : '') : r.died ? T('died') : '', r.live ? T('recording now') : '', r.imported ? T('imported') : ''].filter(Boolean).join(' · ');
+      look.append(name, when, what);
       row.appendChild(look);
-      if (!r.live) {
-        const give = document.createElement('a');
-        give.className = 'histDrop histGive';
-        give.href = 'api/history/export?id=' + encodeURIComponent(r.id);
-        give.download = '';
-        give.textContent = '⭳';
-        give.title = T('Export this raid as a zip, to share.');
-        row.appendChild(give);
-        const drop = document.createElement('button');
-        drop.type = 'button';
-        drop.className = 'histDrop';
-        drop.textContent = '×';
-        drop.title = T('Delete this recording. Press twice.');
-        drop.onclick = async () => {
-          if (!drop.classList.contains('sure')) { drop.classList.add('sure'); setTimeout(() => drop.classList.remove('sure'), 3000); return; }
-          try { await fetch('api/history/delete?id=' + encodeURIComponent(r.id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
-          if (replay && replay.about.id === r.id) leaveReplay();
-          loadHistory();
-        };
-        row.appendChild(drop);
-      }
       box.appendChild(row);
     }
   }
 
-  async function startReplay(about, review) {
-    if (historyBusy) return;
-    // (the raid being played already: only looked into)
-    if (review && replay && replay.about.id === about.id) { rvOpen('overview'); return; }
+  // A recording's text without the game's rich text that some mods put in item names ("<color=#ff8000>M4A1</color>"),
+  // as JSON has it ("<" may be written <): the server and the game's plugin leave it out now, but a raid recorded
+  // before kept it. Only the tags the game knows go (a name can hold a "<" of its own).
+  const RICH_TAGS = new RegExp('(?:<|\\\\u003[cC])/?(?:(?:b|i|u|s|size|colou?r|alpha|mark|sup|sub|font|material|noparse|sprite|nobr|lowercase|uppercase|smallcaps|style|link|cspace|mspace|voffset|indent|line-height|pos|rotate|margin|gradient|width)'
+    + '(?:\\s*=\\s*(?:\\\\"[^"<>\\\\]*\\\\"|\'[^\'"<>\\\\]*\'|[^<>\\s"\'\\\\]*)|\\s+(?:[^<>\\\\"]|\\\\")*)?|#[0-9a-fA-F]{3,8})(?:>|\\\\u003[eE])', 'gi');
+  const untagged = text => text.indexOf('<') < 0 && !/\\u003[cC]/.test(text) ? text : text.replace(RICH_TAGS, '');
+
+  // A raid recorded, loaded to be looked into on the history page: paused at its start (see hpRoute for what's shown).
+  // True once it's loaded.
+  async function startReplay(about) {
+    if (historyBusy) return false;
+    if (replay && replay.about.id === about.id) return true;
     historyBusy = true;
-    listHistory(T('Loading the raid…'));
+    hpFailed = '';
+    hpShow();
     let text = '';
     try {
       const answer = await fetch('api/history/rec?id=' + encodeURIComponent(about.id));
       if (!answer.ok) throw new Error('gone');
-      text = await answer.text();
-    } catch (e) { historyBusy = false; listHistory(T('That raid couldn\'t be loaded.')); return; }
+      text = untagged(await answer.text());
+    } catch (e) { historyBusy = false; hpFailed = about.id; hpShow(); return false; }
     historyBusy = false;
+    if (replay) leaveReplay();
     const times = [], lines = [], full = [], events = [], loot = [];
+    // (where each of the raid's containers stood, as it loaded: see addMore; an older recording has none)
+    let spots = null, hasGestures = false;
     for (let from = 0; from < text.length;) {
       let end = text.indexOf('\n', from);
       if (end < 0) end = text.length;
@@ -8034,18 +9831,31 @@
       if (tab > from && tab < end) {
         const t = +text.slice(from, tab), line = text.slice(tab + 1, end);
         if (Number.isFinite(t) && line.startsWith('{"t":"th"')) loot.push([t, line]);
+        else if (!spots && line.startsWith('{"t":"pl"')) {
+          try { const d = JSON.parse(line).d; if (d && Array.isArray(d.boxes)) spots = { loc: shownLoc(d.loc), boxes: d.boxes }; } catch (err) { /* without them */ }
+        }
         else if (Number.isFinite(t) && line.startsWith('{"t":"f')) {
           const whole = line.startsWith('{"t":"full"');
+          if (whole && !hasGestures) hasGestures = line.includes('"gestures":1');
           let fine = true;
           if (whole && line.includes('"ev":[')) {
-            try { for (const e of JSON.parse(line).ev || []) if (e && e.d && Number.isFinite(e.n)) { e.rt = t; events.push(e); } } catch (err) { fine = false; }
+            try {
+              const report = JSON.parse(line);
+              for (const e of report.ev || []) if (e && e.d && Number.isFinite(e.n)) {
+                // A gesture may have waited for the next full report. Both clocks include the loading screen here.
+                e.rt = t;
+                if ((e.k === 'bot.sight' || e.k === 'bot.share' || e.k === 'bot.voice' || e.k === 'grenade.blast' || e.k === 'comet.gesture' || e.k === 'comet.activity' || e.k === 'comet.mag' || e.k === 'orbit.main' || e.k === 'loot' || e.k === 'drop') && Number.isFinite(e.t) && Number.isFinite(report.clk))
+                  e.performedAt = Math.max(0, t - Math.max(0, report.clk - e.t));
+                events.push(e);
+              }
+            } catch (err) { fine = false; }
           }
           if (fine && !(whole && line.includes('"raid":false'))) { times.push(t); lines.push(line); full.push(whole); }
         }
       }
       from = end + 1;
     }
-    if (!full.includes(true)) { listHistory(T('That raid couldn\'t be loaded.')); return; }
+    if (!full.includes(true)) { hpFailed = about.id; hpShow(); return false; }
     // The wait before the raid began (loaded, nobody moving yet) is left out: the replay starts as the raid does.
     // What happened in it (switches as they stood) is kept, as of the start.
     const lead = Number.isFinite(about.lead) ? about.lead : leadOf(times, lines, full);
@@ -8062,39 +9872,40 @@
     }
     // (a replay's clock is the recording's own: what the kill feed and the lists say goes by it)
     for (const e of events) e.t = e.rt;
-    const r = replay = { about, times, lines, full, events, total: Math.max(1, times[times.length - 1]), at: 0, playing: true, speed: 1, next: 0, scan: null, names: null, loot, lootAt: -2 };
-    raidWin.hidden = true;
+    const mainTimes = new Map(), firstHunts = new Map();
+    for (const e of events) {
+      if (e.k !== 'orbit.main' || mainTimes.has(e.n)) continue;
+      const t = e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead);
+      mainTimes.set(e.n, t);
+      // Older ORBIT recordings only say that a hunt has started. Keep the first observation
+      // of each hunt as an estimate, independent of playback direction or later snapshots.
+      for (const squad of list(e.d.s)) for (const goal of list(squad.MainObjectives)) {
+        if (goal?.Type !== 'Kills' || goal.KillAmbush || !(goal.KillsRoamStartedAt > 0) || goal.Completed) continue;
+        const key = huntKey(squad, goal);
+        if (!firstHunts.has(key)) firstHunts.set(key, t);
+      }
+    }
+    whyOf.clear();
+    const r = replay = { about, lead, times, lines, full, events, total: Math.max(1, times[times.length - 1]), at: 0, playing: false, speed: REPLAY_SPEEDS.includes(prefs.hpSpeed) ? prefs.hpSpeed : 1,
+      next: 0, mainTimes, firstHunts, sightings: indexSightings(events, lead), signals: indexMapSignals(events, lead), hasGestures, gestures: indexGestures(events, lead, hasGestures), activities: indexActivities(events, lead), scan: null, names: null, loot, lootAt: '', lootBaseAt: -2, lootBase: null, picks: null, spots };
     forgetSquads();
     blastMarks = [];
     // what the things picked up are worth: asked of the server (a recording doesn't hold prices)
     const asked = [...new Set(events.filter(e => (e.k === 'loot' || e.k === 'drop') && e.d.tpl).map(e => e.d.tpl))];
     if (asked.length) {
       fetch('api/history/names', { method: 'POST', body: JSON.stringify(asked) }).then(a => a.json())
-        .then(j => { if (replay === r && j) { r.names = j; squadPanePrint = ''; showSquadPane(); rvShow(); dirty = true; } }).catch(() => {});
+        .then(j => { if (replay === r && j) { r.names = j; squadPanePrint = ''; showSquadPane(); hpPrint = ''; hpShow(); dirty = true; } }).catch(() => {});
     }
     forget();
     sid = REPLAY_SID;
     seekReplay(0);
     backToRaid();
-    // the kills along the bar: the player's own, and where they died
-    const ticks = $('replayTicks');
-    ticks.textContent = '';
-    for (const e of events) {
-      if (e.k !== 'kill') continue;
-      const tick = document.createElement('i');
-      tick.style.left = (100 * e.rt / replay.total) + '%';
-      tick.className = e.d.vk === 'Main Player' ? 'died' : e.d.kk === 'Main Player' ? 'mine' : '';
-      ticks.appendChild(tick);
-    }
-    $('replaySpeed').value = '1';
-    $('replayBar').hidden = false;
+    // the kills along the bar (their fights once the scan is done: see buildTicks)
+    buildTicks(r);
     document.body.classList.add('replaying');
-    rnShow();
     showReplay();
-    listHistory();
     showStatus();
-    if (phone.matches) togglePanel(false);
-    if (review) rvOpen('overview'); else histWin.hidden = true;
+    return true;
   }
   // How long a recording that doesn't say (an older one) waited before anybody moved: when the first of them is
   // 2 m from where it stood. Nothing, when nobody has moved in its first three minutes.
@@ -8143,42 +9954,135 @@
     ghostMarks = [];
     lootFloats = [];
     switchNow = new Map();
+    magNow = new Map();
     blastMarks = [];
     orbitMain = orbitField = phobosField = null;
+    huntSnapshot = null; huntsByMember.clear();
+    indexedOrbitMain = null; orbitByMember.clear();
     addEvents(r.events.filter(e => e.rt <= t), false);
     showKills();
     squadPanePrint = '';
     showSquadPane();
     replaySeeking = false;
+    // the pick-ups of the last few seconds before it, as if just seen: rising and fading from where they'd be by now
+    // (so dragging along the timeline shows them too; the latest 30 at most)
+    const now = performance.now();
+    for (const e of r.events.filter(x => (x.k === 'loot' || x.k === 'drop' || x.k === 'door') && x.rt <= t && t - x.rt < FLOAT_MS).slice(-30)) {
+      const before = lootFloats.length;
+      floatLoot(e);
+      if (lootFloats.length > before) lootFloats[lootFloats.length - 1].at = now - (t - e.rt);
+    }
     r.next = last + 1;
+    r.paced = -1;
     r.at = t;
-    r.lootAt = -2;
+    r.lootAt = '';
     replayLoot(r);
     rosterPrint = null;
     listRoster();
     dirty = true;
   }
   // What lay about and what everybody carried at this moment of the replay: the last of it recorded by then (the
-  // first, before any was). A raid recorded before this was kept has none.
+  // first, before any was), less what's been picked up since. The loot is kept about once a minute; every pick-up in
+  // between is an event with the item and where the one picking it up stood, so the nearest such item lying there
+  // (within a few metres), else in the nearest container, leaves the map then and not at the next minute. A raid
+  // recorded before this was kept has none.
+  const TAKEN_REACH = 4;
   function replayLoot(r) {
     let at = r.loot.length ? 0 : -1;
     for (let i = 1; i < r.loot.length && r.loot[i][0] <= r.at; i++) at = i;
-    if (at === r.lootAt) return;
-    r.lootAt = at;
-    try { things = at < 0 ? null : readThings(JSON.parse(r.loot[at][1]).d); } catch (e) { things = null; }
+    const since = at < 0 ? 0 : r.loot[at][0];
+    if (!r.picks) {
+      r.picks = [];
+      const seen = new Set();
+      for (const e of r.events) {
+        if ((e.k !== 'loot' && e.k !== 'drop') || !e.d?.tpl || seen.has(e.n)) continue;
+        seen.add(e.n);
+        r.picks.push({ ...e, t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - r.lead) });
+      }
+      r.picks.sort((a, b) => a.t - b.t || a.n - b.n);
+    }
+    const taken = lastAt(r.picks, r.at) + 1;
+    const key = at + '|' + taken;
+    if (key === r.lootAt) return;
+    const base = at === r.lootBaseAt ? r.lootBase : null;
+    r.lootAt = key;
+    try {
+      if (!base) { r.lootBase = at < 0 ? null : readThings(JSON.parse(r.loot[at][1]).d); r.lootBaseAt = at; }
+      things = r.lootBase ? takenAway(r.lootBase, r.picks.slice(lastAt(r.picks, since) + 1, taken)) : null;
+    } catch (e) { things = null; }
+    addMore();
     bestPrint = rosterPrint = null;
     tipFor = null;
     dirty = true;
+  }
+  // a copy of a loot snapshot less the pick-ups given (see replayLoot)
+  function takenAway(base, picks) {
+    if (!picks.length) return base;
+    const loose = base.loose.slice(), inside = Object.assign({}, base.inside);
+    const boxes = places && places.boxes ? places.boxes : [];
+    const carried = { ...base.carried };
+    let names = base.names;
+    for (const e of picks) {
+      const d = e.d;
+      if (e.p) {
+        const inventory = carried[e.p] || [];
+        if (e.k === 'drop') {
+          // Drops have no source slot. Subtract only when the rows agree on its location.
+          const rows = inventory.filter(i => i[0] === d.tpl);
+          if (rows.length && rows.every(i => i[2] === rows[0][2])) {
+            let count = d.q || 1;
+            carried[e.p] = inventory.flatMap(i => {
+              if (i[0] !== d.tpl || count <= 0) return [i];
+              const used = Math.min(count, i[1]); count -= used;
+              return used === i[1] ? [] : [[i[0], i[1] - used, ...i.slice(2)]];
+            });
+          }
+        } else if (['Backpack', 'Pockets', 'TacticalVest', 'SecuredContainer'].includes(d.in)) {
+          const row = [d.tpl, d.q || 1];
+          if (d.in === 'SecuredContainer') row.push(d.in);
+          carried[e.p] = [...inventory, row];
+          if (!names[d.tpl] && d.i) {
+            if (names === base.names) names = { ...base.names };
+            names[d.tpl] = { n: d.i, s: d.i };
+          }
+        }
+      }
+      if (e.k !== 'loot' || !Array.isArray(d.at)) continue;
+      const [x, y] = e.d.at, tpl = e.d.tpl, far = (px, py) => Math.hypot(px - x, py - y);
+      let best = -1, bestD = TAKEN_REACH;
+      loose.forEach((it, i) => { if (it.tpl === tpl) { const d = far(it.x, it.y); if (d < bestD) { best = i; bestD = d; } } });
+      if (best >= 0) { loose.splice(best, 1); continue; }
+      // (not lying about: out of the nearest container with one in it)
+      let box = null, boxD = TAKEN_REACH;
+      for (const b of boxes) {
+        const items = inside[b.id];
+        if (!items || !items.some(i => i[0] === tpl)) continue;
+        const d = far(b.p[0], b.p[1]);
+        if (d < boxD) { box = b; boxD = d; }
+      }
+      if (box) {
+        const items = inside[box.id].slice(), i = items.findIndex(k => k[0] === tpl);
+        items.splice(i, 1);
+        inside[box.id] = items;
+      }
+    }
+    return Object.assign({}, base, { loose, inside, carried, names });
   }
   // each frame: the reports due by now
   function playReplay(dt) {
     const r = replay;
     if (!r || !r.playing) return;
     r.at += dt * 1000 * r.speed;
-    let fed = -1;
-    while (r.next < r.times.length && r.times[r.next] <= r.at) { fed = r.next; feedReplay(r.next++); }
-    // things glide from one report's place to the next's in the time between them, as fast as the replay goes
-    if (fed > 0) period = Math.min(1000, Math.max(16, (r.times[fed] - r.times[fed - 1]) / r.speed));
+    // things glide from one report's place to the next's in the time between them, as fast as the replay goes. In a
+    // Fika raid recorded from its host, the player's own reports ("own", their place from their own game) come between
+    // the host's: they're left out of the timing, as on the live map, or every bot would glide in half its time
+    for (; r.next < r.times.length && r.times[r.next] <= r.at; r.next++) {
+      const i = r.next;
+      feedReplay(i);
+      if (r.lines[i].indexOf('"own":') >= 0) continue;
+      if (r.paced >= 0 && r.paced < i) period = Math.min(1000, Math.max(16, (r.times[i] - r.times[r.paced]) / r.speed));
+      r.paced = i;
+    }
     if (r.at >= r.total) { r.at = r.total; r.playing = false; }
     replayLoot(r);
     showReplay();
@@ -8188,17 +10092,51 @@
   function showReplay() {
     const r = replay;
     if (!r) return;
+    showActionOverlay(r);
     showBotLine();
-    const said = (r.playing ? 1 : 0) + '|' + Math.floor(r.at / 250) + '|' + (prefs.heat ? 1 : 0) + (prefs.trails === false ? 0 : 1) + (prefs.minimap === false ? 0 : 1);
+    // the playhead and what's been played, every frame (not only as the rest is redone), so the dot moves smoothly
+    const at = (100 * r.at / r.total) + '%';
+    if ($('replayHead').style.left !== at) $('replayFill').style.width = $('replayHead').style.left = at;
+    const said = (r.playing ? 1 : 0) + '|' + Math.floor(r.at / 250) + '|' + r.speed + '|' + (prefs.heat ? 1 : 0) + (prefs.trails === false ? 0 : 1) + (prefs.minimap === false ? 0 : 1)
+      + (prefs.killKeep ? 1 : 0) + (prefs.hpSettings ? 1 : 0) + (prefs.hpNoPeople ? 1 : 0) + (prefs.hpNoEvents ? 1 : 0) + (prefs.shots ? 1 : 0)
+      + (prefs.mapDoing ? 1 : 0) + (prefs.hpNoFacing ? 1 : 0) + (prefs.hpDebug ? '|' + r.next : '');
     if (said === replayShown) return;
     replayShown = said;
     $('replayPlay').textContent = r.playing ? '❚❚' : '▶';
     $('replayPlay').title = r.playing ? T('Pause (Space)') : T('Play (Space)');
-    $('replayClock').textContent = clockText(r.at) + ' / ' + clockText(r.total);
+    $('replayPlay').classList.toggle('on', r.playing);
+    $('replayStop').classList.toggle('on', !r.playing);
+    $('replayClock').textContent = clockText(r.at);
+    $('replayTotal').textContent = clockText(r.total);
     if (!replayDragging) $('replaySeek').value = String(Math.round(1000 * r.at / r.total));
-    $('replayHeat').classList.toggle('on', !!prefs.heat);
+    for (const b of $('replaySpeeds').children) b.classList.toggle('on', +b.dataset.speed === r.speed);
+    $('replayGear').classList.toggle('on', !!prefs.hpSettings);
+    $('replayMore').hidden = !prefs.hpSettings;
     $('replayTrails').classList.toggle('on', prefs.trails !== false);
+    $('replayKeep').classList.toggle('on', !!prefs.killKeep);
+    $('replaySpree').classList.toggle('on', !!prefs.lootSprees);
     $('replayMini').classList.toggle('on', prefs.minimap !== false);
+    $('replayPeople').classList.toggle('on', !prefs.hpNoPeople);
+    $('replayEvents').classList.toggle('on', !prefs.hpNoEvents);
+    $('replayShots').classList.toggle('on', !!prefs.shots);
+    $('replayGestures').classList.toggle('on', prefs.hpGestures !== false);
+    $('replayGestures').setAttribute('aria-pressed', String(prefs.hpGestures !== false));
+    $('replayOverlayToggle').setAttribute('aria-pressed', String(!!prefs.hpActions));
+    $('replayOverlayToggle').classList.toggle('on', !!prefs.hpActions);
+    $('replayDoing').classList.toggle('on', !!prefs.mapDoing);
+    $('replayFacing').classList.toggle('on', !prefs.hpNoFacing);
+    for (const b of $('replayModes').children) b.classList.toggle('on', b.dataset.mode === replayMode());
+    $('replayTicks').hidden = $('replayFights').hidden = !!prefs.hpNoEvents;
+    $('replayColorPick').value = KINDS['Main Player'].col;
+    $('replayColorBack').disabled = !prefs.cols['Main Player'];
+    // Debug: how far through, how fast, and which report of the recording is shown
+    $('replayDebug').hidden = !prefs.hpDebug;
+    if (prefs.hpDebug) $('replayDebug').textContent = Math.round(100 * r.at / r.total) + '% · ' + r.speed + '× · ' + T('report {n} of {all}', { n: Math.min(r.next, r.times.length), all: r.times.length })
+      + ' · ' + Math.round(r.at) + ' ms · ' + Math.round(period) + ' ms ' + T('between reports');
+    // (the map's top bar has the Positions | Heat map switch, as Raid Review has it over its map)
+    for (const b of $('hpView').children) b.classList.toggle('on', (b.dataset.v === 'heat') === !!prefs.heat);
+    // the panel beside the map that follows the moment shown, every second or so while it plays
+    if (!r.playing || performance.now() - hpSideAt > 1000) hpSideShow();
   }
   // The bot pressed (followed) in a replay: what it was doing over the raid, as a line of colours over the bar, a
   // colour for each mod that decided for it. Pointing at a stretch says what; pressing goes there.
@@ -8210,9 +10148,8 @@
     botLinePrint = print;
     box.hidden = !track;
     if (!track) return;
-    $('replayBotName').textContent = track.name || ONE[track.c] || track.c;
-    $('replayBotName').style.color = (KINDS[track.c] || OTHER).col;
     const strip = $('replayBotStrip'), end = track.t[track.t.length - 1];
+    strip.setAttribute('aria-label', track.name || ONE[track.c] || track.c);
     strip.textContent = '';
     track.act.forEach((a, i) => {
       const until = i + 1 < track.act.length ? track.act[i + 1].t : end, part = document.createElement('i');
@@ -8233,38 +10170,67 @@
   function leaveReplay() {
     if (!replay) return;
     replay = null;
+    $('actionDock').hidden = true;
+    actionFrame = null;
+    // (its containers back where places.json has them)
+    addMore();
     replayShown = '';
+    hpPrint = '';
     showBotLine();
     lootFloats = [];
     forget();
     sid = '';
     $('replayBar').hidden = true;
-    raidWin.hidden = true;
-    rnShow();
     forgetSquads();
     blastMarks = [];
     document.body.classList.remove('replaying');
-    listHistory();
     showStatus();
     dirty = true;
   }
+  // how fast it plays: a button each, as Raid Review has them (with half speed as well)
   for (const speed of REPLAY_SPEEDS) {
-    const o = document.createElement('option');
-    o.value = String(speed);
-    o.textContent = (speed === 0.5 ? '½' : speed) + '×';
-    $('replaySpeed').appendChild(o);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.speed = String(speed);
+    b.textContent = (speed === 0.5 ? '½' : speed) + '×';
+    b.onclick = () => { if (!replay) return; replay.speed = speed; prefs.hpSpeed = speed; save(); showReplay(); };
+    $('replaySpeeds').appendChild(b);
   }
-  $('replaySpeed').value = '1';
-  $('replaySpeed').onchange = e => { if (replay) replay.speed = +e.target.value || 1; };
   $('replayPlay').onclick = () => {
     if (!replay) return;
     if (!replay.playing && replay.at >= replay.total) seekReplay(0);
     replay.playing = !replay.playing;
     showReplay();
   };
-  $('replaySeek').oninput = e => { replayDragging = true; seekReplay(replay ? replay.total * (+e.target.value) / 1000 : 0); replayShown = ''; showReplay(); };
+  // stop: paused, back at the start
+  // The replay's mode, along its bar: Performance (Performance mode: drawn at most 15 times a second), Normal, or
+  // Debug (prefs.hpDebug: the line under the timeline, and anything a mod's debugging draws checks it)
+  const replayMode = () => prefs.hpDebug ? 'debug' : prefs.lowPower ? 'perf' : 'normal';
+  for (const b of $('replayModes').children) {
+    b.onclick = () => {
+      prefs.lowPower = b.dataset.mode === 'perf';
+      prefs.hpDebug = b.dataset.mode === 'debug';
+      $('optLowPower').checked = prefs.lowPower;
+      if (prefs.hpDebug) { prefs.hpTab = 'bots'; prefs.hpSideOff = false; }
+      save(); hpShow(); hpSideShow(); replayShown = ''; showReplay(); tipFor = null; dirty = true;
+    };
+  }
+  $('replayStop').onclick = () => { if (!replay) return; replay.playing = false; seekReplay(0); replayShown = ''; showReplay(); };
+  $('replayGear').onclick = () => { prefs.hpSettings = !prefs.hpSettings; save(); replayShown = ''; showReplay(); };
+  $('replayKeep').onclick = () => { prefs.killKeep = !prefs.killKeep; $('optKillKeep').checked = prefs.killKeep; save(); replayShown = ''; showReplay(); dirty = true; };
+  $('replaySpree').onclick = () => { prefs.lootSprees = !prefs.lootSprees; $('replaySpree').classList.toggle('on', prefs.lootSprees); save(); if (replay && replay.scan && replay.scan.done) buildSprees(replay); };
+  // the cog's other switches: each flips one setting of the replay's map
+  for (const [id, flip] of [['replayPeople', () => { prefs.hpNoPeople = !prefs.hpNoPeople; }], ['replayEvents', () => { prefs.hpNoEvents = !prefs.hpNoEvents; }],
+    ['replayGestures', () => { prefs.hpGestures = prefs.hpGestures === false; }],
+    ['replayOverlayToggle', () => { prefs.hpActions = !prefs.hpActions; actionFrame = null; }],
+    ['replayShots', () => { prefs.shots = !prefs.shots; }], ['replayDoing', () => { prefs.mapDoing = !prefs.mapDoing; }],
+    ['replayFacing', () => { prefs.hpNoFacing = !prefs.hpNoFacing; }]]) {
+    $(id).onclick = () => { flip(); save(); replayShown = ''; showReplay(); tipFor = null; dirty = true; };
+  }
+  // (only once picked: Firefox on Windows says black as its colour window opens, see the Colours settings)
+  $('replayColorPick').onchange = e => { setCol('Main Player', hex6(e.target.value)); replayShown = ''; showReplay(); };
+  $('replayColorBack').onclick = () => { setCol('Main Player', null); replayShown = ''; showReplay(); };  $('replaySeek').oninput = e => { replayDragging = true; seekReplay(replay ? replay.total * (+e.target.value) / 1000 : 0); replayShown = ''; showReplay(); };
   $('replaySeek').onchange = () => { replayDragging = false; };
-  $('replayHeat').onclick = () => { prefs.heat = !prefs.heat; save(); replayShown = ''; showReplay(); dirty = true; };
   $('historyRefresh').onclick = loadHistory;
 
   // One pass over a replay's full reports, a few at a time so the page stays quick: where everybody was (the heat
@@ -8277,13 +10243,22 @@
   const groupOf = kind => { const i = GROUPS.findIndex(g => g[1] && g[1].includes(kind)); return i < 0 ? GROUPS.length - 1 : i; };
   function scanReplay(r) {
     if (r.scan) return r.scan;
-    const s = r.scan = { i: 0, done: false, heat: new Map(), tracks: new Map(), ts: [], alive: GROUPS.map(() => []), botsAlive: [], peak: 0, mods: null, blasts: [], print: '', picture: null };
+    // shotLog: every shot as [when, whose marker, whom it hit (null: nobody, or a plugin too old to say), from east,
+    // north, to east, north], in order (the fight before each kill: see fightsOf). drops: each
+    // airdrop by its marker, when and where it was first seen down
+    const s = r.scan = { i: 0, done: false, heat: new Map(), tracks: new Map(), ts: [], alive: GROUPS.map(() => []), botsAlive: [], peak: 0, mods: null, blasts: [], print: '', picture: null,
+      shotLog: [], drops: new Map(), sentBy: new Set(), myHp: [], myE: [], myW: [], myKnown: false, myUpkeep: false };
     // every shot, by whose it was; a sixth number in one says it hit somebody (a newer plugin's)
     const whereNow = id => { const tr = s.tracks.get(id); return tr && tr.x.length ? [tr.x[tr.x.length - 1], tr.y[tr.y.length - 1]] : null; };
     const shotsOf = (rows, t) => {
-      for (const b of blastsOf(rows, whereNow)) s.blasts.push({ t, x: b.x, y: b.y, who: b.who });
+      for (const b of blastsOf(rows, whereNow)) {
+        const from = whereNow(b.who), inferred = { t, x: b.x, y: b.y, who: b.who, pid: s.tracks.get(b.who)?.pid, fx: from?.[0], fy: from?.[1] };
+        const candidates = recentSignals(r.signals.blasts, t + 600, 1201);
+        if (!candidates.some(mark => sameBurst(mark, inferred))) s.blasts.push(inferred);
+      }
       for (const row of rows || []) {
         if (!Array.isArray(row) || row.length < 5) continue;
+        s.shotLog.push([t, row[0], row.length >= 6 ? row[5] : null, row[1], row[2], row[3], row[4]]);
         const track = s.tracks.get(row[0]);
         if (track) track.shots++;
         if (row.length >= 6) { s.hitsKnown = true; if (track) track.hits++; }
@@ -8300,16 +10275,22 @@
             shotsOf(d.sh, t);
             if (Array.isArray(d.brains)) s.mods = d.brains;
             if (Array.isArray(d.has) && d.has.length) s.has = d.has;
-            let bots = 0;
+            let bots = 0, mine = null;
             for (const m of d.markers || []) {
+              if (m.c === 'Main Player') mine = m;
+              if (m.c === 'Airdrop' && Array.isArray(m.p) && !s.drops.has(m.id)) s.drops.set(m.id, { t, x: m.p[0], y: m.p[1], name: m.t ? latin(m.t) : '' });
               if (!m.dyn || !Array.isArray(m.p) || m.c === 'BTR' || m.c === 'Airdrop') continue;
               let spots = s.heat.get(m.c);
               if (!spots) s.heat.set(m.c, spots = []);
               spots.push(m.p[0], m.p[1], m.p[2] || 0);
               let track = s.tracks.get(m.id);
-              if (!track) s.tracks.set(m.id, track = { c: m.c, name: '', pid: '', shots: 0, hits: 0, t: [], x: [], y: [], act: [], beh: [], first: t, last: t, lv: 0, sd: '', g: '', df: '', ps: '', downs: 0, dn: false });
+              if (!track) s.tracks.set(m.id, track = { c: m.c, name: '', pid: '', shots: 0, hits: 0, hurt: [], t: [], x: [], y: [], z: [], act: [], beh: [], first: t, last: t, lv: 0, sd: '', g: '', df: '', ps: '', downs: 0, dn: false });
               track.c = m.c;
-              track.t.push(t); track.x.push(m.p[0]); track.y.push(m.p[1]);
+              // (each time its health went down: see fightsOf)
+              if (Array.isArray(m.hp)) { if (track.hp0 !== undefined && m.hp[0] < track.hp0 - 0.5) track.hurt.push(t); track.hp0 = m.hp[0]; }
+              track.t.push(t); track.x.push(m.p[0]); track.y.push(m.p[1]); track.z.push(m.p[2] || 0);
+              // (which mods sent bots anywhere: QuestingBots has a fold of its own beside the map)
+              if (m.os) s.sentBy.add(m.os);
               if (m.t) track.name = latin(m.t);
               if (!track.pid) track.pid = m.pid || m.u || (m.c === 'Main Player' ? r.about.sid || '' : '');
               // who they are, and what a bot was doing, each time that changed (see the Raid window)
@@ -8319,6 +10300,7 @@
               if (m.g || m.bg) track.g = m.g || 'b' + m.bg;
               if (m.df) track.df = m.df;
               if (m.ps) track.ps = m.ps;
+              if (m.ch) track.ch = m.chd || track.ch || '-';
               if (m.dn && !track.dn) track.downs++;
               track.dn = !!m.dn;
               if (!PEOPLE.includes(m.c)) {
@@ -8332,6 +10314,11 @@
               counts[groupOf(m.c)]++;
             }
             s.ts.push(t);
+            // the player's health (as a share of whole) and energy and water, each report (the last known where a
+            // report hasn't them)
+            const last = list => list.length ? list[list.length - 1] : 0;
+            if (mine && Array.isArray(mine.hp) && mine.hp[1] > 0) { s.myKnown = true; s.myHp.push(Math.round(100 * mine.hp[0] / mine.hp[1])); } else s.myHp.push(last(s.myHp) || 100);
+            if (mine && Array.isArray(mine.eh)) { s.myUpkeep = true; s.myE.push(mine.eh[0]); s.myW.push(mine.eh[1]); } else { s.myE.push(last(s.myE)); s.myW.push(last(s.myW)); }
             s.botsAlive.push(bots);
             if (bots > s.peak) s.peak = bots;
             counts.forEach((n, g) => s.alive[g].push(n));
@@ -8344,115 +10331,508 @@
       s.done = s.i >= r.lines.length;
       dirty = true;
       if (!s.done) setTimeout(more, 0);
-      else rvShow();
+      else {
+        const tracksByPid = new Map();
+        for (const track of s.tracks.values()) if (track.pid) tracksByPid.set(track.pid, track);
+        for (const b of r.signals.blasts) {
+          const tr = tracksByPid.get(b.pid);
+          if (tr) {
+            let at = tr.t.length - 1;
+            while (at >= 0 && tr.t[at] > b.t) at--;
+            if (at >= 0) { b.fx = tr.x[at]; b.fy = tr.y[at]; }
+          }
+          s.blasts.push(b);
+        }
+        s.blasts.sort((a, b) => a.t - b.t);
+        buildTicks(r); hpPrint = ''; hpShow(); hpSideShow();
+      }
     };
     more();
     return s;
   }
 
-  // The heat map, as Raid Review draws its own: every place somebody was is a soft blob, the blobs add up, and how
-  // much has added up is coloured from blue (a little) through green and yellow to red (a lot). The blobs are a
-  // fixed size on the screen, so it reads the same zoomed in or out. For the kinds of people that are switched on;
-  // the map under it is dimmed. Drawn at half size and kept until the view or the kinds change.
-  const HEAT_CELL = 2, HEAT_R = 9, HEAT_Q = 0.5;
-  let heatStamp = null, heatLut = null;
-  function heatTools() {
-    if (heatStamp) return;
-    const R = HEAT_R * 2;
-    heatStamp = document.createElement('canvas');
-    heatStamp.width = heatStamp.height = R * 2;
-    const g = heatStamp.getContext('2d'), fade = g.createRadialGradient(R, R, HEAT_R * 0.35, R, R, R);
-    fade.addColorStop(0, 'rgba(0,0,0,1)');
-    fade.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = fade;
-    g.fillRect(0, 0, R * 2, R * 2);
+  // The fight each kill ended (worked out once the scan is done): between the killer and the one killed only, back
+  // from the kill for as long as those two kept at each other, with no gap of more than FIGHT_GAP:
+  //  - a shot by one of them that hit the other, or went the other's way (passing a few metres from where the other
+  //    was then). The game only says the shots fired near the player, so far off there are none; then
+  //  - the shots the killer fired, the same way; and with none of those either
+  //  - what the killer was doing (as the Behaviour tab has it): the run of fighting it was in at the kill, a break of
+  //    under 4 s in it not ending it.
+  // What the one killed was doing, and whoever else it fought or was hurt by, never counts: a bot that watched a
+  // fight for a minute and then took the kill fought for seconds. At most FIGHT_MOST back. A kill with none of these
+  // before it (a one-tap, a grenade, a fall) has no fight: tap.
+  // r.fights: kill event -> { a: when to play it from, from: when the fight began (the kill, for a tap), b: the kill,
+  // tap, v: the marker of the one killed, k: the killer's }
+  const FIGHT_GAP = 15000, FIGHT_MOST = 120000, FIGHT_TAP = 1500;
+  const FIGHTING = new Set(['combat', 'cover', 'grenade', 'flee', 'cometPush', 'cometHold', 'cometCrossfire', 'cometCover', 'cometPatch']);
+  // a shot that went someone's way: it passed within a few metres of where they were when it was fired (further off
+  // the further it had gone), in front of the gun and not far past where it stopped
+  function shotTowards(row, track) {
+    if (!track || row.length < 7 || !track.t.length) return false;
+    const t = row[0];
+    let k = -1;
+    for (let lo = 0, hi = track.t.length - 1; lo <= hi;) { const mid = (lo + hi) >> 1; if (track.t[mid] <= t) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (k < 0 || t - track.t[k] > 5000) return false;
+    const dx = row[5] - row[3], dy = row[6] - row[4], len = Math.hypot(dx, dy);
+    if (len < 0.5) return false;
+    const px = track.x[k] - row[3], py = track.y[k] - row[4], along = (px * dx + py * dy) / len;
+    if (along < 0 || along > len + 15) return false;
+    return Math.abs(px * dy - py * dx) / len <= 3 + along * 0.05;
+  }
+  function fightsOf(r) {
+    if (r.fights) return r.fights;
+    const s = r.scan;
+    if (!s || !s.done) return null;
+    const idOf = new Map();
+    for (const [id, t] of s.tracks) if (t.pid) idOf.set(t.pid, id);
+    const log = s.shotLog;
+    r.fights = new Map();
+    for (const e of r.events) {
+      if (e.k !== 'kill') continue;
+      const killer = e.d.k ? idOf.get(e.d.k) : undefined, victim = idOf.get(e.p), most = e.rt - FIGHT_MOST;
+      let start = e.rt;
+      // the shots (the last by the kill, a little after it for the one that did it), back from the kill while each
+      // one counts comes within FIGHT_GAP of the one after it
+      let last = -1;
+      for (let lo = 0, hi = log.length - 1; lo <= hi;) { const mid = (lo + hi) >> 1; if (log[mid][0] <= e.rt + 500) { last = mid; lo = mid + 1; } else hi = mid - 1; }
+      const chain = counts => {
+        let from = e.rt;
+        for (let i = last, at = e.rt; i >= 0; i--) {
+          const t = log[i][0];
+          if (at - t > FIGHT_GAP || t < most) break;
+          if (counts(log[i])) { at = t; from = t; }
+        }
+        return from;
+      };
+      if (killer !== undefined && victim !== undefined) {
+        const other = by => by === killer ? victim : by === victim ? killer : undefined;
+        start = chain(row => { const at = other(row[1]); return at !== undefined && (row[2] === at || shotTowards(row, s.tracks.get(at))); });
+      }
+      if (start === e.rt && killer !== undefined) start = chain(row => row[1] === killer);
+      if (start === e.rt && killer !== undefined) {
+        // fighting, as the killer was at the kill
+        const beh = (s.tracks.get(killer) || {}).beh || [];
+        let k = beh.length - 1;
+        while (k >= 0 && beh[k].t > e.rt) k--;
+        if (k >= 0 && FIGHTING.has(beh[k].k)) {
+          let from = beh[k].t;
+          for (let j = k - 1; j >= 0 && from > most; j--) {
+            if (FIGHTING.has(beh[j].k)) from = beh[j].t;
+            else if (beh[j + 1].t - beh[j].t > 4000) break;
+          }
+          start = Math.max(from, most);
+        }
+      }
+      const tap = start > e.rt - FIGHT_TAP;
+      // (far from the player ORBIT runs the bots, and settles a fight between them at once: no shots, nobody hurt
+      // before it. Said so, rather than passed off as a one-shot kill.)
+      const orbit = tap && !PEOPLE.includes(e.d.kk) && killer !== undefined && [killer].some(id => {
+        const act = (s.tracks.get(id) || {}).act || [];
+        let k = act.length - 1;
+        while (k >= 0 && act[k].t > e.rt) k--;
+        return k >= 0 && act[k].by === 'ORBIT';
+      });
+      r.fights.set(e, { a: tap ? Math.max(0, e.rt - 4000) : Math.max(0, start - 1000), from: tap ? e.rt : start, b: e.rt, tap, orbit, v: idOf.get(e.p), k: e.d.k ? idOf.get(e.d.k) : undefined });
+    }
+    return r.fights;
+  }
+  // The pins of the kills along the replay's timeline (see buildTicks)
+  const SKULL_PIC = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1.3C4.3 1.3 1.8 3.8 1.8 7c0 1.9.9 3.4 2.3 4.2v1.9c0 .6.4 1 1 1h.9v-1.5h1.3v1.5h1.4v-1.5h1.3v1.5h.9c.6 0 1-.4 1-1v-1.9c1.4-.8 2.3-2.3 2.3-4.2 0-3.2-2.5-5.7-6.2-5.7ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.4l1 1.7H7Z"/></svg>';
+  const BURST_PIC = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="' + Array.from({ length: 16 }, (_, i) => {
+    const a = Math.PI * i / 8, far = i % 2 ? 3.2 : 7;
+    return (i ? 'L' : 'M') + (8 + far * Math.sin(a)).toFixed(2) + ' ' + (8 - far * Math.cos(a)).toFixed(2);
+  }).join('') + 'Z"/></svg>';
+  const killerSort = kind => PEOPLE.includes(kind) ? T('Player') : kind === 'Enemy Player' ? 'PMC' : ONE[kind] || kind || '';
+  function buildTicks(r) {
+    const skulls = $('replayTicks'), bands = $('replayFights'), grid = $('replayGrid'), fights = fightsOf(r);
+    skulls.textContent = '';
+    bands.textContent = '';
+    grid.textContent = '';
+    // a faint line each minute (or each two, five, ten: so their times are 44 px apart or more), so where a moment is
+    // can be told at a glance
+    const across = $('replayTrack').clientWidth || 900, step = [60000, 120000, 300000, 600000].find(t => across * t / r.total >= 44) || 600000;
+    for (let t = step; t < r.total; t += step) {
+      const line = mk('i');
+      line.style.left = (100 * t / r.total) + '%';
+      line.dataset.t = clockText(t);
+      grid.appendChild(line);
+    }
+    // The kills, as Raid Review marks them: a skull on the bar's top edge at each (kills too close to tell apart at
+    // this width share one, with how many), a thin line straight down the bar at each kill's moment, and behind it,
+    // faint, the fight it ended, from its first moment (see fightsOf: none for a kill with no fight before it). One
+    // colour, red: the player's own kills ringed in gold, the player's death a black skull, a gas death an orange burst.
+    // Pointed at, a skull or a fight says who killed whom and how long the fight lasted; pressed, the fight plays from
+    // its start, following the killer. (The bar made narrower or wider: worked out again, see below.)
+    const kills = r.events.filter(e => e.k === 'kill').sort((x, y) => x.rt - y.rt), wide = $('replayTrack').clientWidth || 900;
+    ticksWide = wide;
+    $('replayTip').hidden = true;
+    const pct = t => (100 * t / r.total) + '%', px = t => wide * t / r.total;
+    const fightOf = e => fights ? fights.get(e) : null;
+    const playFrom = e => { const f = fightOf(e); return f ? f.a : Math.max(0, e.rt - 4000); };
+    const killerOf = e => { const f = fightOf(e); return f ? (f.k !== undefined ? f.k : f.v) : undefined; };
+    const hide = () => { $('replayTip').hidden = true; };
+    const press = e => ev => { ev.stopPropagation(); hide(); viewKill(e, playFrom(e), killerOf(e)); };
+    const byLength = kills.slice().sort((x, y) => {
+      const fx = fightOf(x), fy = fightOf(y);
+      return (fy && !fy.tap ? y.rt - fy.from : 0) - (fx && !fx.tap ? x.rt - fx.from : 0);
+    });
+    for (const e of byLength) {
+      const f = fightOf(e);
+      if (f && !f.tap) {
+        const band = mk('i', 'fightBand');
+        band.style.left = pct(f.from);
+        band.style.width = pct(e.rt - f.from);
+        band.onmouseenter = () => killCard(band, r, [e], f.from, e.rt);
+        band.onmouseleave = hide;
+        // pressed: of the fights there (they can overlap), the one that began first, from its start
+        band.onclick = ev => {
+          const t = r.total * (ev.clientX - $('replayTrack').getBoundingClientRect().left) / wide;
+          let first = e, firstFrom = f.from;
+          for (const k of kills) { const g = fightOf(k); if (g && !g.tap && g.from <= t && k.rt >= t && g.from < firstFrom) { first = k; firstFrom = g.from; } }
+          press(first)(ev);
+        };
+        bands.appendChild(band);
+      }
+    }
+    for (const e of kills) {
+      const line = mk('b', PEOPLE.includes(e.d.kk) ? 'mine' : PEOPLE.includes(e.d.vk) ? 'died' : '');
+      line.style.left = pct(e.rt);
+      bands.appendChild(line);
+    }
+    // A skull for each kill, over its own line, all on the bar's top edge: near ones overlap, as Raid Review's do; one
+    // right over another (under NUDGE px apart) is nudged along so both show, its line staying at its kill.
+    const NUDGE = 9;
+    let lastX = -1e9, lastAt = -1e9;
+    for (const e of kills) {
+      const x = px(e.rt);
+      const at = x - lastX < NUDGE ? lastAt + NUDGE : x;
+      lastX = x;
+      lastAt = at;
+      const mine = PEOPLE.includes(e.d.kk), died = PEOPLE.includes(e.d.vk), gas = !!e.d.gas;
+      const skull = mk('b', 'skull' + (mine ? ' mine' : '') + (died ? ' died' : '') + (gas ? ' gas' : ''));
+      skull.innerHTML = gas ? BURST_PIC : SKULL_PIC;
+      skull.style.left = (100 * at / wide) + '%';
+      skull.onmouseenter = () => killCard(skull, r, [e]);
+      skull.onmouseleave = hide;
+      skull.onclick = press(e);
+      skulls.appendChild(skull);
+    }
+    buildSprees(r);
+  }
+  // Loot sprees: somebody picking up SPREE_MOST things or more with no gap of over SPREE_GAP between them (a bot
+  // clearing a marked room, a player going through a stash). A mark along the bar's foot over each, green for the
+  // player's own; pointed at, who and how much; pressed, the map goes there following them. Replay cog > Loot sprees.
+  const SPREE_GAP = 45000, SPREE_MOST = 5;
+  function spreesOf(r) {
+    if (r.sprees) return r.sprees;
+    const by = new Map();
+    for (const e of r.events) {
+      if (e.k !== 'loot' || !e.d) continue;
+      const key = e.p !== undefined ? e.p : e.nm;
+      if (key === undefined) continue;
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(e);
+    }
+    r.sprees = [];
+    for (const list of by.values()) {
+      list.sort((x, y) => x.rt - y.rt);
+      let run = [];
+      const close = () => { if (run.length >= SPREE_MOST) r.sprees.push(run); run = []; };
+      for (const e of list) {
+        if (run.length && e.rt - run[run.length - 1].rt > SPREE_GAP) close();
+        run.push(e);
+      }
+      close();
+    }
+    return r.sprees;
+  }
+  function buildSprees(r) {
+    const lane = $('replaySprees');
+    lane.textContent = '';
+    lane.hidden = !prefs.lootSprees;
+    if (!prefs.lootSprees) return;
+    // (the player's own sprees green)
+    const mainKey = (raidPeople(r).find(p => p.kind === 'Main Player') || {}).key;
+    // the marker a spree's picker is (its loot says their profile), to follow them; none known: the place instead
+    const trackOf = pid => { if (pid !== undefined && r.scan && r.scan.tracks) for (const [id, t] of r.scan.tracks) if (t.pid === pid) return id; return null; };
+    // Sprees at the same time (two bots clearing rooms at once) one over another, a row each, so none hides another:
+    // each in the lowest row that's free by then (marks are 5 px at the least, and a little apart). Three rows at most.
+    const ROWS = 3, wide = $('replayTrack').clientWidth || 900, least = r.total * 9 / wide, rowEnds = [];
+    const runs = spreesOf(r).slice().sort((x, y) => x[0].rt - y[0].rt);
+    let rows = 1;
+    for (const run of runs) {
+      const first = run[0], last = run[run.length - 1], end = Math.max(last.rt, first.rt + least);
+      let row = rowEnds.findIndex(e => e <= first.rt);
+      if (row < 0) row = rowEnds.length < ROWS ? rowEnds.length : rowEnds.indexOf(Math.min(...rowEnds));
+      rowEnds[row] = end;
+      rows = Math.max(rows, row + 1);
+      const who = first.nm ? latin(first.nm) : T('Somebody');
+      const worth = run.reduce((sum, e) => sum + (Number.isFinite(lootWorth(e.d)) ? lootWorth(e.d) : 0), 0);
+      const mark = mk('i', mainKey !== undefined && first.p === mainKey ? 'mine' : '');
+      mark.style.left = (100 * first.rt / r.total) + '%';
+      mark.style.width = (100 * Math.max(0, last.rt - first.rt) / r.total) + '%';
+      mark.style.bottom = (1 + row * 9) + 'px';
+      mark.title = T('{who} picked up {n} things in {t}', { who, n: run.length, t: clockText(last.rt - first.rt) }) + (worth > 0 ? ' · ' + roubles(worth) : '')
+        + ' · ' + clockText(first.rt);
+      mark.onclick = ev => { ev.stopPropagation(); rvGo(first.rt, first.d.at, trackOf(first.p)); };
+      lane.appendChild(mark);
+    }
+    // the lane as tall as its rows, and what sits over it moved up to match
+    $('replayTrack').style.setProperty('--spree-h', (1 + rows * 9) + 'px');
+  }
+  let ticksWide = 0;
+  if (window.ResizeObserver) new ResizeObserver(() => {
+    const w = $('replayTrack').clientWidth;
+    if (w && replay && replay.scan && replay.scan.done && Math.abs(w - ticksWide) > 4) buildTicks(replay);
+  }).observe($('replayTrack'));
+  // the card over a pin: for each kill on it, when, who killed whom (and what each was), with what; and that pressing
+  // it plays the fight (the first one's, the player's own if one's there), following the killer
+  // (start: where the fight of several kills begins, played from there)
+  function killCard(skull, r, group, start, end) {
+    const tip = $('replayTip'), fights = fightsOf(r), mine = group.find(e => PEOPLE.includes(e.d.kk)) || group[0];
+    tip.textContent = '';
+    for (const e of group) killLines(tip, e);
+    // what a press does: the fight, from its start, following whoever killed
+    const f = fights ? fights.get(mine) : null, first = start !== undefined ? start : f && !f.tap ? f.from : null;
+    const from = first !== null ? first : null, who = mine.d.kn ? latin(mine.d.kn) : '';
+    // how long it lasted (a one-tap: no fight)
+    const last = (end !== undefined ? end : mine.rt) - (from !== null ? from : mine.rt);
+    tip.appendChild(mk('div', 'kcHow', last >= FIGHT_TAP ? T('The fight lasted {t}', { t: clockText(last) })
+      : f && f.orbit ? T('Settled by ORBIT away from the player: no fight to show') : T('No fight before it: one shot')));
+    const go = from !== null ? T('Press to watch the fight, from {t}', { t: clockText(Math.max(0, from - 1000)) }) : T('Press to watch it');
+    tip.appendChild(mk('div', 'kcGo', go + (who ? ' · ' + T('following {who}', { who }) : '')));
+    tip.hidden = false;
+    // over the pin, inside the bar
+    const bar = $('replayBar').getBoundingClientRect(), at = skull.getBoundingClientRect(), w = tip.offsetWidth;
+    tip.style.left = Math.min(bar.width - w - 8, Math.max(8, at.left + at.width / 2 - bar.left - w / 2)) + 'px';
+    tip.style.bottom = (bar.bottom - at.top + 8) + 'px';
+  }
+  function killLines(tip, e) {
+    const d = e.d, victim = e.nm ? latin(e.nm) : ONE[d.vk] || d.vk || '';
+    if (tip.childElementCount) tip.appendChild(mk('div', 'kcSep'));
+    const head = mk('div', 'kcHead');
+    head.append(mk('b', 'kcSort', d.gas ? T('Gas explosion') : d.kn ? killerSort(d.kk) + ' ' + T('killed') + ' ' + killerSort(d.vk) : killerSort(d.vk) + ' ' + T('died')), mk('span', 'kcTime', clockText(e.rt)));
+    tip.appendChild(head);
+    const who = mk('div', 'kcWho');
+    const name = (text, kind) => { const s = mk('span', '', text); s.style.color = (KINDS[kind] || OTHER).col; return s; };
+    if (d.kn) who.append(name(latin(d.kn), d.kk), mk('i', '', ' → '), name(victim, d.vk));
+    else who.appendChild(name(victim, d.vk));
+    tip.appendChild(who);
+    if (killSaid(d)) tip.appendChild(mk('div', 'kcHow', killSaid(d)));
+  }
+  // The bar itself: pressed or dragged anywhere along it, the replay goes to that moment; pointed at, it says when.
+  (() => {
+    const track = $('replayTrack'), frac = e => { const b = track.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); };
+    const seekTo = e => { if (!replay) return; seekReplay(replay.total * frac(e)); replayShown = ''; showReplay(); };
+    // (a kill's pin and a loot spree's mark are pressed, not dragged from: theirs is the press)
+    track.addEventListener('pointerdown', e => { if (e.button || e.target.closest('.skull, .fightBand, #replaySprees i')) return; track.setPointerCapture(e.pointerId); replayDragging = true; seekTo(e); });
+    track.addEventListener('pointermove', e => {
+      if (!replay) return;
+      if (replayDragging && e.buttons) seekTo(e);
+      const hover = $('replayHover');
+      hover.hidden = false;
+      hover.style.left = (100 * frac(e)) + '%';
+      hover.textContent = clockText(replay.total * frac(e));
+    });
+    const done = () => { replayDragging = false; };
+    track.addEventListener('pointerup', done);
+    track.addEventListener('pointercancel', done);
+    track.addEventListener('pointerleave', () => { $('replayHover').hidden = true; $('replayTip').hidden = true; });
+  })();
+  // to the fight a kill ended, on the map (the kill feed's View)
+  // (start, follow: a fight of several kills on the timeline: from its start, following its lead killer)
+  function viewKill(e, start, follow) {
+    const r = replay;
+    if (!r) return;
+    const f = fightsOf(r), mine = f ? (f.get(e) || [...f.entries()].find(([k]) => k.n === e.n && k.rt === e.rt)) : null, fight = mine && mine.a !== undefined ? mine : mine ? mine[1] : null;
+    // following the killer (the one killed, when nobody killed them or the killer wasn't recorded)
+    const who = follow !== undefined ? follow : fight ? (fight.k !== undefined ? fight.k : fight.v) : null;
+    const from = start !== undefined ? start : fight ? fight.a : null;
+    rvGo(from !== null ? from + 2500 : e.rt, e.d.at, who === undefined ? null : who);
+    // far enough out that the one killed is on the screen too, with the killer in the middle (where each stood at
+    // the kill: "ka" and "at"); never closer than going there would have been
+    const ka = e.d.ka, at = e.d.at;
+    if (Array.isArray(ka) && Array.isArray(at)) {
+      const apart = Math.hypot(ka[0] - at[0], ka[1] - at[1]);
+      if (apart > 1) { zoom = zoomTarget = Math.max(zoomMin, Math.min(zoomTarget, 0.36 * Math.min(vw, vh) / apart)); zoomAt = null; dirty = true; }
+    }
+  }
+
+  // The heat map: where people went over the whole raid, and how many of them. Each one's path is filled in between
+  // the places recorded (so somebody running leaves a trail, not a row of dots), and each square metre counts each
+  // person once, however long they stood there: a guard or a sniper camping one spot all raid is one person there,
+  // not a red blot, and a route many took is what glows. Softened into a smooth field some metres wide and coloured
+  // from blue (one went by) through green and yellow to red (the most of anywhere). It's softened by a few pixels on
+  // the screen, not metres, so a way someone went reads as the same soft band however far in or out the map is: the
+  // count of the whole map is made once (again when the kinds shown or the floor change), and a picture of it for
+  // each step of zoom, kept, laid on the map as it moves; the map under it is dimmed. The minimap shows it too.
+  // (softened by HEAT_PX on the screen, and never by less than HEAT_MIN_M on the ground: zoomed right in, a way one
+  // person went is a soft glow a few metres wide, not a hard band)
+  const HEAT_PX = 7, HEAT_MIN_M = 3, HEAT_GAP = 6000, HEAT_JUMP = 40;
+  // the softening, in squares, kept to a few sizes so zooming makes only a few pictures
+  const HEAT_STEPS = [1, 2, 3, 4, 6, 8, 11, 16, 22, 32, 45];
+  // how solid the heat is at its busiest (the map shows through everywhere)
+  const HEAT_SEE = 0.6;
+  let heatLut = null;
+  function heatRamp() {
+    if (heatLut) return heatLut;
     const strip = document.createElement('canvas');
     strip.width = 256;
     strip.height = 1;
     const sg = strip.getContext('2d'), ramp = sg.createLinearGradient(0, 0, 256, 0);
-    for (const [at, col] of [[0.25, '#2b3cff'], [0.5, '#00d5ff'], [0.65, '#32e84a'], [0.82, '#ffe52b'], [1, '#ff2a1c']]) ramp.addColorStop(at, col);
+    for (const [at, col] of [[0, '#1b2bd6'], [0.3, '#1f8fff'], [0.48, '#19d3e6'], [0.62, '#36e05a'], [0.78, '#ffe52b'], [0.9, '#ff8a1c'], [1, '#ff2a1c']]) ramp.addColorStop(at, col);
     sg.fillStyle = ramp;
     sg.fillRect(0, 0, 256, 1);
-    heatLut = sg.getImageData(0, 0, 256, 1).data;
+    return heatLut = sg.getImageData(0, 0, 256, 1).data;
+  }
+  // three passes of a box blur, along the rows then the columns: as good as a gaussian, and quick
+  function blurGrid(src, w, h, r) {
+    if (r < 1) return src;
+    let a = src, b = new Float32Array(src.length);
+    const pass = (from, to, len, count, step, stride) => {
+      for (let line = 0; line < count; line++) {
+        const o = line * stride;
+        let sum = 0;
+        for (let i = -r; i <= r; i++) sum += from[o + Math.min(len - 1, Math.max(0, i)) * step];
+        for (let i = 0; i < len; i++) {
+          to[o + i * step] = sum / (2 * r + 1);
+          sum += from[o + Math.min(len - 1, i + r + 1) * step] - from[o + Math.max(0, i - r) * step];
+        }
+      }
+    };
+    for (let k = 0; k < 3; k++) {
+      pass(a, b, w, h, 1, w);
+      pass(b, a, h, w, w, 1);
+    }
+    return a;
+  }
+  // the heat of a replay, as a picture of the whole map: { img, cell, print } (null while the scan isn't done)
+  // (perMetre: how many pixels a metre is where it's laid)
+  function heatPicture(perMetre) {
+    const s = replay && scanReplay(replay);
+    if (!s || !s.done || !map) return null;
+    const kinds = new Set([...s.heat.keys()].filter(k => !isHidden(k) && !prefs.areaKinds.includes(k)));
+    const print = [...kinds].join(',') + '|' + map.loc + '|' + (prefs.floorOnly ? floorShown.place + ':' + floorShown.n : '');
+    if (!s.heatCount || s.heatCount.print !== print) s.heatCount = heatCount(s, kinds, print);
+    const hc = s.heatCount, want = Math.max(HEAT_PX / Math.max(1e-3, perMetre), HEAT_MIN_M) / hc.cell;
+    const r = HEAT_STEPS.reduce((best, n) => Math.abs(Math.log(n / want)) < Math.abs(Math.log(best / want)) ? n : best, HEAT_STEPS[0]);
+    if (hc.pics.has(r)) return hc.pics.get(r);
+    // (while the map is still zooming: the nearest picture made already, so zooming stays smooth; the right one is
+    // made once it's settled)
+    if (hc.pics.size && Math.abs(zoom - zoomTarget) > zoom * 0.01) {
+      dirty = true;
+      return [...hc.pics].reduce((best, p) => Math.abs(Math.log(p[0] / r)) < Math.abs(Math.log(best[0] / r)) ? p : best)[1];
+    }
+    hc.pics.set(r, heatShade(hc, r));
+    return hc.pics.get(r);
+  }
+  // how many people went by each square of the map: { grid, w, h, cell, print, pics (softening -> picture) }
+  function heatCount(s, kinds, print) {
+    // a square a metre across, coarser on a big map (no more than about 1100 across)
+    const spanX = map.max.x - map.min.x, spanY = map.max.y - map.min.y, cell = Math.max(1, Math.max(spanX, spanY) / 1100);
+    const w = Math.max(1, Math.ceil(spanX / cell)), h = Math.max(1, Math.ceil(spanY / cell)), grid = new Float32Array(w * h);
+    // (the squares the one being added has been in: each counts them once)
+    let been = new Set();
+    const add = (x, y, z) => {
+      if (offFloor(x, y, z)) return;
+      const cx = Math.floor((x - map.min.x) / cell), cy = Math.floor((y - map.min.y) / cell);
+      if (cx < 0 || cy < 0 || cx >= w || cy >= h) return;
+      const at = cy * w + cx;
+      if (been.has(at)) return;
+      been.add(at);
+      grid[at] += 1;
+    };
+    for (const track of s.tracks.values()) {
+      if (!kinds.has(track.c)) continue;
+      been = new Set();
+      const { t, x, y, z } = track;
+      if (t.length) add(x[0], y[0], z[0]);
+      for (let i = 1; i < t.length; i++) {
+        const dt = t[i] - t[i - 1], d = Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]);
+        // (a gap in the recording, or a jump across the map: not walked, so not filled in)
+        if (dt > HEAT_GAP || d > HEAT_JUMP) { add(x[i], y[i], z[i]); continue; }
+        const steps = Math.max(1, Math.ceil(d / (cell * 0.75)));
+        for (let k = 1; k <= steps; k++) {
+          const f = k / steps;
+          add(x[i - 1] + (x[i] - x[i - 1]) * f, y[i - 1] + (y[i] - y[i - 1]) * f, z[i - 1] + (z[i] - z[i - 1]) * f);
+        }
+      }
+    }
+    return { grid, w, h, cell, print, pics: new Map() };
+  }
+  // the count softened by r squares and coloured: { img, cell, w, h }
+  function heatShade(hc, r) {
+    const { w, h, cell } = hc;
+    const soft = blurGrid(Float32Array.from(hc.grid), w, h, r);
+    // "the most" is what the busiest places have (the top one in two hundred of the squares anyone went by), and the
+    // scale is eased (a square root) so one person's way is still plain to see beside a route everybody took
+    const busy = new Float32Array(Math.ceil(soft.length / 3));
+    let n = 0;
+    for (let i = 0; i < soft.length; i += 3) if (soft[i] > 1e-6) busy[n++] = soft[i];
+    const went = busy.subarray(0, n).sort();
+    const top = n ? went[Math.min(n - 1, Math.floor(n * 0.995))] : 1;
+    const img = document.createElement('canvas');
+    img.width = w;
+    img.height = h;
+    const g = img.getContext('2d'), out = g.createImageData(w, h), px = out.data, lut = heatRamp();
+    for (let i = 0; i < soft.length; i++) {
+      if (soft[i] <= 1e-6) continue;
+      const v = Math.sqrt(Math.min(1, soft[i] / top));
+      if (v < 0.03) continue;
+      const k = Math.min(255, Math.round(v * 255)) * 4, o = i * 4;
+      px[o] = lut[k]; px[o + 1] = lut[k + 1]; px[o + 2] = lut[k + 2];
+      // see-through: from nothing at the very edges, rising smoothly all the way, to at most HEAT_SEE where it's busy
+      const e = Math.min(1, (v - 0.03) / 0.85);
+      px[o + 3] = Math.round(255 * HEAT_SEE * e * e * (3 - 2 * e));
+    }
+    g.putImageData(out, 0, 0);
+    return { img, cell, w, h };
+  }
+  // the picture laid on the map: square by square onto the map's own metres, however it's turned
+  function layHeat(g, pic, place) {
+    const o = place(map.min.x, map.min.y), ex = place(map.min.x + pic.cell, map.min.y), ey = place(map.min.x, map.min.y + pic.cell);
+    g.save();
+    g.transform(ex[0] - o[0], ex[1] - o[1], ey[0] - o[0], ey[1] - o[1], o[0], o[1]);
+    // (the browser's usual smoothing: "high" is slow on a picture this big, drawn every frame)
+    g.imageSmoothingEnabled = true;
+    g.drawImage(pic.img, 0, 0);
+    g.restore();
   }
   function drawHeat() {
     if (!replay || !prefs.heat || !map) return;
-    const h = scanReplay(replay);
-    const kinds = [...h.heat.keys()].filter(k => !isHidden(k) && !prefs.areaKinds.includes(k));
-    const print = kinds.join(',') + '|' + (h.i >> 6) + '|' + h.done + '|' + map.loc + '|' + (prefs.floorOnly ? floorShown.place + ':' + floorShown.n : '');
-    if (h.print !== print) {
-      // where everybody was, counted in squares of HEAT_CELL metres
-      h.print = print;
-      h.view = '';
-      const w = Math.max(1, Math.ceil((map.max.x - map.min.x) / HEAT_CELL)), tall = Math.max(1, Math.ceil((map.max.y - map.min.y) / HEAT_CELL));
-      const grid = new Uint32Array(w * tall);
-      for (const kind of kinds) {
-        const spots = h.heat.get(kind);
-        for (let i = 0; i < spots.length; i += 3) {
-          if (offFloor(spots[i], spots[i + 1], spots[i + 2])) continue;
-          const cx = Math.floor((spots[i] - map.min.x) / HEAT_CELL), cy = Math.floor((spots[i + 1] - map.min.y) / HEAT_CELL);
-          if (cx >= 0 && cy >= 0 && cx < w && cy < tall) grid[cy * w + cx]++;
-        }
-      }
-      const xs = [], ys = [], ns = [];
-      for (let i = 0; i < grid.length; i++) {
-        if (!grid[i]) continue;
-        xs.push(map.min.x + (i % w + 0.5) * HEAT_CELL);
-        ys.push(map.min.y + (Math.floor(i / w) + 0.5) * HEAT_CELL);
-        ns.push(grid[i]);
-      }
-      // "a lot" is what the busiest twentieth of the squares had
-      const sorted = ns.slice().sort((a, b) => a - b);
-      h.cells = { xs, ys, ns };
-      h.cap = Math.max(3, sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : 3);
-    }
-    heatTools();
-    const W = Math.ceil(vw * HEAT_Q), H = Math.ceil(vh * HEAT_Q);
-    const view = [panX.toFixed(1), panY.toFixed(1), zoom.toFixed(4), turn, W, H].join('|');
-    if (h.view !== view) {
-      h.view = view;
-      if (!h.shown) h.shown = document.createElement('canvas');
-      if (h.shown.width !== W || h.shown.height !== H) { h.shown.width = W; h.shown.height = H; }
-      const g = h.shown.getContext('2d', { willReadFrequently: true });
-      g.clearRect(0, 0, W, H);
-      // the squares on the screen, gathered into cells half a blob wide: one blob each, as strong as what's in it
-      const cell = HEAT_R / 2, R = HEAT_R * 2, across = Math.ceil(W / cell) + 8, cells = new Map(), { xs, ys, ns } = h.cells;
-      for (let i = 0; i < ns.length; i++) {
-        const s = toScreen(xs[i], ys[i]), x = s[0] * HEAT_Q, y = s[1] * HEAT_Q;
-        if (x < -R || y < -R || x > W + R || y > H + R) continue;
-        const key = Math.floor(x / cell) + 4 + (Math.floor(y / cell) + 4) * across;
-        const c = cells.get(key);
-        if (c) { c[0] += x * ns[i]; c[1] += y * ns[i]; c[2] += ns[i]; } else cells.set(key, [x * ns[i], y * ns[i], ns[i]]);
-      }
-      // zoomed out, a cell holds many squares: "a lot" grows with it
-      const cap = h.cap * 1.6 * Math.max(1, cell / HEAT_Q / zoom / HEAT_CELL);
-      for (const c of cells.values()) {
-        g.globalAlpha = Math.min(1, Math.max(0.08, c[2] / cap));
-        g.drawImage(heatStamp, c[0] / c[2] - R, c[1] / c[2] - R);
-      }
-      g.globalAlpha = 1;
-      const image = g.getImageData(0, 0, W, H), px = image.data;
-      for (let i = 3; i < px.length; i += 4) {
-        const a = px[i];
-        if (!a) continue;
-        px[i - 3] = heatLut[a * 4]; px[i - 2] = heatLut[a * 4 + 1]; px[i - 1] = heatLut[a * 4 + 2];
-        px[i] = Math.min(205, 50 + a * 1.1);
-      }
-      g.putImageData(image, 0, 0);
-    }
+    const pic = heatPicture(zoom);
     ctx.save();
-    ctx.fillStyle = 'rgba(6, 6, 12, 0.5)';
+    ctx.fillStyle = 'rgba(6, 6, 12, 0.55)';
     ctx.fillRect(0, 0, vw, vh);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(h.shown, 0, 0, vw, vh);
     ctx.restore();
+    if (pic) layHeat(ctx, pic, toScreen);
+    else dirty = true;
   }
 
   // Trails, in a replay: where each one has been in the last minute, a line behind them in their kind's colour.
   const TRAIL_MS = 60000;
+  // a step no one could walk or drive: over 30 m at more than 25 m/s (moved, not gone there)
+  const trailJump = (track, i) => {
+    const d = Math.hypot(track.x[i] - track.x[i - 1], track.y[i] - track.y[i - 1]);
+    return d > 30 && d * 1000 / Math.max(1, track.t[i] - track.t[i - 1]) > 25;
+  };
+  // how far along a track (in metres, from its first place) its point i is: worked out once for each point, and on
+  // from there as a raid still being recorded adds to the track
+  function trailFrom(track, i) {
+    const far = track.far || (track.far = []);
+    for (let k = far.length; k < track.t.length; k++) far.push(k ? far[k - 1] + Math.hypot(track.x[k] - track.x[k - 1], track.y[k] - track.y[k - 1]) : 0);
+    return far[i] || 0;
+  }
   function drawTrails(scale) {
     if (!replay || prefs.trails === false) return;
     const s = scanReplay(replay), at = replay.at, span = prefs.trailMs === 0 ? Infinity : prefs.trailMs || TRAIL_MS;
+    // (a dot every few metres on the ground, round caps on a dash next to nothing: the same dots stay put as the map
+    // zooms, every other one let go (or put back) only as the zoom halves (or doubles) the room between them, as the
+    // minefields' crosses do. The room is kept to at least 5 px.)
+    let step = 0.5;
+    while (step * zoom < 5 * scale) step *= 2;
+    // (the pattern exactly the room between: a hair off, and the dots would drift along a long track)
+    const dots = [0.01, step * zoom - 0.01];
     ctx.save();
     ctx.lineJoin = ctx.lineCap = 'round';
     for (const [id, track] of s.tracks) {
@@ -8464,20 +10844,26 @@
       for (let lo = 0, top = t.length - 1; lo <= top;) { const mid = (lo + top) >> 1; if (t[mid] <= at) { hi = mid; lo = mid + 1; } else top = mid - 1; }
       // (gone from the raid: no trail left behind)
       if (hi < 1 || at - t[hi] > 3000) continue;
+      // (back to where it was put down: a bot moved there by the game, as RUAF are as they come in, isn't trailed
+      // from where it was held before)
       let from = hi;
-      while (from > 0 && t[from - 1] >= at - span && t[from] - t[from - 1] < 5000) from--;
+      while (from > 0 && t[from - 1] >= at - span && t[from] - t[from - 1] < 5000 && !trailJump(track, from)) from--;
       if (hi - from < 1) continue;
       ctx.beginPath();
       for (let i = from; i <= hi; i++) { const p = toScreen(track.x[i], track.y[i]); if (i === from) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); }
       const now = liveById.get(id);
       if (now && Number.isFinite(now.cx)) { const p = toScreen(now.cx, now.cy); ctx.lineTo(p[0], p[1]); }
-      ctx.globalAlpha = 0.4;
-      ctx.lineWidth = 4 * scale;
+      // dotted and faint, so it stays behind the markers. The dots are laid from the track's start (how far along it
+      // the trail begins), so they stay put on the ground as the trail's tail moves on, instead of crawling.
+      ctx.setLineDash(dots);
+      ctx.lineDashOffset = trailFrom(track, from) * zoom;
+      ctx.globalAlpha = 0.3;
+      ctx.lineWidth = 4.2 * scale;
       ctx.strokeStyle = '#000';
       ctx.stroke();
-      ctx.globalAlpha = 0.75;
-      ctx.lineWidth = 2 * scale;
-      ctx.strokeStyle = (KINDS[track.c] || OTHER).col;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 2.4 * scale;
+      ctx.strokeStyle = (now && teamColOf(now)) || (KINDS[track.c] || OTHER).col;
       ctx.stroke();
     }
     ctx.restore();
@@ -8506,7 +10892,7 @@
       const byUs = d.kk === 'Main Player' || (d.kk === 'Friendly Player' && seen(d.kk));
       const killerSeen = d.kk === 'Main Player' || seen(d.kk);
       if (!Array.isArray(d.at) || offFloor(d.at[0], d.at[1], d.at[2]) || !(seen(d.vk || 'None') || byUs)) continue;
-      const age = replay ? replay.at - e.rt : now - e.at, old = age >= KILL_MS, s = toScreen(d.at[0], d.at[1]), r = (old ? 4.5 : 7) * scale;
+      const age = replay ? replay.at - e.rt : now - e.at, old = age >= KILL_MS, s = toScreen(d.at[0], d.at[1]), r = (old ? 4 : 5.5) * scale;
       ctx.globalAlpha = old ? 0.6 : Math.min(1, (KILL_MS - age) / 2500);
       if (!old) fresh = true;
       if (killerSeen && Array.isArray(d.ka) && !old) {
@@ -8522,32 +10908,50 @@
         }
         ctx.setLineDash([]);
       }
-      // a red disc with a white cross: somebody died here
-      ctx.beginPath();
-      ctx.arc(s[0], s[1], r * 1.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#c8322c';
-      ctx.fill();
-      ctx.lineWidth = 2 * scale;
-      ctx.strokeStyle = '#000';
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(s[0] - r * 0.6, s[1] - r * 0.6); ctx.lineTo(s[0] + r * 0.6, s[1] + r * 0.6);
-      ctx.moveTo(s[0] + r * 0.6, s[1] - r * 0.6); ctx.lineTo(s[0] - r * 0.6, s[1] + r * 0.6);
-      ctx.lineWidth = 2.4 * scale;
-      ctx.strokeStyle = '#fff';
-      ctx.stroke();
-      const text = old ? '' : (e.nm ? latin(e.nm) : ONE[d.vk] || '') + (d.kn && killerSeen ? '  ←  ' + latin(d.kn) : '');
+      if (d.gas) {
+        // killed by a gas explosion: an orange burst
+        ctx.beginPath();
+        for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, k = i % 2 ? 0.75 : 1.65; ctx.lineTo(s[0] + Math.cos(a) * r * k, s[1] + Math.sin(a) * r * k); }
+        ctx.closePath();
+        ctx.fillStyle = '#ff8a1c';
+        ctx.fill();
+        ctx.lineWidth = 1.8 * scale;
+        ctx.strokeStyle = '#000';
+        ctx.stroke();
+      } else {
+        // a small red disc with a white cross: somebody died here
+        ctx.beginPath();
+        ctx.arc(s[0], s[1], r * 1.3, 0, Math.PI * 2);
+        ctx.fillStyle = '#c8322c';
+        ctx.fill();
+        ctx.lineWidth = 1.5 * scale;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(s[0] - r * 0.55, s[1] - r * 0.55); ctx.lineTo(s[0] + r * 0.55, s[1] + r * 0.55);
+        ctx.moveTo(s[0] + r * 0.55, s[1] - r * 0.55); ctx.lineTo(s[0] - r * 0.55, s[1] + r * 0.55);
+        ctx.lineWidth = 1.8 * scale;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+      }
+      const text = old ? '' : (e.nm ? latin(e.nm) : ONE[d.vk] || '') + (d.kn && killerSeen ? '  ←  ' + latin(d.kn) : d.gas ? '  ·  ' + T('Gas explosion') : '');
       if (text) {
-        // above the mark: under it is where the body's own name goes
-        ctx.font = '600 ' + Math.round(11.5 * scale) + 'px ' + FONT;
+        // above the mark (under it is where the body's own name goes); with the killer close by, above the two of
+        // them, clear of the killer's marker and its badges, so it never lies over a marker or the killer's name
+        let top = s[1] - r * 1.3;
+        if (killerSeen && Array.isArray(d.ka)) {
+          const k = toScreen(d.ka[0], d.ka[1]);
+          if (Math.abs(k[0] - s[0]) < 90 * scale && Math.abs(k[1] - s[1]) < 50 * scale && k[1] - 22 * scale < top) top = k[1] - 12 * scale;
+        }
+        ctx.font = '600 ' + Math.round(10.5 * scale) + 'px ' + FONT;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-        ctx.strokeText(text, s[0], s[1] - r * 1.9);
+        ctx.strokeText(text, s[0], top - 5 * scale);
         ctx.fillStyle = '#ffd9d6';
-        ctx.fillText(text, s[0], s[1] - r * 1.9);
+        ctx.fillText(text, s[0], top - 5 * scale);
       }
     }
     ctx.restore();
@@ -8571,7 +10975,7 @@
       const d = e.d;
       if (e.k === 'kill') {
         const dead = one(e.p || 'n:' + e.nm, e.nm, d.vk), killer = d.k || d.kn ? one(d.k || 'n:' + d.kn, d.kn, d.kk) : null;
-        if (dead) dead.died = { t: e.rt, by: d.kn ? latin(d.kn) : '', w: d.w, m: d.m, bp: d.bp, at: d.at };
+        if (dead) dead.died = { t: e.rt, by: d.kn ? latin(d.kn) : '', w: d.w, m: d.m, bp: d.bp, at: d.at, gas: !!d.gas, e };
         if (killer && killer !== dead) { killer.kills++; killer.killList.push(e); if (d.m > killer.far) killer.far = d.m; }
       } else if (e.k === 'loot') {
         const who = one(e.p || 'n:' + e.nm, e.nm, d.wk), worth = lootWorth(d);
@@ -8599,14 +11003,16 @@
       who.shots += track.shots;
       who.hits += track.hits;
       who.sd = track.sd;
-      who.team = track.g && !track.g.startsWith('b') && mates.get(track.g) > 1 ? squadNo(track.g) : 0;
+      // (a team: two or more who came in together, people or bots: a PMC squad, a boss and its guards, a scav group)
+      who.team = track.g && mates.get(track.g) > 1 ? squadNo(track.g) : 0;
       who.lv = track.lv;
       who.df = track.df;
       who.ps = track.ps;
       who.sain = [track.df, track.ps].filter(Boolean).join(' ');
+      if (track.ch) who.ch = track.ch;
       who.spawn = who.spawn === null ? track.first : Math.min(who.spawn, track.first);
       who.downs += track.downs;
-      for (const i of gear && gear.carried && track.pid ? gear.carried[track.pid] || [] : []) who.gear += ((gear.names[i[0]] || {}).p || 0) * (i[1] || 1);
+      for (const i of gear && gear.carried && track.pid ? gear.carried[track.pid] || [] : []) if (!cantLoot(gear.names, i, track.sd)) who.gear += ((gear.names[i[0]] || {}).p || 0) * (i[1] || 1);
     }
     return [...people.values()].filter(p => p.name || p.kind);
   }
@@ -8707,22 +11113,27 @@
       tip.style.left = Math.min(w - 150, Math.max(0, x + (x > w / 2 ? -150 : 12))) + 'px';
     };
     plot.onmouseleave = () => { tip.hidden = true; paint(-1); };
-    plot.onclick = e => { if (ts.length) { seekReplay(ts[near(e)]); replayShown = ''; showReplay(); paint(near(e)); } };
+    // (on the history page: that moment on the map, as a Timeline row or a kill on the bar goes there)
+    plot.onclick = e => { if (!ts.length) return; if (HIST) { rvGo(ts[near(e)] + 2500, null, null); return; } seekReplay(ts[near(e)]); replayShown = ''; showReplay(); paint(near(e)); };
     paint(-1);
     });
   }
   $('replayTrails').onclick = () => { prefs.trails = prefs.trails === false; save(); replayShown = ''; showReplay(); dirty = true; };
-  // a raid from somebody else: its zip, sent to the server
-  $('historyImport').onclick = () => $('historyFile').click();
+  // a raid from somebody else: its zip, sent to the server (the raid history page's Import raid). What came of it is
+  // said over the list, with a way into the raid.
+  // hpImport: { busy, ok, had, id, bad }
+  let hpImport = null;
   $('historyFile').onchange = async e => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    listHistory(T('Loading the raid…'));
+    hpImport = { busy: true };
+    hpPrint = '';
+    hpShow();
     let answer = null;
     try { answer = await (await fetch('api/history/import', { method: 'POST', body: file })).json(); } catch (err) { /* said below */ }
+    hpImport = answer && answer.ok ? { ok: true, had: !!answer.had, id: answer.id } : { bad: true };
     await loadHistory();
-    if (!answer || !answer.ok) listHistory(T('That file isn\'t a raid exported by Satellite or Raid Review.'));
   };
 
   // ---- a raid looked into: the Raid window, the History window, and what they need ---------------------------
@@ -8738,8 +11149,20 @@
   const squadCol = n => SQUAD_COLS[(n - 1) % SQUAD_COLS.length];
   // who has been seen of each squad: one that came in alone is no team, and gets no number
   const squadSeen = new Map();
-  const squadOf = m => { let set = squadSeen.get(m.g); if (!set) squadSeen.set(m.g, set = new Set()); set.add(m.id); return set.size > 1; };
-  const forgetSquads = () => { squadNos.clear(); squadSeen.clear(); };
+  // the team somebody came in with: a person's or PMC's group, else (a PMC bot, whose group the game leaves empty)
+  // the band of bots it goes about with, keyed as the Raid window keys it
+  // (kept for each once seen: a bot left the last of its band has none any more, and is still of that team)
+  const teamOfId = new Map();
+  // the mods' soldiers that go about in squads as PMCs do: numbered by their band too (Settings > Mod soldiers' teams)
+  const MOD_TEAMS = ['ISB', 'ISB WT', 'Black Division', 'RUAF', 'RUAF Remnant', 'UNTAR', 'Mercenary'];
+  const teamKey = m => {
+    const pmc = m.c === 'Enemy Player' || m.c === 'Friendly Player' || (prefs.modTeams !== false && MOD_TEAMS.includes(m.c));
+    const key = m.g || (m.bg && pmc ? 'b' + m.bg : '');
+    if (key) { if (pmc) teamOfId.set(m.id, key); return key; }
+    return pmc && teamOfId.get(m.id) || '';
+  };
+  const squadOf = m => { const key = teamKey(m); let set = squadSeen.get(key); if (!set) squadSeen.set(key, set = new Set()); set.add(m.id); return set.size > 1; };
+  const forgetSquads = () => { squadNos.clear(); squadSeen.clear(); teamOfId.clear(); };
 
   // What a bot is doing, as one of a few sorts (the Behaviour tab's colours): from what it has decided ("dc": SAIN's
   // decision or the game's), else from the layer deciding for it and where a mod is sending it.
@@ -8747,7 +11170,15 @@
     patrol: [T('Patrol'), '#43c463'], orbit: [T('Orbiting'), '#9ccc65'], guard: [T('Guarding'), '#1f8f4e'], squadCover: [T('Waiting in cover'), '#ff8a3d'],
     ambush: [T('Ambush'), '#d9632b'], medical: [T('Medical'), '#ec5fa8'], loot: [T('Loot'), '#f7d046'], flee: [T('Flee'), '#b06cf0'],
     extract: [T('Extract'), '#2dd4bf'], grenade: [T('Grenade'), '#ff9d9d'], quest: [T('Quest'), '#f9c6e0'], idle: [T('Idle'), '#4a4f60'],
+    // what COMET has a bot doing (its move, "cm"): sorts of their own, so its part shows apart from SAIN's
+    cometPush: ['COMET · ' + T('Pushing'), '#e8577e'], cometHold: ['COMET · ' + T('Holding'), '#9575cd'], cometCrossfire: ['COMET · ' + T('Crossfire'), '#ce93d8'],
+    cometCover: ['COMET · ' + T('Taking cover'), '#5c6bc0'], cometSearch: ['COMET · ' + T('Searching'), '#ffb38a'], cometPatch: ['COMET · ' + T('Reloading or healing'), '#d4e157'],
+    cometAfter: ['COMET · ' + T('After the fight'), '#a1887f'],
     other: [T('Other'), '#858b9c'], pre: [T('Not spawned yet'), '#1d1f29'], dead: [T('Dead'), '#000000'], gone: [T('Extracted'), '#0f5f56'] };
+  // COMET's move as one of its sorts ("CrossfireHolding": crossfire, "PostCombatWatch": after the fight)
+  const COMET_SORT = { Push: 'cometPush', Storm: 'cometPush', Flank: 'cometPush', Hold: 'cometHold', KeepAngle: 'cometHold', Shoot: 'cometHold',
+    Cover: 'cometCover', FallBack: 'cometCover', Search: 'cometSearch', Reload: 'cometPatch', FirstAid: 'cometPatch', Surgery: 'cometPatch', Stims: 'cometPatch' };
+  const cometSort = cm => /^Crossfire/.test(cm) ? 'cometCrossfire' : /^PostCombat/.test(cm) ? 'cometAfter' : COMET_SORT[cm] || 'cometHold';
   const BEH_OF = {};
   for (const [key, names] of [
     ['combat', 'shootFromPlace shootFromCover shootToSmoke dogFight suppressFire suppressGrenade suppressStationary attackMoving attackMovingWithSuppress attackMovingFlank axeTarget oneMeleeAttack grenadeSuicide runToStationary shootFromStationary MoveToEngage StandAndShoot ShootDistantEnemy DogFight RushEnemy MeleeAttack FightZombies Freeze PushSuppressedEnemy Suppress Combat Squad'],
@@ -8782,6 +11213,9 @@
     if (dc.startsWith('LootingBots:')) return ['loot', spaced(dc.slice(12))];
     if (dc.startsWith('BL:')) return ['movement', spaced(dc.slice(3))];
     if (dc.startsWith('Orbit:') || dc.startsWith('Phobos:')) { const goal = dc.slice(dc.indexOf(':') + 1); return [goalSort(goal), goal === 'Synthetic' ? '' : spaced(goal)]; }
+    // COMET makes its moves through SAIN's layers (and two of its own): its move then is what the bot is doing, as the
+    // map says it (see brainOf), over whatever SAIN has decided
+    if (m.cm && (!layer || /^(SAIN|COMET)/i.test(layer))) return [cometSort(m.cm), 'COMET · ' + cometMove(m.cm)];
     const plain = dc.replace(/^SAIN:/, ''), idle = !dc || dc === 'peaceful' || dc === 'simplePatrol' || dc === 'standBy' || dc === 'SAIN:Peace' || /^\d+$/.test(dc);
     if (!idle) return [BEH_OF[plain] || 'other', (dc.startsWith('SAIN:') ? 'SAIN · ' : '') + spaced(plain)];
     // nothing of its own decided: by the layer, and where a mod is sending it
@@ -8792,7 +11226,7 @@
     if (/^Orbit/i.test(layer)) return ['orbit', 'ORBIT'];
     if (dc) return [BEH_OF[plain] || 'patrol', spaced(plain)];
     // (a recording from before decisions were kept: the layer alone)
-    if (/^COMET/i.test(layer) || m.cm) return [/Search|PostCombat/.test(m.cm || '') ? 'search' : /Cover|FallBack/.test(m.cm || '') ? 'cover' : 'combat', 'COMET' + (m.cm ? ' · ' + spaced(m.cm) : '')];
+    if (/^COMET/i.test(layer) || m.cm) return [m.cm ? cometSort(m.cm) : /Post-combat/i.test(layer) ? 'cometAfter' : 'cometHold', 'COMET' + (m.cm ? ' · ' + cometMove(m.cm) : '')];
     if (/^SAIN/i.test(layer)) return [/Extract/.test(layer) ? 'extract' : /Avoid|Flashed/.test(layer) ? 'flee' : 'combat', layer];
     if (/Fight|HaveEnemy|Attack|Combat|Pursuit|Chase/i.test(layer)) return ['combat', spaced(layer)];
     if (/Heal/i.test(layer)) return ['medical', spaced(layer)];
@@ -8819,16 +11253,29 @@
     }
     return out;
   }
+  function sameBurst(a, b) {
+    return Math.abs(a.t - b.t) <= 600 && (!a.pid || !b.pid || a.pid === b.pid)
+      && Math.hypot(a.x - b.x, a.y - b.y) <= 2;
+  }
   let blastMarks = [];
   const BLAST_MS = 2600;
   function drawBlasts(scale) {
-    if (!blastMarks.length) return;
-    const now = performance.now();
-    blastMarks = blastMarks.filter(b => now - b.at < BLAST_MS);
-    if (prefs.grenades === false) { blastMarks = []; return; }
+    if (prefs.grenades === false) return;
+    const now = replay ? replay.at : performance.now();
+    if (!replay && blastMarks.length) blastMarks = blastMarks.filter(b => now - b.t < BLAST_MS);
+    let marks = blastMarks;
+    if (replay) {
+      if (replay.scan?.done) marks = recentSignals(replay.scan.blasts, now, BLAST_MS);
+      else {
+        const known = recentSignals(replay.signals.blasts, now, BLAST_MS);
+        blastMarks = blastMarks.filter(b => b.t <= now && now - b.t < BLAST_MS && !known.some(k => sameBurst(b, k)));
+        marks = blastMarks.length ? known.concat(blastMarks) : known;
+      }
+    }
+    if (!marks.length) return;
     ctx.save();
-    for (const b of blastMarks) {
-      const k = (now - b.at) / BLAST_MS, s = toScreen(b.x, b.y), r = Math.max(12 * scale, 7 * zoom) * (0.35 + 0.65 * Math.min(1, k * 3));
+    for (const b of marks) {
+      const k = (now - b.t) / BLAST_MS, s = toScreen(b.x, b.y), r = Math.max(12 * scale, 7 * zoom) * (0.35 + 0.65 * Math.min(1, k * 3));
       ctx.globalAlpha = 1 - k;
       if (Number.isFinite(b.fx)) {
         // thrown from here: an arc to where it went off
@@ -8853,6 +11300,13 @@
       ctx.arc(s[0], s[1], 3.2 * scale, 0, Math.PI * 2);
       ctx.fillStyle = '#fff3e0';
       ctx.fill();
+      if (b.name) {
+        ctx.font = 'bold ' + Math.round(12 * scale) + 'px ' + FONT;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.strokeStyle = '#23180b'; ctx.lineWidth = 3 * scale;
+        ctx.strokeText(b.name, s[0], s[1] - r - 3 * scale);
+        ctx.fillText(b.name, s[0], s[1] - r - 3 * scale);
+      }
     }
     ctx.restore();
     dirty = true;
@@ -8861,11 +11315,11 @@
   // somebody who is down and can be got up again.
   function drawBadges(scale) {
     const squads = prefs.squadMarks !== false;
-    for (const m of live) if (m.dyn && m.g && m.c !== 'Corpse') squadOf(m);
+    for (const m of live) if (m.dyn && teamKey(m) && m.c !== 'Corpse') squadOf(m);
     ctx.save();
     for (const m of live) {
       if (!m.dyn || m.c === 'Corpse' || isHidden(m.c) || inArea(m) || !Number.isFinite(m.cx)) continue;
-      if (!m.dn && !(squads && m.g && squadOf(m))) continue;
+      if (!m.dn && !(squads && teamKey(m) && squadOf(m))) continue;
       if (m.c !== 'Main Player' && offFloor(m.cx, m.cy, m.cz)) continue;
       const s = toScreen(m.cx, m.cy), r = 8 * scale * (KINDS[m.c] || OTHER).size;
       if (s[0] < -40 || s[1] < -40 || s[0] > vw + 40 || s[1] > vh + 40) continue;
@@ -8880,8 +11334,8 @@
         ctx.setLineDash([]);
         dirty = true;
       }
-      if (squads && m.g && squadOf(m)) {
-        const n = squadNo(m.g), x = s[0] + r * 1.05, y = s[1] - r * 1.05, d = 5.6 * scale;
+      if (squads && teamKey(m) && squadOf(m)) {
+        const n = squadNo(teamKey(m)), x = s[0] + r * 1.05, y = s[1] - r * 1.05, d = 5.6 * scale;
         ctx.beginPath();
         ctx.arc(x, y, d, 0, Math.PI * 2);
         ctx.fillStyle = squadCol(n);
@@ -8897,6 +11351,146 @@
       }
     }
     ctx.restore();
+  }
+  // Over each bot, at a glance: a small badge by its marker for what it's doing this moment (pushing, falling back,
+  // reloading, healing, throwing a grenade, getting to cover), as SAIN or COMET has it (Settings > Action icons); and
+  // over it, a word for its part in its squad's COMET tactic while that's being carried out (Settings > Squad tactic
+  // words). The badges are drawn once each, at the size wanted, and then only copied.
+  const ACTION_OF_MOVE = { Push: 'push', Storm: 'push', Flank: 'push', FallBack: 'back', Reload: 'reload', PostCombatReload: 'reload',
+    FirstAid: 'heal', PostCombatMedical: 'heal', Stims: 'heal', Cover: 'cover', PostCombatCover: 'cover' };
+  const ACTION_OF_SAIN = { Reload: 'reload', FirstAid: 'heal', Surgery: 'heal', Stims: 'heal', ThrowGrenade: 'grenade', Retreat: 'back', RunAway: 'back',
+    RushEnemy: 'push', MoveToEngage: 'push', SeekCover: 'cover', ShiftCover: 'cover' };
+  const ACTION_RADIUS = 5.4;
+  const ACTION_COL = { sight: '#baf4ff', voice: '#ffda8d', share: '#e1b8ff', push: '#e0483f', back: '#3d8bff', reload: '#e0a63a', heal: '#3fbf5f', grenade: '#ff8a1c', cover: '#7d8796' };
+  function actionOf(m) {
+    const sain = modOn('SAIN') && typeof m.dc === 'string' && m.dc.startsWith('SAIN:') ? ACTION_OF_SAIN[m.dc.slice(5)] : null;
+    // (reloading, healing and a grenade say most, whatever the move is)
+    if (sain === 'reload' || sain === 'heal' || sain === 'grenade') return sain;
+    return (m.cm && ACTION_OF_MOVE[m.cm]) || sain || null;
+  }
+  const actionPics = new Map();
+  function actionPic(kind, d) {
+    const ratio = pixelRatio(), key = kind + '|' + Math.round(d * ratio);
+    let pic = actionPics.get(key);
+    if (pic) return pic;
+    const size = Math.ceil((d * 2 + 4) * ratio), c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    g.scale(ratio, ratio);
+    const o = d + 2;
+    g.translate(o, o);
+    g.beginPath();
+    g.arc(0, 0, d, 0, Math.PI * 2);
+    g.fillStyle = ACTION_COL[kind];
+    g.fill();
+    g.lineWidth = Math.max(1, d * 0.2);
+    g.strokeStyle = '#000';
+    g.stroke();
+    const k = d * 0.55;
+    g.strokeStyle = g.fillStyle = '#fff';
+    g.lineWidth = Math.max(1.2, d * 0.24);
+    g.lineCap = g.lineJoin = 'round';
+    g.beginPath();
+    if (kind === 'sight' || kind === 'voice') {
+      g.fillStyle = kind === 'sight' ? '#0d3450' : '#533713';
+      g.font = 'bold ' + d * 1.65 + 'px ' + FONT;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(kind === 'sight' ? '?' : '♪', 0, 0);
+    } else if (kind === 'share') {
+      g.strokeStyle = '#49235c';
+      g.scale(d / 13, d / 13);
+      g.translate(-12, -12);
+      g.lineWidth = 2.6;
+      for (const [path] of ICONS.special) g.stroke(new Path2D(path));
+    } else if (kind === 'push' || kind === 'back') {
+      // two chevrons: on (pointing up), or back (pointing down)
+      const s = kind === 'push' ? 1 : -1;
+      for (const y of [-0.35, 0.35]) { g.moveTo(-k * 0.8, (y + 0.45 * s) * k); g.lineTo(0, (y - 0.35 * s) * k); g.lineTo(k * 0.8, (y + 0.45 * s) * k); }
+      g.stroke();
+    } else if (kind === 'reload') {
+      // a round arrow
+      g.arc(0, 0, k * 0.75, -Math.PI * 0.35, Math.PI * 1.35);
+      g.stroke();
+      g.beginPath();
+      const a = -Math.PI * 0.35, ex = Math.cos(a) * k * 0.75, ey = Math.sin(a) * k * 0.75;
+      g.moveTo(ex - k * 0.5, ey - k * 0.15); g.lineTo(ex + k * 0.1, ey + k * 0.05); g.lineTo(ex - k * 0.05, ey + k * 0.6);
+      g.stroke();
+    } else if (kind === 'heal') {
+      g.moveTo(0, -k * 0.85); g.lineTo(0, k * 0.85); g.moveTo(-k * 0.85, 0); g.lineTo(k * 0.85, 0);
+      g.lineWidth = Math.max(1.5, d * 0.32);
+      g.stroke();
+    } else if (kind === 'grenade') {
+      g.arc(0, k * 0.15, k * 0.6, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.moveTo(-k * 0.1, -k * 0.45); g.lineTo(k * 0.45, -k * 0.85);
+      g.stroke();
+    } else {
+      // getting to cover: a shield
+      g.moveTo(0, -k * 0.9); g.lineTo(k * 0.75, -k * 0.55); g.lineTo(k * 0.6, k * 0.35); g.lineTo(0, k * 0.95); g.lineTo(-k * 0.6, k * 0.35); g.lineTo(-k * 0.75, -k * 0.55);
+      g.closePath();
+      g.fill();
+    }
+    pic = { c, w: size / ratio, o };
+    actionPics.set(key, pic);
+    return pic;
+  }
+  // each action icon and what it says (the menu's key, and Raid history's "What the marks mean")
+  const ACTION_KEYS = [['push', T('Pushing')], ['back', T('Falling back')], ['reload', T('Reloading')],
+    ['heal', T('Healing')], ['grenade', T('Throwing a grenade')], ['cover', T('Taking cover')],
+    ['sight', T('Spotted another bot')], ['voice', T('Voice call')], ['share', T('Contact shared')]];
+  function actionIcon(kind) {
+    const icon = document.createElement('canvas'), pic = actionPic(kind, 8);
+    icon.width = icon.height = pic.c.width;
+    icon.getContext('2d').drawImage(pic.c, 0, 0);
+    return icon;
+  }
+  function actionLegend() {
+    const group = mk('details', 'actionLegend');
+    group.appendChild(mk('summary', '', T('Action icon key')));
+    const keys = mk('div');
+    for (const [kind, word] of ACTION_KEYS) {
+      const item = mk('span');
+      item.append(actionIcon(kind), word);
+      keys.appendChild(item);
+    }
+    group.appendChild(keys);
+    return group;
+  }
+  $('actionLegend').appendChild(actionLegend());
+  // a bot's part in its squad's tactic, in a word or two
+  function tacticWord(q) {
+    if (q.f === 'S03') return q.r === 'support' ? T('Support') : q.r === 'rear' ? T('Rear') : T('Flank');
+    if (q.f === 'S02') return T('Second way');
+    if (q.f === 'S04') return T('Cover mate');
+    if (q.f === 'S05') return squadPart(q);
+    if (q.f === 'S06') return T('Squad assault');
+    if (q.f === 'S10') return q.r === 'throw' ? T('Grenade') : T('Hold angle');
+    if (q.f === 'S11') return T('Siege');
+    if (q.f === 'S01') return T('Crossfire');
+    return T('Squad tactic');
+  }
+  function drawDoing(scale) {
+    if (prefs.actionIcons === false) return;
+    const d = ACTION_RADIUS * scale;
+    for (const m of live) {
+      if (!m.dyn || m.c === 'Corpse' || m.gh || !Number.isFinite(m.cx) || isHidden(m.c) || inArea(m) || !hasDetails(m)) continue;
+      if (HIST && prefs.hpNoPeople) return;
+      if (m.c !== 'Main Player' && offFloor(m.cx, m.cy, m.cz)) continue;
+      const kind = KINDS[m.c] || OTHER;
+      if (kind.shape !== 'arrow') continue;
+      const s = toScreen(m.cx, m.cy), r = 8 * scale * kind.size;
+      if (s[0] < -40 || s[1] < -40 || s[0] > vw + 40 || s[1] > vh + 40) continue;
+      const alpha = otherFloor(m.cx, m.cy, m.cz) !== 0 ? 0.55 : 1;
+      const act = actionOf(m);
+      if (act) {
+        const pic = actionPic(act, d);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(pic.c, s[0] - r * 1.05 - pic.o, s[1] - r * 1.05 - pic.o, pic.w, pic.w);
+        ctx.globalAlpha = 1;
+      }
+    }
   }
   // which letter an ORBIT squad's objective is drawn with: K kills, L loot, Q quest, E extract camp, A airdrop, and a
   // rush by where it's to: S spawns, B a boss, R a marked room, N a sniper's overwatch, C one of its own
@@ -8962,37 +11556,17 @@
       }
       mini.whole = whole;
     }
-    // where everybody has been, as squares of red: the more, the stronger
-    const s = replay.scan;
-    if (s && s.done && mini.heatFor !== s) {
-      mini.heatFor = s;
-      mini.heat = mk('canvas');
-      mini.heat.width = Math.round(W * ratio);
-      mini.heat.height = Math.round(H * ratio);
-      const g = mini.heat.getContext('2d'), cell = Math.max(2, Math.round(2.5 * ratio)), counts = new Map();
-      let most = 1;
-      for (const spots of s.heat.values()) {
-        for (let i = 0; i < spots.length; i += 3) {
-          const p = miniPlace(spots[i], spots[i + 1]), key = Math.floor(p[0] * ratio / cell) + Math.floor(p[1] * ratio / cell) * 4096, n = (counts.get(key) || 0) + 1;
-          counts.set(key, n);
-          if (n > most) most = n;
-        }
-      }
-      const cap = Math.max(4, most * 0.35);
-      for (const [key, n] of counts) {
-        g.fillStyle = 'rgba(255, 72, 40, ' + Math.min(0.85, 0.18 + 0.67 * n / cap).toFixed(2) + ')';
-        g.fillRect((key % 4096) * cell, Math.floor(key / 4096) * cell, cell, cell);
-      }
-    }
+    // where everybody has been: the heat map's own picture, small (see heatPicture)
+    const pic = heatPicture(W / Math.max(1, map.max.x - map.min.x));
     const g = mini.el.getContext('2d');
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, W, H);
     g.fillStyle = '#0c0c12';
     g.fillRect(0, 0, W, H);
-    g.globalAlpha = 0.75;
+    g.globalAlpha = pic ? 0.55 : 0.75;
     g.drawImage(mini.base, 0, 0, W, H);
     g.globalAlpha = 1;
-    if (mini.heat && mini.heatFor === s) g.drawImage(mini.heat, 0, 0, W, H);
+    if (pic) layHeat(g, pic, miniPlace);
     for (const m of live) {
       if (!m.dyn || m.c === 'Corpse' || isHidden(m.c) || inArea(m) || !Number.isFinite(m.cx)) continue;
       const p = miniPlace(m.cx, m.cy), big = PEOPLE.includes(m.c);
@@ -9004,148 +11578,645 @@
       g.strokeStyle = '#000';
       g.stroke();
     }
-    // what the screen shows
+    // What the screen shows: the rest dimmed, and its edge drawn, kept inside the minimap (zoomed far out, the
+    // screen is bigger than the map: nothing's dimmed and the edge is the minimap's own)
     const corners = [toMap(0, 0), toMap(vw, 0), toMap(vw, vh), toMap(0, vh)].map(c => miniPlace(c[0], c[1]));
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, W, H);
+    g.clip();
+    g.beginPath();
+    g.rect(0, 0, W, H);
+    corners.forEach((c, i) => { if (i) g.lineTo(c[0], c[1]); else g.moveTo(c[0], c[1]); });
+    g.closePath();
+    g.fillStyle = 'rgba(8, 8, 14, 0.45)';
+    g.fill('evenodd');
     g.beginPath();
     corners.forEach((c, i) => { if (i) g.lineTo(c[0], c[1]); else g.moveTo(c[0], c[1]); });
     g.closePath();
     g.lineWidth = 1.5;
-    g.strokeStyle = '#fff';
+    g.strokeStyle = 'rgba(123, 156, 255, 0.95)';
     g.stroke();
+    g.restore();
   }
 
-  // ---- the Raid window ----
-  const raidWin = mk('div', 'ui win');
-  raidWin.id = 'raidWin';
-  raidWin.hidden = true;
-  raidWin.innerHTML = '<div id="rvWhen"><span id="rvClock"></span><input type="range" id="rvSeek" min="0" max="1000" step="1" value="0"><small id="rvWhenNote"></small></div><div id="rvBody" class="winBody"></div>';
-  document.body.appendChild(raidWin);
-  const histWin = mk('div', 'ui win');
-  histWin.id = 'histWin';
-  histWin.hidden = true;
-  histWin.innerHTML = '<div class="winHead"><b id="hwTitle"></b><span class="grow"></span><button id="hwImport" type="button"></button><button id="hwRefresh" type="button"></button><button id="hwClose" type="button" class="winX" aria-label="Close">×</button></div><div id="hwBody" class="winBody"></div>';
-  document.body.appendChild(histWin);
-  $('rvWhenNote').textContent = T('The moment of the raid shown under Objectives and Loot.');
-  $('hwTitle').textContent = T('Raid history');
-  $('hwImport').textContent = T('Import raid');
-  $('hwImport').title = T('Add a raid exported from another Satellite, or from Raid Review (a zip).');
-  $('hwRefresh').textContent = T('Refresh');
-  const RV_TABS = [['overview', T('Overview')], ['stats', T('Stats')], ['timeline', T('Timeline')], ['behaviour', T('Behaviour')], ['objectives', T('Objectives')], ['loot', T('Loot')], ['settings', T('Settings')]];
-  let rvTab = 'overview', rvSort = { key: 'kills', dir: -1 }, rvOpenRow = '', rvView = null, rvPrint = '';
+  // ---- the raid history page ------------------------------------------------------------------------------------
+  // /satellite/raids/ is a page of its own (see HIST): the raids recorded, each looked into as Raid Review lays it out,
+  // in Satellite's look. Every view has an address of its own, so it can be gone to straight away, kept or shared:
+  //   raids/                 the raids recorded, the newest first (Recent raids)
+  //   raids/<id>             one of them: its Overview
+  //   raids/<id>/<tab>       its Stats, Timeline, Map (the raid played on the map), Behaviour or Settings
+  // A raid opened is loaded once (startReplay) and stays loaded while its tabs are gone through. Its Map is the replay:
+  // the Raid list down the left as its legend, what was going on at the moment shown down the right, and the timeline
+  // under the map.
+  const HP_TABS = [['overview', T('Overview')], ['stats', T('Stats')], ['timeline', T('Timeline')], ['map', T('Map')], ['behaviour', T('Behaviour')]];
+  // (a raid's Settings tab is gone: Export and Delete are in its head. An address to it goes to the Overview.)
+  const HP_ALL = HP_TABS.map(t => t[0]);
+  // what the address says: the raid ('' for the list) and its tab ('list' for the list)
+  const hp = { id: '', tab: 'list' };
+  // hpPrint: the view last drawn (its scroll is kept while it's the same). hpFailed: the raid that couldn't be loaded.
+  // rvWas: the replay was playing when its Map was left (it plays on when it's back)
+  let hpPrint = '', hpFailed = '', hpSideAt = 0, rvWas = false, hpFrom = 'overview', hpMeasure = () => {};
+  // how far down each view was scrolled, so going back to it (Close on the map) finds it as it was left
+  const hpScroll = new Map();
+  let rvSort = { key: 'kills', dir: -1 }, rvOpenRow = '', rvView = null, rvBehFocus = '', rvBehDrop = () => {};
   const rvFilter = { text: '', act: '' }, rvLoot = { min: 0, where: '', text: '', who: '' };
-  // While a raid is open, a bar under the top one: back to the raids, which raid it is, and its tabs. Map is the
-  // raid played on the map; each of the others fills the page under the bar.
-  const raidNav = mk('div', 'ui');
-  raidNav.id = 'raidNav';
-  raidNav.hidden = true;
-  raidNav.innerHTML = '<button id="rnBack" type="button"></button><b id="rnTitle"></b><nav id="rnTabs"></nav><button id="rnLeave" type="button"></button>';
-  document.body.appendChild(raidNav);
-  $('rnBack').textContent = '‹ ' + T('Raids');
-  $('rnBack').title = T('Every raid recorded');
-  $('rnLeave').textContent = T('Leave');
-  $('rnLeave').title = T('Leave the replay: back to the live map');
-  for (const [key, name] of [['map', T('Map')]].concat(RV_TABS)) {
-    const b = mk('button', '', name);
+  const hpPage = mk('div', 'ui');
+  hpPage.id = 'hp';
+  hpPage.hidden = true;
+  // A raid's head, one row the same on every tab (the Map's too, so a tab is where it was whichever is shown): back to
+  // all the raids, which raid and how it went, its tabs, then on the right Export and Delete raid, or on the Map the
+  // map's own tools in their place (the floors, Selected floor only, Positions | Heat map, Close map), so the map has
+  // all the room under the one row. It's there, the same size, from the moment a raid is asked for, so nothing moves
+  // once it's loaded.
+  hpPage.innerHTML = '<div id="hpHead"><div id="hpTop"><a id="hpBack" class="btn ghost"></a><div id="hpTitleBox"><div id="hpTitle"></div><div id="hpSub"></div></div>'
+    + '<nav id="hpTabs"></nav><span class="grow"></span>'
+    + '<span id="hpMapBar"><span id="hpFloorHome"></span>'
+    + '<label id="hpFloorOnly"><input type="checkbox" id="hpFloorOnlyBox"><span></span></label><span class="seg" id="hpView"></span>'
+    + '<button id="hpLegendBtn" type="button"></button><button id="hpPanels" type="button"></button><a id="hpClose" class="btn close"></a></span>'
+    + '<a id="hpExport" class="btn" download></a><button id="hpDelete" class="danger" type="button"></button></div></div>'
+    + '<div id="hpBody"></div>';
+  document.body.appendChild(hpPage);
+  // beside the map, on the right: what was going on at the moment shown (see hpSideShow)
+  const hpSide = mk('aside', 'ui');
+  hpSide.id = 'hpSide';
+  hpSide.hidden = true;
+  document.body.appendChild(hpSide);
+  // the map's legend, over the Raid list down the left (see showKey)
+  const hpLegend = mk('details');
+  hpLegend.id = 'hpLegend';
+  hpLegend.open = prefs.hpOpen && prefs.hpOpen.legend === true;
+  hpLegend.ontoggle = () => { prefs.hpOpen = Object.assign({}, prefs.hpOpen, { legend: hpLegend.open }); save(); };
+  hpLegend.append(mk('summary', '', T('What the marks mean')), mk('div', '', ''));
+  hpLegend.lastChild.id = 'hpLegendBody';
+  const hpUrl = (id, tab) => 'raids/' + (id ? encodeURIComponent(id) + (tab && tab !== 'overview' && tab !== 'list' ? '/' + tab : '') : '');
+  // a link to a view: gone to on the page itself, or in another tab as any link (Ctrl, the middle button)
+  function hpLink(a, id, tab) {
+    a.href = hpUrl(id, tab);
+    a.onclick = e => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); hpGo(id, tab); };
+    return a;
+  }
+  function hpGo(id, tab, replace) {
+    const url = new URL(hpUrl(id, tab), document.baseURI).href;
+    if (url !== location.href) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+    hpRoute();
+  }
+  const hpAbout = id => replay && replay.about.id === id ? replay.about : (historyRaids || []).find(r => r.id === id) || null;
+  // the view the address asks for: the raid it names loaded first, if it isn't
+  async function hpRoute() {
+    const rest = location.pathname.slice(ROOT.length).replace(/^raids\/?/, '').split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch (e) { return ''; } });
+    const id = /^[\w-]{1,80}$/.test(rest[0] || '') ? rest[0] : '';
+    const tab = !id ? 'list' : HP_ALL.includes(rest[1]) ? rest[1] : 'overview';
+    if (id && rest[1] && !HP_ALL.includes(rest[1])) { history.replaceState(null, '', new URL(hpUrl(id, tab), document.baseURI).href); }
+    const was = hp.tab;
+    // the tab the map was opened from: its Close goes back there
+    if (tab === 'map' && was !== 'map') hpFrom = was !== 'list' && hp.id === id ? was : 'overview';
+    // leaving the Map: the replay waits, and plays on when it's back
+    if (was === 'map' && tab !== 'map' && replay) { rvWas = replay.playing; replay.playing = false; }
+    if (was !== 'map' && tab === 'map' && replay && replay.about.id === id && rvWas) replay.playing = true;
+    hp.id = id;
+    hp.tab = tab;
+    if (!id && (was !== 'list' || !historyRaids)) loadHistory();
+    if (id && (!replay || replay.about.id !== id)) {
+      if (!historyRaids) await loadHistory();
+      if (hp.id !== id) return;
+      const about = hpAbout(id);
+      if (!about) { hpFailed = id; hpShow(); return; }
+      rvWas = false;
+      // (another raid asked for while this one loaded: that one, now this one's out of the way)
+      if (historyBusy) { hpShow(); return; }
+      await startReplay(about);
+      if (hp.id !== id) { hpRoute(); return; }
+    }
+    hpShow();
+  }
+  window.addEventListener('popstate', () => { if (HIST) hpRoute(); });
+  const hpToMap = () => { if (HIST && hp.tab !== 'map' && hp.id) hpGo(hp.id, 'map'); };
+  for (const [key, name] of HP_TABS) {
+    const a = hpLink(mk('a', 'tab', name), '', key);
+    a.dataset.tab = key;
+    $('hpTabs').appendChild(a);
+  }
+  $('hpBack').textContent = '‹ ' + T('All raids');
+  $('hpBack').title = T('Back to every raid recorded');
+  hpLink($('hpBack'), '', 'list');
+  $('hpDelete').textContent = T('Delete raid');
+  $('hpDelete').title = T('Delete the recording of this raid (press twice)');
+  // pressed once it asks to be pressed again; a few seconds on, it's as it was
+  $('hpDelete').onclick = async () => {
+    const b = $('hpDelete'), id = hp.id;
+    if (!b.classList.contains('sure')) {
+      b.classList.add('sure');
+      b.textContent = T('Press again to be sure');
+      setTimeout(() => { b.classList.remove('sure'); b.textContent = T('Delete raid'); }, 3500);
+      return;
+    }
+    b.classList.remove('sure');
+    b.textContent = T('Delete raid');
+    try { await fetch('api/history/delete?id=' + encodeURIComponent(id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+    leaveReplay();
+    hpGo('', 'list', true);
+  };
+  $('hpExport').textContent = T('Export raid');
+  $('hpExport').title = T('Export this raid as a zip, to share.');
+  $('hpClose').textContent = '✕ ' + T('Close map');
+  $('hpClose').title = T('Back to the raid (Escape)');
+  $('hpFloorOnly').title = T('Only who and what is on the floor shown (Map > Selected floor only)');
+  $('hpFloorOnly').querySelector('span').textContent = T('Selected floor only');
+  $('hpFloorOnly').querySelector('span').dataset.short = T('This floor only');
+  $('hpFloorOnlyBox').onchange = e => { prefs.floorOnly = e.target.checked; save(); squadPanePrint = ''; dirty = true; };
+  for (const [v, text, title] of [['pos', T('Positions'), T('Everybody where they were at the moment shown')], ['heat', T('Heat map'), T('Where everybody was over the whole raid: hotter the longer. For the kinds of people switched on under Raid.')]]) {
+    const b = mk('button', '', text);
     b.type = 'button';
-    b.dataset.tab = key;
-    b.onclick = () => { if (key === 'map') rvShut(false); else rvOpen(key); };
-    $('rnTabs').appendChild(b);
+    b.dataset.v = v;
+    b.title = title;
+    b.onclick = () => { prefs.heat = v === 'heat'; save(); replayShown = ''; showReplay(); dirty = true; };
+    $('hpView').appendChild(b);
   }
-  let rnPrint = '', rvWas = false;
-  function rnShow() {
-    const r = replay, at = raidWin.hidden ? 'map' : rvTab, print = r ? r.about.id + '|' + at : '';
-    if (print === rnPrint) return;
-    rnPrint = print;
-    raidNav.hidden = !r;
-    if (!r) return;
-    const a = r.about, out = a.exit ? spaced(EXITS[a.exit] || a.exit) : '';
-    $('rnTitle').textContent = placeName(a.loc) + ' · ' + new Date(a.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }) + (out ? ' · ' + out : '');
-    for (const b of $('rnTabs').children) b.classList.toggle('on', b.dataset.tab === at);
+  // (on a phone the panel beside the map is folded away, and comes up over the map from here)
+  // (and the Raid list with the map's key, from Legend: one of the two at a time)
+  $('hpPanels').textContent = T('Details');
+  $('hpPanels').onclick = () => { document.body.classList.remove('hpLegend'); document.body.classList.toggle('hpPanes'); hpShow(); };
+  $('hpLegendBtn').textContent = T('Legend');
+  $('hpLegendBtn').onclick = () => { document.body.classList.remove('hpPanes'); document.body.classList.toggle('hpLegend'); keyPrint = ''; rosterPrint = null; hpShow(); };
+  if (HIST) {
+    $('hpFloorHome').appendChild($('floorBadge'));
+    // one row at the top of the history page, not two: Satellite's own bar is folded into it (see placeQuick)
+    $('hpTop').prepend($('brand'), $('modeNav'));
+    $('hpMapBar').prepend($('fit'), $('full'));
+    $('hpTop').appendChild($('langBox'));
+    // the menu, as the live map's: here the panel beside the map, on its Settings (pressed again, put away)
+    const hpMenu = mk('button', '', '☰ ' + T('Menu'));
+    hpMenu.id = 'hpMenu';
+    hpMenu.type = 'button';
+    hpMenu.onclick = () => {
+      const shown = phone.matches ? document.body.classList.contains('hpPanes') : !prefs.hpSideOff;
+      const close = shown && prefs.hpTab === 'settings';
+      prefs.hpTab = 'settings';
+      if (phone.matches) { document.body.classList.remove('hpLegend'); document.body.classList.toggle('hpPanes', !close); } else prefs.hpSideOff = close;
+      save();
+      hpShow();
+      hpSideShow();
+    };
+    $('hpTop').appendChild(hpMenu);
+    document.documentElement.classList.add('oneBar');
+    $('sideHead').querySelector('b').textContent = T('Legend');
+    hpLink($('histRaids'), '', 'list');
+    // whose work the raid history stands on, wherever Satellite's own name is
+    $('credit').textContent = 'Satellite · © Fums · Raid Review © Chazut & Ekky';
+    $('credit').title = T('Satellite by Fums. The raid history is built on Raid Review, by Chazut and Ekky.');
+    // (the name in the bar and that line: the credits, on the page of every raid)
+    $('brand').onclick = $('credit').onclick = () => { hpGo('', 'list'); requestAnimationFrame(() => { const c = $('hpCredits'); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); }); };
+    // what's laid over the map keeps clear of the head and the map's bar over it (--hp-under), and the kill feed of the
+    // timeline under it (--bar-over), however tall either is: measured whenever one changes size
+    const measureHp = () => {
+      const st = document.body.style, head = hpPage.hidden ? 0 : hpPage.getBoundingClientRect().bottom;
+      const bar = $('replayBar'), over = bar.hidden ? 0 : window.innerHeight - bar.getBoundingClientRect().top;
+      st.setProperty('--hp-under', Math.round(head) + 'px');
+      st.setProperty('--bar-over', Math.round(over) + 'px');
+      const toolbar = $('hpMapBar');
+      st.setProperty('--action-under', Math.ceil(Math.max(head, toolbar.getBoundingClientRect().bottom)) + 'px');
+    };
+    if (window.ResizeObserver) { const watchSize = new ResizeObserver(measureHp); watchSize.observe(hpPage); watchSize.observe($('hpMapBar')); watchSize.observe($('replayBar')); }
+    window.addEventListener('resize', measureHp);
+    hpMeasure = measureHp;
+    // Behaviour: a sort picked out goes back to all of them on a press anywhere but the sorts and the bars
+    document.addEventListener('pointerdown', e => {
+      if (hp.tab !== 'behaviour' || !rvBehFocus || !(e.target instanceof Element) || e.target.closest('.behShare, .behPlot')) return;
+      rvBehDrop();
+    });
+    // Escape on the map: back to the raid
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || hp.tab !== 'map' || !hp.id || /^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '')) return;
+      hpGo(hp.id, hpFrom || 'overview');
+    });
   }
-  $('rnBack').onclick = () => openHistWin(true);
-  $('rnLeave').onclick = () => leaveReplay();
-  function rvOpen(tab) {
-    if (!replay) return;
-    if (tab) rvTab = tab;
-    histWin.hidden = true;
-    if (raidWin.hidden) rvWas = replay.playing;
-    replay.playing = false;
-    raidWin.hidden = false;
-    rvShow();
-    replayShown = '';
-    showReplay();
+
+  // what's shown: the view the address asks for
+  function hpShow() {
+    if (!HIST) return;
+    const r = replay && replay.about.id === hp.id ? replay : null, onMap = hp.tab === 'map' && !!r;
+    // (how far down the view shown was, kept for coming back to it: see hpScroll)
+    if (!$('hpBody').hidden && hpPrint) hpScroll.set(hpPrint, $('hpBody').scrollTop);
+    hpPage.hidden = false;
+    document.body.classList.toggle('hpMap', onMap);
+    // (on the raids page the row has only Satellite's logo, the switch and the language: there's no raid)
+    $('hpHead').hidden = false;
+    $('hpHead').classList.toggle('noRaid', !hp.id);
+    $('hpMapBar').hidden = !onMap;
+    $('hpBody').hidden = onMap;
+    $('replayBar').hidden = !onMap;
+    hpSide.hidden = !onMap || (!!prefs.hpSideOff && !phone.matches);
+    hpSideTab.hidden = !onMap || !prefs.hpSideOff || phone.matches;
+    if ($('hpMenu')) {
+      $('hpMenu').hidden = !onMap;
+      $('hpMenu').classList.toggle('on', onMap && prefs.hpTab === 'settings' && (phone.matches ? document.body.classList.contains('hpPanes') : !prefs.hpSideOff));
+    }
+    if (!onMap) document.body.classList.remove('hpPanes', 'hpLegend');
+    $('hpPanels').classList.toggle('on', document.body.classList.contains('hpPanes'));
+    $('hpLegendBtn').classList.toggle('on', document.body.classList.contains('hpLegend'));
+    const a = hp.id ? hpAbout(hp.id) : null;
+    const when = a ? new Date(a.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    document.title = (a ? placeName(a.loc) + ' · ' + when : T('Raid history')) + ' · Satellite';
+    if (hp.id && !a) {
+      // (not known yet: the head as it'll be, so it doesn't grow once the raid's loaded)
+      $('hpTitle').textContent = hpFailed === hp.id ? T('Raid not found') : T('Loading the raid…');
+      $('hpSub').textContent = ' ';
+      for (const b of $('hpTabs').children) { hpLink(b, hp.id, b.dataset.tab); b.classList.toggle('on', b.dataset.tab === hp.tab); }
+      $('hpExport').hidden = $('hpDelete').hidden = true;
+    }
+    if (hp.id && a) {
+      // which raid (the map, big) and how it went: the outcome as a tag, then when, how long and whose
+      $('hpTitle').textContent = placeName(a.loc);
+      const sub = $('hpSub'), out = outcomeOf(a);
+      sub.textContent = '';
+      const tag = mk('span', 'outTag ' + out.cls, out.text);
+      if (out.tip) tag.title = out.tip;
+      sub.append(tag, mk('span', '', [when, clockText(a.ms - (a.lead || 0)), a.name ? latin(a.name) + (sideOf(a) ? ' · ' + sideOf(a) : '') : ''].filter(Boolean).join('  ·  ')));
+      $('hpTitleBox').title = placeName(a.loc) + '\n' + [when, clockText(a.ms - (a.lead || 0)), a.name ? latin(a.name) + (sideOf(a) ? ' · ' + sideOf(a) : '') : ''].filter(Boolean).join('  ·  ')
+        + (out.tip ? '\n' + out.tip : '');
+      for (const b of $('hpTabs').children) { hpLink(b, hp.id, b.dataset.tab); b.classList.toggle('on', b.dataset.tab === hp.tab); }
+      hpLink($('hpClose'), hp.id, hpFrom || 'overview');
+      // the zip named by when, the map and PMC or Scav: "Satellite-raid-20261126-155854-Customs-PMC.zip"
+      const stamp = (/^\d{8}-\d{6}/.exec(hp.id) || [hp.id])[0], kind = a.side === 'Savage' ? 'Scav' : a.side ? 'PMC' : '';
+      $('hpExport').href = 'api/history/export?id=' + encodeURIComponent(hp.id) + '&name=' + encodeURIComponent([stamp, placeName(a.loc), kind].filter(Boolean).join(' '));
+      // (a raid still being recorded can't be exported or deleted yet)
+      $('hpExport').hidden = $('hpDelete').hidden = !!a.live || onMap;
+    }
+    // the Raid list down the left, as the map's legend (on a phone, over the map from Legend)
+    const listed = onMap && (!phone.matches || document.body.classList.contains('hpLegend'));
+    if ($('side').hidden === listed) toggleSide(listed, false);
+    if (onMap) {
+      $('hpFloorOnlyBox').checked = !!prefs.floorOnly;
+      measureCover();
+      hpMeasure();
+      replayShown = '';
+      showReplay();
+      hpSideShow();
+      dirty = true;
+      return;
+    }
+    const box = $('hpBody'), print = hp.id + '|' + hp.tab, keep = hpScroll.get(print) || 0;
+    hpPrint = print;
+    box.textContent = '';
+    const wrap = mk('div', 'hpWrap');
+    box.appendChild(wrap);
+    if (!hp.id) hpList(wrap);
+    else if (hpFailed === hp.id && !r) {
+      wrap.appendChild(mk('p', 'winNote', hpAbout(hp.id) ? T('That raid couldn\'t be loaded.') : T('There\'s no raid recorded at this address: it may have been deleted.')));
+      wrap.appendChild(hpLink(mk('a', 'btn', '‹ ' + T('Recent raids')), '', 'list'));
+    } else if (!r) wrap.appendChild(mk('p', 'winNote', T('Loading the raid…')));
+    else {
+      const s = scanReplay(r);
+      if (!s.done) wrap.appendChild(mk('p', 'winNote', T('Working it out…')));
+      else ({ overview: rvOverview, stats: rvStats, timeline: rvTimeline, behaviour: rvBehaviour })[hp.tab](wrap, r, s);
+    }
+    for (const lay of chartsToLay.splice(0)) lay();
+    box.scrollTop = keep;
   }
-  function rvShut(play) {
-    if (raidWin.hidden) return;
-    raidWin.hidden = true;
-    if (replay && (play || rvWas)) replay.playing = true;
-    rnShow();
-    replayShown = '';
-    showReplay();
-    dirty = true;
-  }
-  // to a moment of the raid on the map: a little before it, at the place or following the one it's about
+  // the raids page, after the list of raids came again
+  function showWins() { if (HIST && hp.tab === 'list') hpShow(); }
+  // what used to open the Raid window: the raid's view on the page (the whole raid looked into)
+  function rvShow() { if (HIST && hp.tab !== 'map') hpShow(); }
+
+  // to a moment of the raid on the map: a little before it, playing, at the place or following the one it's about
   function rvGo(t, at, id) {
     if (!replay) return;
     seekReplay(Math.max(0, t - 2500));
-    rvShut(true);
+    replay.playing = true;
+    rvWas = true;
+    hpToMap();
     const m = id !== null && id !== undefined ? liveById.get(id) : null;
     if (m) watch(m); else if (Array.isArray(at)) goTo(at[0], at[1]);
+    replayShown = '';
+    showReplay();
   }
-  $('rvSeek').oninput = e => { if (!replay) return; seekReplay(replay.total * (+e.target.value) / 1000); $('rvClock').textContent = clockText(replay.at) + ' / ' + clockText(replay.total); if (rvTab === 'objectives' || rvTab === 'loot') rvShow(); };
-  function rvShow() {
-    const r = replay;
-    rnShow();
-    if (!r || raidWin.hidden) return;
-    const a = r.about, box = $('rvBody');
-    $('rvWhen').hidden = !(rvTab === 'objectives' || rvTab === 'loot');
-    $('rvClock').textContent = clockText(r.at) + ' / ' + clockText(r.total);
-    $('rvSeek').value = String(Math.round(1000 * r.at / r.total));
-    const keep = box.scrollTop, same = rvPrint === a.id + '|' + rvTab;
-    rvPrint = a.id + '|' + rvTab;
-    box.textContent = '';
-    const s = scanReplay(r);
-    if (!s.done && rvTab !== 'settings') { box.appendChild(mk('p', 'winNote', T('Working it out…'))); return; }
-    ({ overview: rvOverview, stats: rvStats, timeline: rvTimeline, behaviour: rvBehaviour, objectives: rvObjectives, loot: rvLootTab, settings: rvSettings })[rvTab](box, r, s);
-    for (const lay of chartsToLay.splice(0)) lay();
-    box.scrollTop = same ? keep : 0;
+
+  // ---- Recent raids: every raid kept, as a table (as Raid Review's), with what's to be done with them all ----
+  const sideOf = a => a.side === 'Savage' ? T('Scav') : a.side === 'Usec' ? T('PMC (USEC)') : a.side === 'Bear' ? T('PMC (BEAR)') : '';
+  // How a raid went, as said everywhere: { text, cls (good, bad, live, cut), tip }. A raid whose end never came
+  // (the game closed or crashed first) says so, rather than nothing.
+  const outcomeOf = a => a.live ? { text: T('Recording now'), cls: 'live' }
+    : a.exit ? { text: spaced(EXITS[a.exit] || a.exit) + (a.exitName && a.exit === 'Survived' ? ' · ' + exitShown(a) : ''), cls: a.exit === 'Survived' ? 'good' : a.exit === 'Killed' ? 'bad' : '' }
+    : a.died ? { text: T('Killed in action'), cls: 'bad' }
+    : { text: T('Ended abruptly'), cls: 'cut', tip: T('The end of this raid wasn\'t recorded: the game was closed or crashed before the raid was over.') };
+  // the raids played: not the map scanner's runs ("Map scan" is how they end), which aren't listed or counted
+  const isScan = r => r.exitName === 'Map scan';
+  // a raid's extract by the name the game shows ("Courtyard", not "E8_yard"; the server says it), and an end event's
+  // extract the same way when it's that raid's
+  function exitShown(a) { return a.exitTitle || a.exitName || ''; }
+  function exitSaid(ex, a) { return ex && a && ex === a.exitName && a.exitTitle ? a.exitTitle : ex; }
+  function hpList(box) {
+    const listed = historyRaids ? historyRaids.filter(r => !isScan(r)) : null;
+    const tools = mk('div', 'winTools hpTools');
+    tools.appendChild(mk('b', 'hpCount', listed ? TP(listed.length, '{n} raid recorded', '{n} raids recorded') : ''));
+    tools.appendChild(mk('span', 'grow'));
+    const again = mk('button', '', T('Refresh'));
+    again.type = 'button';
+    again.title = T('Look for new raids');
+    again.onclick = () => { rrRaids = null; loadHistory(); };
+    const add = mk('button', '', hpImport && hpImport.busy ? T('Importing…') : T('Import raid'));
+    add.type = 'button';
+    add.disabled = !!(hpImport && hpImport.busy);
+    add.title = T('Add a raid exported from another Satellite, or from Raid Review (a zip).');
+    add.onclick = () => $('historyFile').click();
+    // what's to be done with all of them (delete them all, tidy up, Raid Review's own raids): put away until wanted
+    const manage = mk('button', hpManage ? 'on' : '', T('Manage recordings'));
+    manage.type = 'button';
+    manage.onclick = () => { hpManage = !hpManage; hpPrint = ''; hpShow(); };
+    tools.append(again, add, manage);
+    box.appendChild(tools);
+    if (hpManage) { const panel = mk('div', 'hpManage'); upkeep(panel); box.appendChild(panel); }
+    // Raid Review beside Satellite: each raid is recorded twice. Said, with what to do (Satellite leaves other mods
+    // as they are, so it doesn't turn Raid Review's recording off itself).
+    if (historyInfo && historyInfo.rr) {
+      const twice = mk('p', 'winNote', T('Raid Review is installed too, so every raid is recorded twice. Import its raids (Manage recordings > Raids from Raid Review), then remove Raid Review.') + ' ');
+      if (!hpManage) {
+        const open = mk('button', 'linkBtn', T('Manage recordings'));
+        open.type = 'button';
+        open.onclick = () => { hpManage = true; hpPrint = ''; hpShow(); };
+        twice.appendChild(open);
+      }
+      box.appendChild(twice);
+    }
+    // recording stopped (the live map's REC button, or here): said, with a way to start it again
+    if (historyOn && recState.paused) {
+      const said = mk('p', 'winNote bad', T('Recording is stopped: no raid is recorded until it\'s started again.') + ' ');
+      const start = mk('button', 'linkBtn', T('Start recording'));
+      start.type = 'button';
+      start.onclick = () => askRec(false);
+      said.appendChild(start);
+      box.appendChild(said);
+    }
+    // what came of an import
+    if (hpImport && hpImport.busy) box.appendChild(mk('p', 'winNote', T('Uploading and checking the raid. A long recording may take a moment.')));
+    else if (hpImport && hpImport.bad) box.appendChild(mk('p', 'winNote bad', T('That file isn\'t a raid exported by Satellite or Raid Review.')));
+    else if (hpImport && hpImport.ok) {
+      const said = mk('p', 'winNote', (hpImport.had ? T('This raid is here already.') : T('Raid imported.')) + ' ');
+      if (hpImport.id) said.appendChild(hpLink(mk('a', 'linkBtn', T('Open raid')), hpImport.id, 'overview'));
+      box.appendChild(said);
+    }
+    if (!historyRaids) { box.appendChild(mk('p', 'winNote', T('Loading…'))); return; }
+    if (!listed.length) box.appendChild(mk('p', 'winNote', historyOn ? T('No raids recorded yet. Play one: it shows here once it has begun.') : T('Raids aren\'t recorded: history.record is off in the server\'s config.jsonc.')));
+    else {
+      hpRecords(box);
+      rvSection(box, T('Every raid'));
+      const table = mk('table', 'board raids'), head = table.createTHead().insertRow();
+      for (const label of [T('Player'), T('Type'), T('Map'), T('Status'), T('Time in raid'), T('Date and time'), T('Kills'), T('Action')]) head.appendChild(mk('th', '', label));
+      const body = table.createTBody();
+      for (const r of listed) {
+        const row = body.insertRow();
+        row.className = 'pick';
+        row.title = T('Look into this raid');
+        const who = row.insertCell();
+        who.textContent = (r.name ? latin(r.name) : '—');
+        if (r.hl) who.appendChild(mk('small', '', T('headless')));
+        if (r.rr || r.imported) who.appendChild(mk('small', '', r.rr ? T('Imported from Raid Review') : T('imported')));
+        if (historyInfo.held && historyInfo.held.has(r.id)) { const tag = mk('small', 'recHeld', '★ ' + T('Record')); tag.title = T('Holds one of the records: kept, whatever the limits, until it\'s beaten'); who.appendChild(tag); }
+        row.insertCell().textContent = sideOf(r) || '—';
+        row.insertCell().textContent = placeName(r.loc);
+        const out = row.insertCell(), said = outcomeOf(r);
+        out.appendChild(mk('span', 'outTag ' + said.cls, said.text));
+        if (said.tip) out.title = said.tip;
+        row.insertCell().textContent = clockText(r.ms - (r.lead || 0));
+        row.insertCell().textContent = new Date(r.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        // (the raid's kills, and how many of them the player whose game recorded it made)
+        row.insertCell().textContent = (r.kills || 0) + (r.mine ? ' (' + T('{n} by {who}', { n: r.mine, who: r.name ? latin(r.name) : T('the player') }) + ')' : '');
+        const acts = row.insertCell();
+        acts.className = 'acts';
+        acts.append(hpLink(mk('a', 'btn', T('View')), r.id, 'overview'), hpLink(mk('a', 'btn', T('Map')), r.id, 'map'));
+        for (const link of acts.children) link.addEventListener('click', e => e.stopPropagation());
+        row.onclick = e => { if (e.ctrlKey || e.metaKey) window.open(hpUrl(r.id, 'overview')); else hpGo(r.id, 'overview'); };
+      }
+      const roll = mk('div', 'tableRoll');
+      roll.appendChild(table);
+      box.appendChild(roll);
+      box.appendChild(mk('p', 'winNote hpShowing', TP(listed.length, 'Showing {n} raid', 'Showing {n} raids')));
+    }
+    hpCredits(box);
   }
-  const sideName = p => p.sd === 'Usec' ? 'USEC' : p.sd === 'Bear' ? 'BEAR' : p.sd === 'Savage' ? T('Scav') : ONE[p.kind] || p.kind || '';
+  let hpManage = false;
+  // The records of every raid kept: how many, how long, and the best and worst of them, each a way into its raid.
+  // (A raid recorded before these were counted is counted by the server once, in the background: see "counting".)
+  // Each game that has Satellite records its own raids, as its own player: in a Fika raid every friend's game and the
+  // headless record it too. The records are everybody's together to begin with (All), with a leaderboard of the
+  // players, or one player's, picked in the tabs over them. A headless's raids aren't anybody's.
+  const whoseRaid = r => r.sid || r.name || '';
+  // what a raid got out with: what the player had on them as they extracted (newer recordings), else what they picked
+  // up in it; nothing for a raid they didn't get out of (or the map scanner's runs)
+  // What a raid got the player, extracted: what they got out with less what they went in with ("gain", the server
+  // works it out). A raid from before that was kept: what was picked up ("out" was all they had on them, kit and all).
+  const gotOut = r => r.exit === 'Survived' && r.exitName !== 'Map scan' ? (Number.isFinite(r.gain) ? r.gain : r.loot || 0) : 0;
+  function hpRecords(box) {
+    // (the map scanner's runs aren't raids anybody played: left out of the records)
+    const all = historyRaids.filter(r => !r.live && !r.hl && !isScan(r)), players = new Map();
+    for (const r of all) { const k = whoseRaid(r); if (!players.has(k)) players.set(k, { name: r.name ? latin(r.name) : T('Unknown'), raids: [] }); players.get(k).raids.push(r); }
+    const order = [...players].sort((x, y) => y[1].raids.length - x[1].raids.length);
+    const who = players.has(prefs.hpRecWho) ? prefs.hpRecWho : '';
+    const raids = who ? players.get(who).raids : all, counted = raids.filter(r => r.st);
+    const named = r => !who && players.size > 1 && r.name ? latin(r.name) + ' · ' : '';
+    rvSection(box, T('Records'));
+    // whose: tabs, All first, then each player with how many raids their game recorded
+    if (order.length) {
+      const tabs = mk('div', 'recTabs');
+      for (const [k, label, n] of [['', T('All players'), all.length]].concat(order.map(([k, p]) => [k, p.name, p.raids.length]))) {
+        const b = mk('button', k === who ? 'on' : '');
+        b.type = 'button';
+        b.append(mk('span', '', label), mk('small', '', String(n)));
+        b.title = k ? T('{who}\'s records: the raids their game recorded', { who: label }) : T('Every player\'s raids together, and how each did');
+        b.onclick = () => { prefs.hpRecWho = k; save(); hpShow(); };
+        tabs.appendChild(b);
+      }
+      box.appendChild(tabs);
+    }
+    const tiles = mk('div', 'statTiles recTiles');
+    const tile = (value, label, tip) => { const t = mk('div'); t.append(mk('b', '', value), mk('span', '', label)); if (tip) t.title = tip; tiles.appendChild(t); };
+    const played = raids.reduce((n, r) => n + Math.max(0, r.ms - (r.lead || 0)), 0), ended = raids.filter(r => r.exit || r.died);
+    const survived = ended.filter(r => r.exit === 'Survived').length;
+    tile(String(raids.length), T('Raids'));
+    tile(Math.floor(played / 3600000) + 'h ' + Math.floor(played % 3600000 / 60000) + 'm', T('Time in raid'));
+    tile(ended.length ? Math.round(100 * survived / ended.length) + '%' : '—', T('Survived'), TP(ended.length, 'Of the {n} raid whose end was recorded', 'Of the {n} raids whose end was recorded'));
+    tile(String(raids.reduce((n, r) => n + (r.mine || 0), 0)), T('Kills'));
+    tile(counted.length ? shortWorth(counted.reduce((n, r) => n + (r.loot || 0), 0)) + ' ₽' : '—', T('Looted'));
+    box.appendChild(tiles);
+    // with more than one player: how each did, as a little leaderboard (pressed: that player's records; the player
+    // picked lit). There on every tab, so picking one moves nothing under it.
+    if (order.length > 1) {
+      const table = mk('table', 'board recBoard'), head = table.createTHead().insertRow();
+      for (const [label, num] of [[T('Player'), 0], [T('Raids'), 1], [T('Time in raid'), 1], [T('Survived'), 1], [T('Kills'), 1], [T('Looted'), 1], [T('Most got out with'), 1]]) head.appendChild(mk('th', num ? 'num' : '', label));
+      const body = table.createTBody();
+      const rows = order.map(([k, p]) => {
+        const list = p.raids, ended = list.filter(r => r.exit || r.died), alive = ended.filter(r => r.exit === 'Survived').length;
+        return { k, name: p.name, n: list.length, time: list.reduce((n, r) => n + Math.max(0, r.ms - (r.lead || 0)), 0), surv: ended.length ? alive / ended.length : -1,
+          kills: list.reduce((n, r) => n + (r.mine || 0), 0), loot: list.reduce((n, r) => n + (r.loot || 0), 0), out: Math.max(0, ...list.map(gotOut)) };
+      }).sort((x, y) => y.kills - x.kills || y.loot - x.loot);
+      rows.forEach((x, i) => {
+        const row = body.insertRow();
+        row.className = 'pick' + (x.k === who ? ' on' : '');
+        row.title = x.k === who ? T('Back to every player') : T('{who}\'s records', { who: x.name });
+        row.onclick = () => { prefs.hpRecWho = x.k === who ? '' : x.k; save(); hpShow(); };
+        const name = row.insertCell();
+        name.append(mk('b', 'recRank', String(i + 1)), x.name);
+        for (const [v, cls] of [[String(x.n)], [Math.floor(x.time / 3600000) + 'h ' + Math.floor(x.time % 3600000 / 60000) + 'm'], [x.surv < 0 ? '—' : Math.round(100 * x.surv) + '%'],
+          [String(x.kills)], [x.loot ? shortWorth(x.loot) + ' ₽' : '—'], [x.out ? shortWorth(x.out) + ' ₽' : '—']]) { const c = row.insertCell(); c.className = 'num' + (cls ? ' ' + cls : ''); c.textContent = v; }
+      });
+      const roll = mk('div', 'tableRoll');
+      roll.appendChild(table);
+      box.appendChild(roll);
+    }
+    // the best of them: a card each, pressed to open that raid
+    const cards = mk('div', 'recCards');
+    const best = (list, of) => list.reduce((top, r) => !top || of(r) > of(top) ? r : top, null);
+    const card = (title, r, value, said) => {
+      const c = mk('a', 'recCard');
+      c.append(mk('span', 'recTitle', title), mk('b', '', value), mk('small', '', said || ''));
+      if (r) hpLink(c, r.id, 'overview'); else c.classList.add('none');
+      cards.appendChild(c);
+    };
+    const when = r => new Date(r.began).toLocaleDateString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short' });
+    const where = r => named(r) + placeName(r.loc) + ' · ' + when(r);
+    // the map played most (its own versions and seasons counted as it)
+    const maps = new Map();
+    for (const r of raids) { const base = placeName(String(r.loc).replace(/[@].*$/, '')); maps.set(base, (maps.get(base) || 0) + 1); }
+    const top = [...maps].sort((x, y) => y[1] - x[1])[0];
+    card(T('Most played map'), null, top ? top[0] : '—', top ? TP(top[1], '{n} raid', '{n} raids') : '');
+    cards.lastChild.classList.remove('none');
+    // the most got out of a raid with: what they had on them as they extracted (picked up, for older recordings)
+    const rich = best(raids.filter(r => gotOut(r) > 0), gotOut);
+    card(T('Most loot extracted'), rich, rich ? roubles(gotOut(rich)) : '—', rich ? where(rich) + (Number.isFinite(rich.gain) ? (Number.isFinite(rich.out) ? ' · ' + T('{n} with your kit', { n: shortWorth(rich.out) + ' ₽' }) : '') : ' · ' + T('picked up')) : T('No extract recorded yet'));
+    const item = best(counted.filter(r => r.best && r.best.v > 0), r => r.best.v);
+    card(T('Best loot'), item, item ? item.best.i : '—', item ? roubles(item.best.v) + ' · ' + where(item) : '');
+    const killer = best(raids.filter(r => r.mine > 0), r => r.mine);
+    card(T('Most kills'), killer, killer ? String(killer.mine) : '—', killer ? where(killer) : T('No kills yet'));
+    const crowd = best(counted.filter(r => r.bots > 0), r => r.bots);
+    card(T('Most bots'), crowd, crowd ? String(crowd.bots) : '—', crowd ? where(crowd) : '');
+    const hurt = best(counted.filter(r => r.hurt > 0), r => r.hurt);
+    card(T('Most damage taken'), hurt, hurt ? T('{n} HP', { n: hurt.hurt }) : '—', hurt ? where(hurt) : T('No damage taken yet'));
+    // (the longest of the raids they got out of alive)
+    // ("Map scan": the map scanner's own runs, not an extract)
+    const long = best(raids.filter(r => r.exit === 'Survived' && r.exitName !== 'Map scan'), r => r.ms - (r.lead || 0));
+    card(T('Longest raid extracted'), long, long ? clockText(long.ms - (long.lead || 0)) : '—', long ? where(long) + (long.exitName ? ' · ' + exitShown(long) : '') : T('No extract recorded yet'));
+    box.appendChild(cards);
+    if (historyInfo.counting) box.appendChild(mk('p', 'winNote', TP(historyInfo.counting, 'Counting {n} older raid for the records…', 'Counting {n} older raids for the records…')));
+  }
+  // what sort of team came in together, from who was in it: the player's own, a PMC squad (and its side), a boss and
+  // its guards, the Goons, or a group of one kind (Scavs, Rogues, Raiders, RUAF...)
+  function teamKind(members) {
+    const kinds = new Set(members.map(p => p.kind)), boss = members.find(p => p.kind === 'Boss');
+    if (members.some(p => p.kind === 'Main Player')) return T('Your team');
+    // (a squad can be USEC and BEAR together: not said which)
+    if ([...kinds].every(k => k === 'Enemy Player' || k === 'Friendly Player')) return T('PMC squad');
+    if (boss && [...kinds].every(k => k === 'Boss' || k === 'Guard')) return members.length > 1 ? T('{boss} and guards', { boss: boss.name || ONE.Boss }) : boss.name || ONE.Boss;
+    if (kinds.size === 1 && kinds.has('Goon')) return T('The Goons');
+    if (kinds.size === 1) { const k = [...kinds][0]; return T('{kind} group', { kind: ONE[k] || k }); }
+    return [...kinds].map(k => ONE[k] || k).join(' + ');
+  }
+  const sideName = p => p.sd === 'Usec' ? T('PMC (USEC)') : p.sd === 'Bear' ? T('PMC (BEAR)') : p.sd === 'Savage' ? T('Scav') : ONE[p.kind] || p.kind || '';
   const statusOf = p => p.died ? T('KIA') : p.left ? (p.left.x === 0 ? T('Left') : T('Extracted')) : p.end ? spaced(EXITS[p.end.st] || p.end.st) : T('Alive');
-  const killSaid = d => [d.w || '', Number.isFinite(d.m) ? d.m + ' m' : '', PARTS[d.bp] || ''].filter(Boolean).join(', ');
+  const killSaid = d => d.gas ? T('Gas explosion') : [d.w || '', Number.isFinite(d.m) ? d.m + ' m' : '', PARTS[d.bp] || ''].filter(Boolean).join(', ');
   function rvSection(box, title) { const h = mk('h3', 'winSub', title); box.appendChild(h); return h; }
 
+  // a card on the Overview: a title and what's in it
+  function rvCard(box, title, cls) {
+    const card = mk('section', 'ovCard' + (cls ? ' ' + cls : ''));
+    if (title) card.appendChild(mk('h3', '', title));
+    box.appendChild(card);
+    return card;
+  }
   function rvOverview(box, r, s) {
-    const a = r.about, people = raidPeople(r), end = r.events.find(e => e.k === 'end');
+    const a = r.about, people = raidPeople(r), end = r.events.find(e => e.k === 'end'), kills = r.events.filter(e => e.k === 'kill');
     const persons = people.filter(p => PEOPLE.includes(p.kind)).length, bots = people.filter(p => p.id !== null && !PEOPLE.includes(p.kind)).length;
-    const outcome = a.exit ? spaced(EXITS[a.exit] || a.exit) : a.died ? spaced(T('died')) : '—';
-    const table = mk('table', 'facts');
-    for (const [label, value] of [[T('Map'), placeName(a.loc)], [T('Outcome'), outcome], [T('Time in raid'), clockText(r.total)],
-      [T('Extract'), a.exitName || (end && end.d.ex) || '—'], [T('Players'), persons], [T('Bots'), bots], [T('Most bots at once'), s.peak || 0],
-      [T('Kills'), r.events.filter(e => e.k === 'kill').length], [T('Mods seen'), (s.mods || []).concat((s.has || []).filter(k => k !== 'RUAF Remnant' && k !== 'ISB WT')).join(', ') || '—'],
+    const me = people.find(p => p.kind === 'Main Player') || null, out = outcomeOf(a);
+    // the raid at a glance
+    const tiles = mk('div', 'statTiles ovTiles');
+    const tile = (value, label, cls, tip) => { const t = mk('div', cls || ''); t.append(mk('b', '', value), mk('span', '', label)); if (tip) t.title = tip; tiles.appendChild(t); return t; };
+    // (how it went, big; the extract on the line under it, so the tile is as tall as the others whatever its name)
+    const how = a.exit ? spaced(EXITS[a.exit] || a.exit) : out.text, via = a.exit === 'Survived' && a.exitName ? exitShown(a) : '';
+    tile(how, via ? T('Outcome') + ' · ' + via : T('Outcome'), 'out ' + out.cls, [out.text, out.tip].filter(Boolean).join('\n'));
+    tile(clockText(r.total), T('Time in raid'));
+    // (whose game recorded it: theirs, by name, as in a Fika raid it may be a friend's)
+    const whose = a.name ? latin(a.name) : T('Player');
+    tile(me ? String(me.kills) : '—', T('Kills by {who}', { who: whose }));
+    tile(String(kills.length), T('Kills in the raid'));
+    tile(me && me.worth ? shortWorth(me.worth) + ' ₽' : me ? String(me.items) : '—', me && me.worth ? T('Looted by {who}', { who: whose }) : T('Items {who} picked up', { who: whose }));
+    // (the hits and shots said on the tile itself, not only when pointed at)
+    tile(me && s.hitsKnown && me.shots ? Math.round(100 * me.hits / me.shots) + '%' : '—', T('Accuracy of {who}', { who: whose }) + (me && s.hitsKnown && me.shots ? ' · ' + me.hits + '/' + me.shots : ''), '',
+      me && me.shots ? T('{hits} of {shots} shots hit somebody', { hits: me.hits, shots: me.shots }) : '');
+    tile(String(bots), T('Bots seen'));
+    tile(String(s.peak || 0), T('Most bots at once'));
+    box.appendChild(tiles);
+    const cards = mk('div', 'ovCols');
+    box.appendChild(cards);
+    // the raid's facts
+    const facts = rvCard(cards, T('The raid')), table = mk('table', 'facts');
+    for (const [label, value] of [[T('Map'), placeName(a.loc)], [T('Extract'), exitShown(a) || (end && exitSaid(end.d.ex, a)) || (out.cls === 'cut' ? T('None (the raid didn\'t end)') : '—')],
+      [T('Players'), persons], [T('Bots'), bots], [T('Mods seen'), (s.mods || []).concat((s.has || []).filter(k => k !== 'RUAF Remnant' && k !== 'ISB WT')).join(', ') || '—'],
       [T('Recorded by'), (a.name ? latin(a.name) : '—') + (a.hl ? ' (' + T('headless') + ')' : '')],
       [T('Source'), a.rr ? T('Imported from Raid Review') : a.imported ? T('Imported from another Satellite') : T('Recorded by Satellite')]]) {
       const row = table.insertRow();
       row.insertCell().textContent = label;
       row.insertCell().textContent = value;
     }
-    box.appendChild(table);
-    // who came in together
+    facts.appendChild(table);
+    const watchBtn = mk('a', 'btn ovMap', '▶ ' + T('Watch it on the map'));
+    hpLink(watchBtn, a.id, 'map');
+    facts.appendChild(watchBtn);
+    // every kill, in order: the player's own lit; each a way to that fight on the map
+    const feed = rvCard(cards, T('Kills') + ' · ' + kills.length, 'ovFeed');
+    if (!kills.length) feed.appendChild(mk('p', 'hpNone', T('Nobody was killed in this raid.')));
+    for (const e of kills) {
+      const d = e.d, line = mk('button', 'ovKill' + (PEOPLE.includes(d.kk) ? ' mine' : '') + (PEOPLE.includes(d.vk) ? ' died' : ''));
+      line.type = 'button';
+      const name = (text, kind) => { const n = mk('b', '', text); n.style.color = (KINDS[kind] || OTHER).col; return n; };
+      line.append(mk('span', 'ovT', clockText(e.rt)));
+      const who = mk('span', 'ovWho');
+      if (d.kn) who.append(name(latin(d.kn), d.kk), mk('i', '', ' ' + T('killed') + ' '));
+      who.appendChild(name(e.nm ? latin(e.nm) : ONE[d.vk] || d.vk || '', d.vk));
+      if (!d.kn) who.appendChild(mk('i', '', ' ' + T('died')));
+      line.append(who, mk('small', '', killSaid(d)));
+      line.title = T('Watch this fight on the map');
+      line.onclick = () => viewKill(e);
+      feed.appendChild(line);
+    }
+    // the player's own raid: what they did, and the best of what they picked up
+    if (me) {
+      const mine = rvCard(cards, T('{who}\'s raid', { who: whose }), 'ovMine');
+      const said = mk('div', 'ovLines');
+      const line = (label, value) => { const l = mk('div'); l.append(mk('span', '', label), mk('b', '', value)); said.appendChild(l); };
+      line(T('Kills'), String(me.kills) + (me.far ? ' · ' + T('longest {m} m', { m: me.far }) : ''));
+      line(T('Shots'), me.shots ? (s.hitsKnown ? T('{hits} of {shots} hit', { hits: me.hits, shots: me.shots }) : String(me.shots)) : '—');
+      line(T('Picked up'), me.items ? TP(me.items, '{n} item', '{n} items') + (me.worth ? ' · ' + roubles(me.worth) : '') : '—');
+      line(T('How it ended'), out.text);
+      mine.appendChild(said);
+      const best = r.events.filter(e => e.k === 'loot' && (e.p === me.key || (e.nm && latin(e.nm) === me.name))).map(e => ({ e, v: lootWorth(e.d) })).filter(x => Number.isFinite(x.v))
+        .sort((x, y) => y.v - x.v).slice(0, 6);
+      if (best.length) {
+        mine.appendChild(mk('h4', '', T('Best loot')));
+        for (const { e, v } of best) {
+          const row = mk('div', 'ovLoot');
+          row.append(mk('span', '', (e.d.i || '') + (e.d.q > 1 ? ' ×' + e.d.q : '')), mk('b', '', roubles(v)));
+          row.lastChild.style.color = worthCol(v);
+          mine.appendChild(row);
+        }
+      }
+    }
+    // who came in together (people, and bots that came as a group)
     const teams = new Map();
-    for (const p of people) if (p.team && (PEOPLE.includes(p.kind) || p.kind === 'Enemy Player')) { if (!teams.has(p.team)) teams.set(p.team, []); teams.get(p.team).push(p); }
+    for (const p of people) if (p.team) { if (!teams.has(p.team)) teams.set(p.team, []); teams.get(p.team).push(p); }
     if (teams.size) {
       rvSection(box, T('Teams'));
       const wrap = mk('div', 'teams');
       for (const [n, members] of [...teams].sort((x, y) => x[0] - y[0])) {
         const team = mk('div', 'team'), badge = mk('i', '', String(n));
         badge.style.background = squadCol(n);
-        team.appendChild(badge);
+        team.append(badge, mk('span', 'teamKind', teamKind(members)));
         for (const p of members) {
           const b = mk('button', 'linkBtn', p.name || ONE[p.kind] || p.kind);
           b.type = 'button';
           b.style.color = (KINDS[p.kind] || OTHER).col;
-          b.title = T('Follow on the map');
-          b.onclick = () => rvGo(Math.max(p.spawn || 0, r.at), null, p.id);
+          // (from when they came into the raid: its start, for one there from the start)
+          b.title = T('Follow on the map, from when they came in');
+          b.onclick = () => rvGo((p.spawn || 0) + 2500, null, p.id);
           team.appendChild(b);
         }
         wrap.appendChild(team);
@@ -9153,16 +12224,23 @@
       box.appendChild(wrap);
     }
     rvSection(box, T('Leaderboard'));
-    const cols = [['name', T('Name'), 0], ['side', T('Side'), 0], ['team', T('Team'), 1], ['lv', T('Lvl'), 1], ['status', T('Status'), 0], ['sain', 'SAIN', 0],
-      ['kills', T('Kills'), 1], ['items', T('Looted'), 1], ['worth', T('Loot value'), 1], ['gear', T('Spawn value'), 1], ['acc', T('Accuracy'), 1], ['far', T('Longest kill'), 1], ['spawn', T('Spawned'), 1]];
+    // [key, heading, numbers (sorted biggest first), what it means]; Team only when anybody came in with others
+    const anyTeam = people.some(p => p.team);
+    const cols = [['name', T('Name'), 0, ''], ['side', T('Side'), 0, T('PMC (USEC or BEAR), Scav, or what sort of bot')], ['team', T('Team'), 1, T('Who came into the raid together: the same number, the same team')],
+      ['lv', T('Level'), 1, ''], ['status', T('Status'), 0, T('Alive at the end, killed in action (KIA), or left the raid')],
+      ['df', T('Difficulty'), 0, T('How hard the bot was set to be (SAIN or the game)')], ['ps', T('Personality'), 0, T('How SAIN has the bot behave')],
+      ['kills', T('Kills'), 1, ''], ['items', T('Looted'), 1, T('Items picked up')], ['worth', T('Looted value'), 1, T('What the items picked up are worth')],
+      ['gear', T('Gear value'), 1, T('What they came into the raid wearing and carrying')], ['acc', T('Accuracy'), 1, T('Of the shots they fired, how many hit somebody')],
+      ['far', T('Longest kill'), 1, ''], ['spawn', T('Came in'), 1, T('When they came into the raid')]].filter(c => c[0] !== 'team' || anyTeam);
     const value = (p, key) => key === 'side' ? sideName(p) : key === 'status' ? statusOf(p) : key === 'acc' ? (s.hitsKnown && p.shots ? p.hits / p.shots : p.shots ? p.shots / 1e6 : -1) : key === 'spawn' ? (p.spawn === null ? 1e12 : p.spawn) : p[key];
     const sorted = people.slice().sort((x, y) => {
       const u = value(x, rvSort.key), w = value(y, rvSort.key);
       return (typeof u === 'number' && typeof w === 'number' ? u - w : String(u || '').localeCompare(String(w || ''))) * rvSort.dir || y.kills - x.kills || y.worth - x.worth;
     });
-    const board = mk('table', 'board sortable'), head = board.createTHead().insertRow();
-    for (const [key, label, numeric] of cols) {
-      const th = mk('th', rvSort.key === key ? 'sorted' : '', label + (rvSort.key === key ? (rvSort.dir < 0 ? ' ▾' : ' ▴') : ''));
+    const board = mk('table', 'board sortable leader'), head = board.createTHead().insertRow();
+    for (const [key, label, numeric, tip] of cols) {
+      const th = mk('th', (rvSort.key === key ? 'sorted' : '') + (key === 'team' ? ' mid' : numeric ? ' num' : ''), label + (rvSort.key === key ? (rvSort.dir < 0 ? ' ▾' : ' ▴') : ''));
+      th.title = (tip ? tip + '. ' : '') + T('Press to sort by it');
       th.onclick = () => { rvSort = { key, dir: rvSort.key === key ? -rvSort.dir : numeric ? -1 : 1 }; rvShow(); };
       head.appendChild(th);
     }
@@ -9173,54 +12251,83 @@
       const name = row.insertCell(), dot = mk('i');
       dot.style.background = (KINDS[p.kind] || OTHER).col;
       name.append(dot, p.name || ONE[p.kind] || p.kind);
-      if (p.died) name.appendChild(mk('small', '', p.died.by ? T('by {who}', { who: p.died.by }) + (killSaid(p.died) ? ' (' + killSaid(p.died) + ')' : '') : T('died')));
+      // one of PBT's cheaters: said, with what PBT made of it (personality, cheats) when pointed at
+      if (p.ch) { const badge = mk('span', 'cheatTag', T('PBT cheater')); badge.title = cheatSaid(p.ch === '-' ? '' : p.ch) || T('One of PBT\'s cheaters'); name.appendChild(badge); }
+      if (p.died) name.appendChild(mk('small', '', p.died.by ? T('by {who}', { who: p.died.by }) + (killSaid(p.died) ? ' (' + killSaid(p.died) + ')' : '') : p.died.gas ? T('Gas explosion') : T('died')));
       row.insertCell().textContent = sideName(p);
-      const team = row.insertCell();
-      if (p.team) { const b = mk('i', 'squadDot', String(p.team)); b.style.background = squadCol(p.team); team.appendChild(b); }
-      row.insertCell().textContent = p.lv || '';
+      if (anyTeam) {
+        const team = row.insertCell();
+        if (p.team) { const b = mk('i', 'squadDot', String(p.team)); b.style.background = squadCol(p.team); b.title = T('Team {n}', { n: p.team }); team.appendChild(b); }
+      }
+      row.insertCell().textContent = levelShown(p.lv, p.kind) ? p.lv : '';
       const status = row.insertCell();
       status.textContent = statusOf(p) + (p.downs ? ' · ' + TP(p.downs, 'downed {n} time', 'downed {n} times') : '');
       status.className = p.died ? 'bad' : p.left || (p.end && p.end.st === 'Survived') ? 'good' : '';
-      row.insertCell().textContent = [DIFFICULTY[p.df] || p.df, p.ps].filter(Boolean).join(' · ');
+      row.insertCell().textContent = DIFFICULTY[p.df] || p.df || '';
+      row.insertCell().textContent = p.ps || '';
       row.insertCell().textContent = p.kills || '';
       row.insertCell().textContent = p.items || '';
       row.insertCell().textContent = p.worth ? shortWorth(p.worth) + ' ₽' : '';
       row.insertCell().textContent = p.gear ? shortWorth(p.gear) + ' ₽' : '';
+      // how many of their shots hit: the share as a bar and a number, the count beside it
       const acc = row.insertCell();
       if (s.hitsKnown && p.shots) {
-        const bar = mk('div', 'accBar'), fill = mk('i');
-        fill.style.width = Math.round(100 * p.hits / p.shots) + '%';
+        const share = p.hits / p.shots, bar = mk('div', 'accBar'), fill = mk('i');
+        fill.style.width = Math.max(2, Math.round(100 * share)) + '%';
+        fill.style.background = share >= 0.4 ? '#43c463' : share >= 0.2 ? '#f5a623' : '#ef5350';
         bar.appendChild(fill);
-        acc.append(bar, Math.round(100 * p.hits / p.shots) + '% (' + p.hits + '/' + p.shots + ')');
+        acc.append(bar, mk('b', 'accPct', Math.round(100 * share) + '%'), mk('small', 'dim', p.hits + '/' + p.shots));
+        acc.title = T('{hits} of {shots} shots hit somebody', { hits: p.hits, shots: p.shots });
       } else acc.textContent = p.shots ? TP(p.shots, '{n} shot', '{n} shots') : '';
       row.insertCell().textContent = p.far ? p.far + ' m' : '';
       row.insertCell().textContent = p.spawn === null ? '' : clockText(p.spawn);
+      // (each cell lined up as its column's heading: numbers to the right, the team's dot in the middle)
+      cols.forEach((c, i) => { const cell = row.cells[i]; if (cell && c[0] === 'team') cell.className = 'mid'; else if (cell && c[2]) cell.classList.add('num'); });
       row.onclick = () => { rvOpenRow = rvOpenRow === key ? '' : key; rvShow(); };
       if (rvOpenRow !== key) continue;
       // pressed: their kills, how they went, and a way to them on the map
       const more = body.insertRow(), cell = more.insertCell();
       more.className = 'detail';
       cell.colSpan = cols.length;
-      const follow = mk('button', 'linkBtn', T('Follow on the map'));
+      const follow = mk('button', 'linkBtn follow', '▶ ' + T('Follow on the map'));
       follow.type = 'button';
       follow.onclick = e => { e.stopPropagation(); rvGo(Math.max(p.spawn || 0, 0) + 2500, null, p.id); };
       if (p.id !== null) cell.appendChild(follow);
-      if (!p.killList.length && !p.died) cell.appendChild(mk('span', 'dim', T('No kills.')));
+      if (!p.killList.length && !p.died) cell.appendChild(mk('div', 'dim noKills', T('No kills.')));
       for (const e of p.killList) {
         const b = mk('button', 'linkBtn killLine', clockText(e.rt) + '  ' + T('killed') + ' ' + (e.nm ? latin(e.nm) : ONE[e.d.vk] || e.d.vk || '') + (killSaid(e.d) ? ' · ' + killSaid(e.d) : ''));
         b.type = 'button';
-        b.onclick = ev => { ev.stopPropagation(); rvGo(e.rt, e.d.at, null); };
+        b.onclick = ev => { ev.stopPropagation(); viewKill(e); };
         cell.appendChild(b);
       }
       if (p.died) {
         const b = mk('button', 'linkBtn killLine bad', clockText(p.died.t) + '  ' + (p.died.by ? T('killed by {who}', { who: p.died.by }) : T('died')) + (killSaid(p.died) ? ' · ' + killSaid(p.died) : ''));
         b.type = 'button';
-        b.onclick = ev => { ev.stopPropagation(); rvGo(p.died.t, p.died.at, null); };
+        b.onclick = ev => { ev.stopPropagation(); if (p.died.e) viewKill(p.died.e); else rvGo(p.died.t, p.died.at, null); };
         cell.appendChild(b);
       }
     }
-    box.appendChild(board);
+    // (wide: scrolls sideways in its own box on a narrow screen, not the page)
+    const roll = mk('div', 'tableRoll');
+    roll.appendChild(board);
+    box.appendChild(roll);
     box.appendChild(mk('p', 'winNote', T('Press a column to sort by it, a row for that one\'s kills.')));
+    hpCredits(box);
+  }
+  // Whose work the raid history stands on: on the raids page and under every raid's Overview
+  function hpCredits(box) {
+    const card = mk('div', 'hpCredits');
+    card.id = 'hpCredits';
+    const text = mk('div');
+    text.append(mk('b', '', T('Built on Raid Review')),
+      mk('span', '', T('Satellite\'s raid history is built on Raid Review, by Chazut and Ekky. Thank you both.')));
+    const link = mk('a', '', 'github.com/Chazut/SPT-RaidReview');
+    link.href = 'https://github.com/Chazut/SPT-RaidReview';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    text.appendChild(link);
+    card.append(mk('i', '', '♥'), text);
+    box.appendChild(card);
   }
 
   // a ring of shares: [[name, n, colour]], the biggest first, with what each is beside it
@@ -9314,13 +12421,21 @@
     lineChart(charts, T('Kills over time'), ts, [{ name: T('Kills'), col: '#ff5148', v: sum(kills, () => 1) }]);
     const worthy = loot.some(e => Number.isFinite(lootWorth(e.d)));
     lineChart(charts, T('Loot picked up over time'), ts, [{ name: T('Picked up'), col: '#7fd36b', v: sum(loot, e => worthy ? lootWorth(e.d) || 0 : e.d.q || 1) }], worthy ? shortWorth : null);
+    // the player's health (a share of whole), and their energy and water where the recording has them (newer plugins)
+    if (s.myKnown) {
+      const mine = [{ name: T('Health %'), col: '#4cd964', v: pick(s.myHp) }];
+      if (s.myUpkeep) mine.push({ name: T('Energy'), col: '#f5a623', v: pick(s.myE) }, { name: T('Water'), col: '#4f8ff7', v: pick(s.myW) });
+      lineChart(charts, s.myUpkeep ? T('Your health, energy and water') : T('Your health'), ts, mine);
+    }
     box.appendChild(mk('p', 'winNote', T('Press a chart to go to that moment.')));
   }
 
   // every event of the raid as a row: [{ t, who, kind, act, text, at, id }]
   function raidRows(r) {
     const s = r.scan, rows = [], idOf = pid => { for (const [id, t] of s.tracks) if (t.pid === pid) return id; return null; };
-    const seenSwitch = new Set();
+    // how each switch last stood: a row only when that changes (each is told as it stands when the raid begins, by an
+    // older plugin twice, and room lights then too)
+    const switchStood = new Map();
     for (const e of r.events) {
       const d = e.d, name = e.nm ? latin(e.nm) : '';
       if (e.k === 'kill') {
@@ -9329,38 +12444,93 @@
       } else if (e.k === 'loot' || e.k === 'drop') {
         const worth = lootWorth(d);
         rows.push({ t: e.rt, who: name || ONE[d.wk] || '', kind: d.wk, act: e.k === 'loot' ? 'looted' : d.g ? 'threw' : 'dropped',
-          text: (d.i || '') + (d.q > 1 ? ' ×' + d.q : '') + (Number.isFinite(worth) && worth ? ' · ' + roubles(worth) : ''), at: d.at, id: e.p ? idOf(e.p) : null });
+          text: (d.i || '') + (d.q > 1 ? ' ×' + d.q : '') + (Number.isFinite(worth) && worth ? ' · ' + roubles(worth) : '') + (d.ad === 1 ? ' · ' + T('from the airdrop') : ''), at: d.at, id: e.p ? idOf(e.p) : null });
+      } else if (e.k === 'door') {
+        rows.push({ t: e.rt, who: name, kind: '', act: 'door', text: doorSaid(d), at: d.at, id: e.p ? idOf(e.p) : null });
       } else if (e.k === 'left') {
         rows.push({ t: e.rt, who: name || ONE[d.wk] || '', kind: d.wk, act: 'left', text: d.x === 0 ? T('Left the raid') : T('Extracted'), at: d.at, id: null });
       } else if (e.k === 'end') {
-        rows.push({ t: e.rt, who: r.about.name ? latin(r.about.name) : T('Player'), kind: 'Main Player', act: 'left', text: spaced(EXITS[d.st] || d.st || '') + (d.ex ? ' · ' + d.ex : ''), at: d.at, id: null });
+        rows.push({ t: e.rt, who: r.about.name ? latin(r.about.name) : T('Player'), kind: 'Main Player', act: 'left', text: spaced(EXITS[d.st] || d.st || '') + (d.ex ? ' · ' + exitSaid(d.ex, r.about) : ''), at: d.at, id: null });
       } else if (e.k === 'switch') {
-        // (the first told of each is only how it stood as the raid began)
-        if (seenSwitch.has(d.id)) rows.push({ t: e.rt, who: '', kind: '', act: 'switch', text: String(d.nm || T('Switch')).replace(/_+/g, ' ') + ' · ' + (d.st === 'Open' ? T('Switched on') : words(String(d.st || ''))), at: d.at, id: null });
-        seenSwitch.add(d.id);
+        if (!lightSwitch(d) && switchStood.has(d.id) && switchStood.get(d.id) !== d.st)
+          rows.push({ t: e.rt, who: '', kind: '', act: 'switch', text: String(d.nm || T('Switch')).replace(/_+/g, ' ') + ' · ' + (d.st === 'Open' ? T('Switched on') : T('Switched off')), at: d.at, id: null });
+        switchStood.set(d.id, d.st);
       } else if (e.k === 'orbit.wake') {
         rows.push({ t: e.rt, who: name, kind: 'Other AI', act: 'ghost', text: T('Woke') + ' · ' + [d.c, d.by ? T('by {who}', { who: latin(d.by) }) : '', d.m ? d.m + ' m' : ''].filter(Boolean).join(' · '), at: null, id: e.p ? idOf(e.p) : null });
       } else if (e.k === 'orbit.fight') {
         rows.push({ t: e.rt, who: 'ORBIT', kind: 'Other AI', act: 'ghost', text: T('Ghost fight') + (d.n ? ' · ' + TP(d.n, '{n} dead', '{n} dead') : ''), at: d.a, id: null });
+      } else if (e.k === 'comet.mag') {
+        // a magazine dropped in a quick reload, and going back for it (COMET)
+        rows.push({ t: e.rt, who: name, kind: '', act: 'mag', text: (MAG_SAID[d.st] || d.st || '') + (d.i ? ' · ' + d.i : ''), at: d.at, id: e.p ? idOf(e.p) : null });
       }
     }
+    for (const [pid, calls] of r.signals.voices) {
+      const id = idOf(pid), bot = s.tracks.get(id);
+      for (const call of calls) rows.push({ t: call.t, who: bot?.name || pid, kind: bot?.c || '', act: 'voice',
+        text: spaced(call.phrase.replace(/^On(?=[A-Z])/, '')), at: null, id });
+    }
+    for (const share of r.signals.shares) {
+      const id = idOf(share.from), from = s.tracks.get(id), to = s.tracks.get(idOf(share.to));
+      rows.push({ t: share.t, who: from?.name || share.from, kind: from?.c || '', act: 'share',
+        text: (from?.name || share.from) + ' → ' + (to?.name || share.to), at: null, id });
+    }
     for (const b of s.blasts) {
-      const track = s.tracks.get(b.who);
-      rows.push({ t: b.t, who: track ? track.name || ONE[track.c] || track.c : '', kind: track ? track.c : '', act: 'grenade', text: T('Grenade went off'), at: [b.x, b.y], id: null });
+      const track = s.tracks.get(b.who) || (b.pid && s.tracks.get(idOf(b.pid)));
+      rows.push({ t: b.t, who: track ? track.name || ONE[track.c] || track.c : '', kind: track ? track.c : '', act: 'grenade', text: b.name ? T('Grenade went off') + ' · ' + b.name : T('Grenade went off'), at: [b.x, b.y], id: null });
     }
     return rows.sort((x, y) => x.t - y.t);
   }
-  const ACTS = { killed: T('killed'), looted: T('looted'), dropped: T('dropped'), threw: T('threw'), grenade: T('grenade'), left: T('left'), switch: T('switch'), ghost: T('ghost') };
+  const ACTS = { voice: T('Voice call'), share: T('Contact shared'), killed: T('killed'), looted: T('looted'), dropped: T('dropped'), threw: T('threw'), grenade: T('grenade'), left: T('left'), switch: T('switch'), door: T('door'), ghost: T('ghost'), mag: T('magazine') };
+  // what PBT made of one of its cheaters ("personality|cheat,cheat"), said
+  const cheatSaid = s => {
+    if (!s) return '';
+    const [p, c] = String(s).split('|');
+    return [p ? T('Personality: {p}', { p: spaced(p) }) : '', c ? T('Cheats: {c}', { c: c.split(',').map(spaced).join(', ') }) : T('No cheats')].filter(Boolean).join(' · ');
+  };
+  const ACT_COL = { killed: '#ef5350', looted: '#7fd36b', dropped: '#f5a623', threw: '#ffb74d', grenade: '#ff8a65', left: '#2dd4bf', switch: '#3ddc5a', ghost: '#9fd8ff', mag: '#e0a63a', door: '#d9c29a' };
   function rvTimeline(box, r) {
-    const all = raidRows(r), tools = mk('div', 'winTools'), text = mk('input'), pick = mk('select'), count = mk('small');
+    const all = raidRows(r), tools = mk('div', 'winTools'), text = mk('input'), chips = mk('div', 'actChips'), count = mk('small');
+    // The raid's events over its length: a lane for each sort, a dot for each event (a player's own bigger); pointed
+    // at, it says what; pressed, the map goes there
+    const lanes = mk('div', 'tlLanes'), axis = mk('div', 'tlAxis');
+    const step = r.total > 1200000 ? 300000 : r.total > 300000 ? 60000 : 30000;
+    for (let t = 0; t <= r.total; t += step) { const tick = mk('span', '', clockText(t)); tick.style.left = (100 * t / r.total) + '%'; axis.appendChild(tick); }
+    lanes.appendChild(axis);
+    for (const act of Object.keys(ACTS)) {
+      const rows = all.filter(x => x.act === act);
+      if (!rows.length) continue;
+      const lane = mk('div', 'tlLane'), label = mk('span', 'tlName', ACTS[act]), track = mk('div', 'tlTrack');
+      label.appendChild(mk('b', '', String(rows.length)));
+      label.style.color = ACT_COL[act];
+      for (const x of rows) {
+        const dot = mk('i', PEOPLE.includes(x.kind) ? 'mine' : '');
+        dot.style.left = (100 * x.t / r.total) + '%';
+        dot.style.background = ACT_COL[act];
+        dot.title = clockText(x.t) + ' · ' + (x.who ? x.who + ' ' : '') + (ACTS[x.act] || '') + (x.text ? ' · ' + x.text : '');
+        dot.onclick = () => rvGo(x.t, x.at, x.id);
+        track.appendChild(dot);
+      }
+      lane.append(label, track);
+      lanes.appendChild(lane);
+    }
+    box.appendChild(lanes);
     text.type = 'search';
     text.placeholder = T('Filter by name or detail…');
     text.value = rvFilter.text;
-    pick.appendChild(new Option(T('Every action'), ''));
-    for (const act of Object.keys(ACTS)) if (all.some(x => x.act === act)) pick.appendChild(new Option(ACTS[act], act));
-    pick.value = rvFilter.act;
-    tools.append(text, pick, count);
-    box.appendChild(tools);
+    // a chip for each sort of event, with how many: pressed, only those (pressed again: all of them)
+    const chipFor = (act, label, n) => {
+      const c = mk('button', 'actChip' + (rvFilter.act === act ? ' on' : ''));
+      c.type = 'button';
+      if (act) { const dot = mk('i'); dot.style.background = ACT_COL[act]; c.appendChild(dot); }
+      c.append(label, mk('b', '', String(n)));
+      c.onclick = () => { rvFilter.act = rvFilter.act === act ? '' : act; for (const o of chips.children) o.classList.toggle('on', o === c && !!rvFilter.act || !rvFilter.act && o === chips.firstChild); fill(); };
+      chips.appendChild(c);
+    };
+    chipFor('', T('Everything'), all.length);
+    for (const act of Object.keys(ACTS)) { const n = all.filter(x => x.act === act).length; if (n) chipFor(act, ACTS[act], n); }
+    if (!rvFilter.act) chips.firstChild.classList.add('on');
+    tools.append(clearable(text), count);
+    box.append(chips, tools);
     const table = mk('table', 'board timeline'), head = table.createTHead().insertRow();
     for (const label of [T('Time'), T('Name'), T('Action'), T('Detail')]) head.appendChild(mk('th', '', label));
     const body = table.createTBody();
@@ -9372,19 +12542,21 @@
       count.textContent = TP(rows.length, '{n} event', '{n} events') + (rows.length > 1500 ? ' · ' + T('the first {n} shown', { n: 1500 }) : '');
       for (const x of rows.slice(0, 1500)) {
         const row = body.insertRow(), who = row.insertCell(-1);
-        row.className = 'pick act-' + x.act;
+        row.className = 'pick act-' + x.act + (PEOPLE.includes(x.kind) ? ' mine' : '');
         who.before(mk('td', '', clockText(x.t)));
         const dot = mk('i');
         dot.style.background = (KINDS[x.kind] || OTHER).col;
         if (x.who) who.append(dot, x.who);
-        row.insertCell().appendChild(mk('span', 'actTag', ACTS[x.act] || x.act));
+        const tag = mk('span', 'actTag', ACTS[x.act] || x.act);
+        tag.style.color = ACT_COL[x.act];
+        tag.style.background = (ACT_COL[x.act] || '#888') + '22';
+        row.insertCell().appendChild(tag);
         row.insertCell().textContent = x.text;
         row.title = T('Go to this moment on the map');
         row.onclick = () => rvGo(x.t, x.at, x.id);
       }
     };
     text.oninput = () => { rvFilter.text = text.value; fill(); };
-    pick.onchange = () => { rvFilter.act = pick.value; fill(); };
     fill();
   }
 
@@ -9398,31 +12570,95 @@
     if (!bots.length) { box.appendChild(mk('p', 'winNote', T('No bots were recorded in this raid.'))); return; }
     const used = new Set(['pre']);
     for (const [, t] of bots) { for (const b of t.beh) used.add(b.k); const end = fate.get(t.pid); if (end) used.add(end.k); }
-    const legend = mk('div', 'chartLegend behLegend');
+    // how long all the bots together spent on each sort of thing, while alive in the raid
+    const spent = new Map(), each = new Map();
+    for (const [id, t] of bots) {
+      const end = fate.get(t.pid), until = end ? Math.min(end.t, t.last + 4000) : t.last, own = new Map();
+      t.beh.forEach((b, i) => { const to = Math.max(0, (i + 1 < t.beh.length ? t.beh[i + 1].t : until) - b.t); spent.set(b.k, (spent.get(b.k) || 0) + to); own.set(b.k, (own.get(b.k) || 0) + to); });
+      each.set(id, own);
+    }
+    const alive = [...spent.values()].reduce((n, v) => n + v, 0) || 1;
+    // A sort pressed (in the bar of shares or the key): it alone stands out in every bot's bar, the rest faded;
+    // pressed again, all of them again.
+    const focus = key => { rvBehFocus = rvBehFocus === key ? '' : key; for (const el of box.querySelectorAll('[data-beh]')) el.classList.toggle('on', el.dataset.beh === rvBehFocus); box.classList.toggle('behFocus', !!rvBehFocus); paint(); };
+    rvBehDrop = () => { if (rvBehFocus) focus(rvBehFocus); };
+    const share = mk('div', 'behShare');
+    share.appendChild(mk('h4', '', T('What the bots spent their time doing')));
+    const strip = mk('div', 'behStrip'), legend = mk('div', 'behLegend');
     for (const key of Object.keys(BEH)) {
       if (!used.has(key)) continue;
-      const item = mk('span'), dot = mk('i');
+      const part = spent.get(key) || 0, pct = Math.round(100 * part / alive);
+      if (part > 0) {
+        const seg = mk('i');
+        seg.dataset.beh = key;
+        seg.style.flex = String(part);
+        seg.style.background = BEH[key][1];
+        seg.title = BEH[key][0] + ' · ' + pct + '%';
+        seg.onclick = () => focus(key);
+        strip.appendChild(seg);
+      }
+      const item = mk('button', 'behKey'), dot = mk('i');
+      item.type = 'button';
+      item.dataset.beh = key;
       dot.style.background = BEH[key][1];
       item.append(dot, BEH[key][0]);
+      if (part > 0) item.appendChild(mk('b', '', pct + '%'));
+      item.title = T('Press to pick these out in every bar (again: all of them)');
+      item.onclick = () => focus(key);
       legend.appendChild(item);
     }
-    box.appendChild(legend);
-    const ROW = 20, AXIS = 22, wrap = mk('div', 'behWrap'), names = mk('div', 'behNames'), plot = mk('div', 'behPlot'), c = mk('canvas'), tip = mk('div', 'chartTip');
+    share.append(strip, legend);
+    box.appendChild(share);
+    if (rvBehFocus) { for (const el of box.querySelectorAll('[data-beh]')) el.classList.toggle('on', el.dataset.beh === rvBehFocus); box.classList.add('behFocus'); }
+    // (the rows as tall as the window allows, so a raid with few bots still fills it)
+    const ROW = Math.max(26, Math.min(44, Math.floor(($('hpBody').clientHeight - 300) / bots.length))), AXIS = 24;
+    const wrap = mk('div', 'behWrap'), names = mk('div', 'behNames'), plot = mk('div', 'behPlot'), c = mk('canvas'), tip = mk('div', 'chartTip');
     tip.hidden = true;
     names.style.paddingTop = AXIS + 'px';
     for (const [id, t] of bots) {
-      const b = mk('button', '', t.name || ONE[t.c] || t.c);
+      const b = mk('button'), dot = mk('i');
       b.type = 'button';
-      b.style.color = (KINDS[t.c] || OTHER).col;
+      dot.style.background = (KINDS[t.c] || OTHER).col;
+      b.append(dot, mk('span', '', t.name || ONE[t.c] || t.c), mk('small', '', ONE[t.c] || t.c));
       b.style.height = ROW + 'px';
-      b.title = (ONE[t.c] || t.c) + ' · ' + T('Follow on the map');
+      b.title = (t.name || ONE[t.c] || t.c) + ' · ' + T('Follow on the map');
       b.onclick = () => rvGo(Math.max(t.first + 2500, Math.min(r.at, t.last)), null, id);
       names.appendChild(b);
     }
     plot.append(c, tip);
     wrap.append(names, plot);
     box.appendChild(wrap);
-    box.appendChild(mk('p', 'winNote', T('Scroll over the bars to zoom in on a stretch of time, drag to move along it, press to go there on the map.')));
+    box.appendChild(mk('p', 'winNote', T('Scroll over the bars to zoom in on a stretch of time, drag to move along it, press to go there on the map. Press a sort above to pick it out.')));
+    // each bot's time, as shares of the sorts that took the most of everybody's
+    const topSorts = [...spent].filter(([k]) => k !== 'pre').sort((x, y) => y[1] - x[1]).slice(0, 8).map(x => x[0]);
+    if (topSorts.length) {
+      rvSection(box, T('Each bot\'s time'));
+      const table = mk('table', 'board behTable'), head = table.createTHead().insertRow();
+      head.appendChild(mk('th', '', T('Name')));
+      for (const k of topSorts) { const th = mk('th', 'num', BEH[k][0]); th.style.color = BEH[k][1]; head.appendChild(th); }
+      head.appendChild(mk('th', 'num', T('Alive')));
+      const body = table.createTBody();
+      for (const [id, t] of bots) {
+        const own = each.get(id), total = [...own.values()].reduce((n, v) => n + v, 0) || 1, row = body.insertRow(), name = row.insertCell(), dot = mk('i');
+        dot.style.background = (KINDS[t.c] || OTHER).col;
+        name.append(dot, t.name || ONE[t.c] || t.c);
+        for (const k of topSorts) {
+          const share = (own.get(k) || 0) / total, cell = row.insertCell();
+          cell.className = 'num';
+          if (share >= 0.005) {
+            cell.textContent = Math.round(100 * share) + '%';
+            cell.style.background = BEH[k][1] + Math.round(Math.min(0.55, share) * 255).toString(16).padStart(2, '0');
+          }
+        }
+        const alive = row.insertCell();
+        alive.className = 'num';
+        alive.textContent = clockText(total);
+        row.className = 'pick';
+        row.title = T('Follow on the map');
+        row.onclick = () => rvGo(Math.max(t.first + 2500, Math.min(r.at, t.last)), null, id);
+      }
+      box.appendChild(table);
+    }
     if (!rvView || rvView.id !== r.about.id) rvView = { id: r.about.id, a: 0, b: r.total };
     let w = 600, over = null;
     const h = AXIS + bots.length * ROW, ratio = window.devicePixelRatio || 1;
@@ -9455,14 +12691,19 @@
       }
       bots.forEach(([, t], i) => {
         const y = AXIS + i * ROW;
+        // (a row's own faint band, so the rows read across)
+        if (i % 2) { g.fillStyle = 'rgba(255, 255, 255, 0.02)'; g.fillRect(0, y, w, ROW); }
         for (const p of parts(t)) {
           if (p.b <= rvView.a || p.a >= rvView.b) continue;
           const x0 = Math.max(0, X(p.a)), x1 = Math.min(w, X(p.b));
+          // (a sort picked out: the rest faded)
+          g.globalAlpha = rvBehFocus && p.k !== rvBehFocus && p.k !== 'pre' && p.k !== 'dead' ? 0.14 : 1;
           g.fillStyle = BEH[p.k][1];
-          g.fillRect(x0, y + 2, Math.max(1, x1 - x0), ROW - 4);
+          g.fillRect(x0, y + 3, Math.max(1, x1 - x0), ROW - 6);
           // (parked by ORBIT as a ghost for this stretch: paler)
-          if (p.gh) { g.fillStyle = 'rgba(12, 12, 18, 0.45)'; g.fillRect(x0, y + 2, Math.max(1, x1 - x0), ROW - 4); }
+          if (p.gh) { g.fillStyle = 'rgba(12, 12, 18, 0.45)'; g.fillRect(x0, y + 3, Math.max(1, x1 - x0), ROW - 6); }
         }
+        g.globalAlpha = 1;
       });
       // where the replay is, and the bar under the pointer
       const now = X(r.at);
@@ -9501,7 +12742,8 @@
       if (!over || !over.part) { tip.hidden = true; return; }
       tip.textContent = '';
       tip.append(mk('b', '', (over.track.name || ONE[over.track.c] || over.track.c) + ' · ' + clockText(over.t)), mk('span', '', BEH[over.part.k][0] + (over.part.gh ? ' · ' + T('Ghost') : '')),
-        mk('span', '', over.part.text || ''), mk('span', 'dim', clockText(over.part.a) + ' – ' + clockText(over.part.b)));
+        mk('span', '', over.part.text || ''), mk('span', 'dim', clockText(over.part.a) + ' – ' + clockText(over.part.b)),
+        mk('span', 'dim', over.part.k === 'pre' || over.part.k === 'dead' || over.part.k === 'gone' ? '' : T('Press: watch it from {t}', { t: clockText(over.part.a) })));
       tip.hidden = false;
       tip.style.width = '220px';
       tip.style.left = Math.min(w - 230, Math.max(0, over.x + (over.x > w / 2 ? -232 : 14))) + 'px';
@@ -9512,7 +12754,10 @@
       drag = null;
       if (was && was.moved) return;
       const hit = under(e);
-      if (hit) rvGo(hit.t + 2500, null, hit.id);
+      if (!hit) return;
+      // (on a stretch of what it was doing: from that stretch's start; before it came in or after it died: then)
+      const from = hit.part && hit.part.k !== 'pre' && hit.part.k !== 'dead' && hit.part.k !== 'gone' ? Math.max(hit.part.a, hit.track.first) : hit.t;
+      rvGo(from + 2500, null, hit.id);
     };
     c.onpointerleave = () => { over = null; tip.hidden = true; if (!drag) paint(); };
     chartsToLay.push(paint);
@@ -9523,7 +12768,7 @@
       fold.appendChild(mk('summary', '', T('Ghost wake diagnostics') + ' (' + wakes.length + ')'));
       find.type = 'search';
       find.placeholder = T('Filter by name or detail…');
-      fold.append(find, list);
+      fold.append(clearable(find), list);
       const fill = () => {
         list.textContent = '';
         const want = find.value.trim().toLowerCase();
@@ -9542,62 +12787,306 @@
     }
   }
 
-  // What the bots were out to do at the moment shown: ORBIT's squads, each with the things it means to do in order,
-  // and every bot a mod has sent somewhere.
-  function rvObjectives(box, r, s) {
-    const squads = orbitMain && Array.isArray(orbitMain.d.s) ? orbitMain.d.s : [];
-    rvSection(box, T('ORBIT squad objectives'));
-    if (!squads.length) box.appendChild(mk('p', 'winNote', T('ORBIT had no squad objectives at this moment (or wasn\'t in this raid).')));
-    const nameOf = pid => { for (const t of s.tracks.values()) if (t.pid === pid) return t.name || ONE[t.c] || t.c; return ''; };
-    for (const squad of squads) {
-      const row = mk('div', 'squadRow'), members = list(squad.MemberProfileIds).map(nameOf).filter(Boolean);
-      row.appendChild(mk('b', '', T('Squad {n}', { n: squad.SquadId !== undefined ? squad.SquadId : '?' }) + (members.length ? ' · ' + members.slice(0, 6).join(', ') : '')));
-      const chain = mk('div', 'goalChain');
-      const goals = list(squad.MainObjectives);
-      const first = goals.findIndex(o => o && !o.Completed);
-      goals.forEach((o, i) => {
-        if (!o) return;
-        const chip = mk('button', 'goal' + (o.Completed ? ' done' : i === first ? ' now' : ''));
-        chip.type = 'button';
-        chip.append(mk('i', '', orbitLetter(o)), mk('span', '', spaced(String(o.OperationName || o.QuestTitle || o.Type || '')) + (o.OperationStepCount ? ' ' + ((o.OperationStepIndex || 0) + 1) + '/' + o.OperationStepCount : '')
-          + (o.AirdropStage ? ' · ' + words(String(o.AirdropStage)) : '') + (o.CampState ? ' · ' + words(String(o.CampState)) : '')));
-        chip.title = o.Completed ? T('Done') : i === first ? T('What the squad is on now') : T('To do after that');
-        if (Number.isFinite(o.X) && Number.isFinite(o.Z)) chip.onclick = () => { rvShut(false); goTo(o.X, o.Z); };
-        chain.appendChild(chip);
-      });
-      if (!goals.length) chain.appendChild(mk('span', 'dim', T('Nothing planned')));
-      row.appendChild(chain);
-      box.appendChild(row);
+  // ---- beside the replay's map, on the right: what was going on at the moment shown -------------------------------
+  // In four tabs, so nothing is a long scroll away: the raid's events, the bots (what they carry, where they're sent,
+  // ORBIT's plans), the loot, and every setting of what a replay shows. Within a tab, a fold for each sort of thing, open
+  // or shut as it was left (prefs.hpOpen); a tab with one fold has it open, without its title. Only the tab shown is
+  // worked out again as the replay goes, about once a second while it plays; never the fold being typed in.
+  const SIDE_TABS = [['events', T('Events')], ['bots', T('Bots')], ['loot', T('Loot')], ['presets', T('Presets')], ['settings', T('Settings')]];
+  // [key, title, fill, open to begin with, tab]
+  const HP_SECTIONS = [
+    ['events', T('Raid events'), sideEvents, true, 'events'],
+    ['drops', T('Airdrops'), sideDrops, true, 'events'],
+    ['switches', T('Switches'), sideSwitches, false, 'events'],
+    ['cometDebug', T('COMET event inspector'), sideCometDebug, false, 'bots'],
+    ['cometReports', T('COMET raid reports'), sideCometReports, false, 'bots'],
+    ['why', T('Why it does what it does'), sideWhy, true, 'bots'],
+    ['inv', T('Bot inventory'), sideInv, true, 'bots'],
+    ['quests', T('Bot quests'), sideQuests, true, 'bots'],
+    ['sent', T('Bot objectives'), sideSent, false, 'bots'],
+    ['orbit', T('ORBIT main objectives'), sideOrbit, false, 'bots'],
+    ['hear', T('Ghost hearing'), sideHear, false, 'bots'],
+    ['fields', T('Fields'), sideFields, false, 'bots'],
+    ['loot', T('Loot'), sideLoot, true, 'loot'],
+    ['presets', T('Presets'), sidePresets, true, 'presets'],
+    ['settings', T('Settings'), sideSettings, true, 'settings']];
+  if (!prefs.hpOpen || typeof prefs.hpOpen !== 'object' || Array.isArray(prefs.hpOpen)) prefs.hpOpen = {};
+  if (!SIDE_TABS.some(x => x[0] === prefs.hpTab)) prefs.hpTab = 'events';
+  // its head: what it is, and a way to put it away (the map then has the width; a tab on the edge brings it back)
+  const hpSideHead = mk('div', 'hpSideHead');
+  const hpSideHide = mk('button', '', '»');
+  hpSideHide.type = 'button';
+  hpSideHide.title = T('Put this panel away');
+  // the tabs, in the head: they stay at the top as the tab's folds scroll under them
+  const hpTabs = mk('nav', 'hpTabs');
+  for (const [key, title] of SIDE_TABS) {
+    const b = mk('button', '', title);
+    b.type = 'button';
+    b.dataset.k = key;
+    b.onclick = () => { if (prefs.hpTab === key) return; prefs.hpTab = key; save(); hpSide.scrollTop = 0; hpSideShow(); };
+    hpTabs.appendChild(b);
+  }
+  hpSideHead.append(hpTabs, hpSideHide);
+  hpSide.appendChild(hpSideHead);
+  const hpSideTab = mk('button', 'ui', '« ' + T('Details'));
+  hpSideTab.id = 'hpSideTab';
+  hpSideTab.type = 'button';
+  hpSideTab.title = T('Show the panel of what was going on at this moment');
+  hpSideTab.hidden = true;
+  document.body.appendChild(hpSideTab);
+  const hpSideSet = off => { prefs.hpSideOff = off; save(); hpShow(); };
+  hpSideHide.onclick = () => hpSideSet(true);
+  hpSideTab.onclick = () => hpSideSet(false);
+  for (const [key, title, , open, tab] of HP_SECTIONS) {
+    const fold = mk('details', 'hpSec');
+    fold.dataset.k = key;
+    fold.dataset.tab = tab;
+    fold.open = key in prefs.hpOpen ? !!prefs.hpOpen[key] : open;
+    const sum = mk('summary', '', title);
+    sum.appendChild(mk('small', 'hpSecCount', ''));
+    fold.append(sum, mk('div', 'hpSecBody'));
+    // (a tab's only fold is opened by the page, not by a press: not kept)
+    fold.ontoggle = () => { if (fold.classList.contains('solo')) return; prefs.hpOpen[key] = fold.open; save(); if (fold.open) hpSideShow(); };
+    hpSide.appendChild(fold);
+  }
+  // a fold with nothing in it this raid: says so, plainly
+  const sideNone = (box, text) => box.appendChild(mk('p', 'hpNone', text));
+  // the number beside a fold's name (nothing when there's nothing to count)
+  const sideCount = (box, n) => { const c = box.parentNode.querySelector('.hpSecCount'); if (c) c.textContent = n ? String(n) : ''; box.parentNode.classList.toggle('empty', !n); };
+  function hpSideShow() {
+    const r = replay;
+    if (!HIST || !r || hpSide.hidden) return;
+    hpSideAt = performance.now();
+    const s = scanReplay(r), orbit = (s.mods || []).includes('ORBIT') || r.events.some(e => String(e.k).startsWith('orbit.'));
+    for (const b of hpTabs.children) b.classList.toggle('on', b.dataset.k === prefs.hpTab);
+    const folds = [...hpSide.querySelectorAll('.hpSec')];
+    // (one with nothing in this raid isn't there at all)
+    const hasOf = k => k === 'cometDebug' || k === 'cometReports' ? prefs.hpDebug
+      : k === 'hear' || k === 'orbit' ? orbit
+      : k === 'switches' ? (r.hasSwitch !== undefined ? r.hasSwitch : (r.hasSwitch = switchFlipped(r)))
+      : k === 'fields' ? r.events.some(e => e.k === 'orbit.field' || e.k === 'phobos.field')
+      : k === 'quests' ? s.sentBy.has('QuestingBots') : k === 'drops' ? s.drops.size > 0
+      : k === 'why' ? whyBot() !== null : true;
+    const shown = folds.filter(f => f.dataset.tab === prefs.hpTab && hasOf(f.dataset.k));
+    for (const fold of folds) {
+      fold.hidden = !shown.includes(fold);
+      if ((fold.hidden || !fold.open) && fold.lastChild.cometInspector) {
+        fold.lastChild.cometInspector.abort();
+        delete fold.lastChild.cometInspector;
+        fold.lastChild.replaceChildren();
+      }
+      const solo = shown.length === 1 && shown[0] === fold;
+      fold.classList.toggle('solo', solo);
+      if (solo && !fold.open) fold.open = true;
     }
-    box.appendChild(mk('p', 'winNote', 'K ' + T('Kills') + ' · L ' + T('Loot') + ' · Q ' + T('Quest') + ' · E ' + T('Extract camp') + ' · A ' + T('Airdrop')
-      + ' · S ' + T('Spawn rush') + ' · B ' + T('Boss rush') + ' · R ' + T('Marked room rush') + ' · N ' + T('Sniper overwatch') + ' · C ' + T('Custom rush')));
-    rvSection(box, T('Where each bot is sent'));
-    const sent = live.filter(m => m.dyn && m.ob && m.c !== 'Corpse');
-    if (!sent.length) { box.appendChild(mk('p', 'winNote', T('No bot was being sent anywhere at this moment.'))); return; }
-    const table = mk('table', 'board'), head = table.createTHead().insertRow();
-    for (const label of [T('Name'), T('Kind'), T('Sent by'), T('Objective')]) head.appendChild(mk('th', '', label));
-    const body = table.createTBody();
-    for (const m of sent) {
-      const row = body.insertRow(), name = row.insertCell(), dot = mk('i');
-      row.className = 'pick';
-      dot.style.background = (KINDS[m.c] || OTHER).col;
-      name.append(dot, m.t || ONE[m.c] || m.c);
-      row.insertCell().textContent = ONE[m.c] || m.c;
-      row.insertCell().textContent = m.os || 'ORBIT';
-      row.insertCell().textContent = m.ob + (m.gh ? ' · ' + T('Ghost') : '');
-      row.onclick = () => rvGo(r.at + 2500, null, m.id);
+    for (const fold of shown) {
+      const section = HP_SECTIONS.find(x => x[0] === fold.dataset.k);
+      // (not while something in it is being typed in or slid; its name pressed to open it is no reason to wait)
+      const busy = document.activeElement && fold.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)
+        && !['checkbox', 'button', 'color'].includes(document.activeElement.type);
+      if (!fold.open || busy) continue;
+      section[2](fold.lastChild, r, s);
     }
-    box.appendChild(table);
+  }
+  // a switch of what's drawn on the map: the live map's own setting of the same name
+  function sideCheck(box, key, label, byDefault, title) {
+    const row = mk('label', 'row'), tick = mk('input');
+    tick.type = 'checkbox';
+    tick.checked = byDefault ? prefs[key] !== false : !!prefs[key];
+    tick.onchange = () => {
+      prefs[key] = tick.checked;
+      const setting = $('opt' + key[0].toUpperCase() + key.slice(1));
+      if (setting?.type === 'checkbox') setting.checked = tick.checked;
+      save(); squadPanePrint = ''; tipFor = null; dirty = true;
+    };
+    row.append(tick, mk('span', '', label));
+    if (title) row.title = title;
+    box.appendChild(row);
+  }
+  // the Raid events panel (what squads did together, pick-ups, ORBIT's ghosts), as the live map has it beside its Raid
+  // list: here in a fold of its own, as Raid Review keeps its bot decisions down the right
+  function sideEvents(box) {
+    const was = $('squadPane');
+    if (!was || was.parentNode !== box) squadPanePrint = '';
+    showSquadPane();
+    const pane = $('squadPane');
+    if (pane && pane.parentNode !== box) box.appendChild(pane);
+  }
+  // The settings tab: every setting of the live map's menu (which this page hasn't) that changes what a replay shows,
+  // in groups. Each is the menu's own control, mirrored: changed through it, so both pages keep the same, with its
+  // name and its explanation as the menu has them. Made once; brought up to date each time it's shown.
+  const SIDE_SETTINGS = [
+    ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optSpreadNames', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
+    ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optSightIcons', 'optShareIcons', 'optVoiceIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
+    ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
+    ['orbit', T('ORBIT on the map'), ['optOrbitMain', 'optOrbitRush', 'optOrbitTactics', 'optOrbitLines', 'optOrbitNames', 'optOrbitFights', 'optOrbitHear', 'optOrbitField', 'optPhobosField']],
+    ['floors', T('Floors'), ['optFloorOnly', 'optFloorDim', 'optFloorGrey', 'optFloorHide', 'optOtherLoot']],
+    ['loot', T('Loot'), ['optContainerStyle', 'optContainerScale', 'optPrices', 'optWorth', 'optPeek', 'optWishMarks', 'optTipGear', 'optTipCarry', 'optSecureShown', 'optItemNames', 'optModTints', 'optRoofLoot', 'optRoofTotals', 'optRoofTotalsUnder']],
+    ['feed', T('Kill feed'), ['optFeed', 'optFeedMine', 'optFeedPmc', 'optFeedBoss', 'optFeedAi', 'optFeedNames', 'optFeedRows', 'optFeedKeep', 'optFeedBox', 'optFeedBg']],
+    ['screen', T('Screen'), ['optMapLight', 'optTurn', 'optLowPower']],
+    ['colours', T('Colours'), []]];
+  // ---- copying settings over from the other page --------------------------------------------------------------
+  // The live map and Raid history keep their settings apart (see read); either can take groups of them from the
+  // other, ticked by what they're about (as the history page's settings panel groups them), then loads again.
+  const COPY_GROUPS = [
+    ['markers', T('Markers and names'), ['botShape', 'meShape', 'scale', 'worldScale', 'sizeByKind', 'textScale', 'nameScale', 'doingScale', 'chaseRing', 'names', 'mapDifficulty', 'mapPersonality', 'spreadNames', 'myName', 'latin', 'health', 'healthAll']],
+    ['people', T('People and bots'), ['squadMarks', 'modTeams', 'teamNames', 'squadCols', 'mapDoing', 'actionIcons', 'sightIcons', 'shareIcons', 'voiceIcons', 'tacticWords', 'squadParts', 'doorEvents']],
+    ['onMap', T('On the map'), ['shots', 'lootFloats', 'floatWorth', 'hitFlash', 'killLines', 'grenades', 'switches', 'killKeep', 'trailMs', 'minimap']],
+    ['orbit', T('ORBIT on the map'), ['orbitMain', 'orbitRush', 'orbitTactics', 'orbitLines', 'orbitNames', 'orbitFights', 'orbitHear', 'orbitField', 'phobosField']],
+    ['floors', T('Floors'), ['floorOnly', 'floorDim', 'floorGrey', 'floorHide', 'otherLoot']],
+    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
+    ['feed', T('Kill feed'), ['feed', 'feedMine', 'feedPmc', 'feedBoss', 'feedAi', 'feedNames', 'feedRows', 'feedKeep', 'feedBox', 'feedBg']],
+    ['screen', T('Screen'), ['mapLight', 'turns', 'lowPower']],
+    ['colours', T('Colours'), ['cols']]];
+  // the ticks, the copy button and what it says: into box
+  function copyFromOther(box) {
+    const picked = new Set(Array.isArray(prefs.copyPick) ? prefs.copyPick : ['colours']);
+    box.appendChild(mk('p', '', HIST ? T("Take settings from the live map: the ticked groups replace this page's own, and the page loads again.")
+      : T("Take settings from Raid history: the ticked groups replace this page's own, and the page loads again.")));
+    const grid = mk('div', 'filterGrid');
+    for (const [key, title] of COPY_GROUPS) {
+      const row = mk('label', 'row'), tick = mk('input');
+      tick.type = 'checkbox';
+      tick.checked = picked.has(key);
+      tick.onchange = () => { if (tick.checked) picked.add(key); else picked.delete(key); prefs.copyPick = [...picked]; save(); };
+      row.append(tick, mk('span', '', title));
+      grid.appendChild(row);
+    }
+    box.appendChild(grid);
+    const go = mk('button', 'linkBtn', HIST ? T('Copy from the live map') : T('Copy from Raid history')), said = mk('p', 'dim');
+    go.type = 'button';
+    go.onclick = () => {
+      let from = null;
+      try { from = JSON.parse(localStorage.getItem(HIST ? 'livemap' : 'satelliteHistory') || 'null'); } catch (e) { /* none */ }
+      if (!from || typeof from !== 'object') {
+        said.textContent = HIST ? T("Nothing to copy yet: the live map hasn't been opened in this browser.") : T("Nothing to copy yet: Raid history hasn't been opened in this browser.");
+        return;
+      }
+      if (!picked.size) { said.textContent = T('Tick what to copy first.'); return; }
+      for (const [key, , keys] of COPY_GROUPS) {
+        if (!picked.has(key)) continue;
+        for (const k of keys) if (k in from) prefs[k] = JSON.parse(JSON.stringify(from[k]));
+      }
+      save();
+      location.reload();
+    };
+    box.append(go, said);
+  }
+  if (!HIST && $('copyFrom')) copyFromOther($('copyFrom'));
+  const sideTwins = [];
+  // one of the menu's controls, mirrored: a switch, a list to pick from or a slider, named as in the menu
+  function sideTwin(id) {
+    const own = $(id), home = own && own.closest('label');
+    if (!home) return null;
+    const name = home.querySelector('span'), said = name && name.querySelector('small');
+    const row = mk('label', own.type === 'checkbox' ? 'row' : 'row range');
+    row.title = home.dataset.tip !== undefined ? home.dataset.tip : home.title;
+    if (home.classList.contains('sub')) row.classList.add('sub');
+    let twin, text = null;
+    if (own.tagName === 'SELECT') twin = own.cloneNode(true);
+    else { twin = mk('input'); twin.type = own.type; for (const k of ['min', 'max', 'step']) if (own[k] !== '') twin[k] = own[k]; }
+    twin.removeAttribute('id');
+    const word = mk('span', '', (name ? (name.firstChild && name.firstChild.nodeType === 3 ? name.firstChild.textContent : name.textContent) : '').trim());
+    if (said) { text = mk('small'); word.append(' ', text); }
+    if (own.type === 'checkbox') row.append(twin, word); else row.append(word, twin);
+    const sync = () => {
+      if (own.type === 'checkbox') twin.checked = own.checked; else if (document.activeElement !== twin) twin.value = own.value;
+      twin.disabled = own.disabled;
+      row.classList.toggle('unavailable', home.classList.contains('unavailable'));
+      if (home.classList.contains('unavailable')) row.title = home.title;
+      if (text) text.textContent = said.textContent;
+    };
+    const pass = kind => () => {
+      if (own.type === 'checkbox') own.checked = twin.checked; else own.value = twin.value;
+      own.dispatchEvent(new Event(kind, { bubbles: true }));
+      replayShown = '';
+      showReplay();
+      dirty = true;
+      for (const t of sideTwins) t();
+    };
+    if (own.type === 'range') twin.oninput = pass('input'); else twin.onchange = pass('change');
+    sync();
+    sideTwins.push(sync);
+    return row;
+  }
+  // The presets tab: the menu's Presets tab (which this page hasn't), brought here as it is: the ready-made presets, its
+  // own, Undo, the reset, Export and Import (the live map's copying from Raid history stays behind). Each works on this
+  // page's settings only.
+  function sidePresets(box) {
+    if (!box.classList.contains('hpPresets')) {
+      box.classList.add('hpPresets');
+      const from = document.querySelector('#panelBody section[data-tab="presets"]');
+      if (from) for (const el of [...from.children]) if (!el.hasAttribute('data-rec')) box.appendChild(el);
+    }
+    listPresets();
+  }
+  function sideSettings(box) {
+    if (!box.childElementCount) {
+      // (first: taking settings from the live map, folded to begin with)
+      const copy = mk('details', 'setGroup');
+      copy.dataset.k = 'copy';
+      copy.open = prefs.hpOpen['set:copy'] === true;
+      copy.ontoggle = () => { prefs.hpOpen['set:copy'] = copy.open; save(); };
+      copy.appendChild(mk('summary', '', T('Copy from the live map')));
+      copyFromOther(copy);
+      box.appendChild(copy);
+      for (const [key, title, ids] of SIDE_SETTINGS) {
+        const group = mk('details', 'setGroup');
+        group.dataset.k = key;
+        group.open = prefs.hpOpen['set:' + key] !== false;
+        group.ontoggle = () => { prefs.hpOpen['set:' + key] = group.open; save(); };
+        group.appendChild(mk('summary', '', title));
+        for (const id of ids) {
+          const row = sideTwin(id);
+          if (row) group.appendChild(row);
+          if (id === 'optActionIcons') group.appendChild(actionLegend());
+        }
+        if (key === 'colours') {
+          // every colour: the menu's own list, brought here, and its way back to the usual ones
+          const cols = $('colorList');
+          if (cols) group.appendChild(cols);
+          const back = mk('button', 'linkBtn', $('colorReset').textContent);
+          back.type = 'button';
+          back.onclick = () => { $('colorReset').click(); listColors(); dirty = true; };
+          group.appendChild(back);
+        }
+        box.appendChild(group);
+      }
+      // (filled once it's on the page: it finds its list by its id)
+      if ($('colorList')) listColors();
+    }
+    for (const t of sideTwins) t();
+    // (ORBIT's group only where ORBIT or Phobos was in the raid: every switch in it greyed otherwise)
+    const orbitGroup = box.querySelector('.setGroup[data-k="orbit"]');
+    if (orbitGroup) orbitGroup.hidden = [...orbitGroup.querySelectorAll('input')].every(i => i.disabled);
   }
 
-  // The loot of the moment shown: what lies about and in containers, and what somebody carries.
-  function rvLootTab(box, r, s) {
+  // what lies about and in containers at the moment shown, the best first
+  function sideLoot(box) {
+    box.textContent = '';
+    // what of it is drawn on the map: nothing, what lay there (as it starts), or that and where loot can spawn
+    const seg = mk('div', 'seg hpSeg');
+    for (const [v, label, tip] of [['off', T('Off'), T('No loot on the map')], ['real', T('On the map'), T('What lay about and in containers at this moment')],
+      ['both', T('+ Spawns'), T('That, and where loot can spawn')]]) {
+      const b = mk('button', prefs.loot === v ? 'on' : '', label);
+      b.type = 'button';
+      b.title = tip;
+      b.onclick = () => { prefs.loot = prefs.hpLootMap = v; save(); bestPrint = rosterPrint = null; tipFor = null; loadSpawns(); dirty = true; sideLoot(box); };
+      seg.appendChild(b);
+    }
+    box.appendChild(seg);
     const loot = things;
-    if (!loot) { box.appendChild(mk('p', 'winNote', T('This recording has no loot (it was made before loot was kept, or loot is switched off on the server).'))); return; }
+    if (!loot) { sideCount(box, 0); sideNone(box, T('This recording has no loot (it was made before loot was kept, or loot is switched off on the server).')); return; }
     const nameOf = tpl => (loot.names[tpl] || {}).s || (loot.names[tpl] || {}).n || tpl, priceOf = tpl => (loot.names[tpl] || {}).p || 0;
     const rows = loot.loose.map(i => ({ name: nameOf(i.tpl), n: i.n, worth: i.worth, where: 'ground', at: [i.x, i.y] }));
-    for (const key of Object.keys(loot.inside)) for (const i of loot.inside[key] || []) rows.push({ name: nameOf(i[0]), n: i[1] || 1, worth: priceOf(i[0]) * (i[1] || 1), where: 'box', at: null });
-    rvSection(box, T('Loose loot'));
+    // (what's in a container or on a body: where that container or body is, so it can be gone to as well)
+    const spotOf = new Map();
+    for (const b of (places && places.boxes) || []) if (b.id && Array.isArray(b.p)) spotOf.set(b.id, b.p);
+    for (const b of loot.bodies) spotOf.set(b.id, b.p);
+    for (const key of Object.keys(loot.inside)) {
+      const p = spotOf.get(key);
+      for (const i of loot.inside[key] || []) rows.push({ name: nameOf(i[0]), n: i[1] || 1, worth: priceOf(i[0]) * (i[1] || 1), where: 'box', at: p ? [p[0], p[1]] : null });
+    }
     const tools = mk('div', 'winTools'), text = mk('input'), min = mk('input'), pick = mk('select'), count = mk('small');
     text.type = 'search';
     text.placeholder = T('Filter by name…');
@@ -9610,58 +13099,1007 @@
     min.title = T('Only loot worth at least this much.');
     for (const [value, label] of [['', T('Ground and containers')], ['ground', T('On the ground')], ['box', T('In containers')]]) pick.appendChild(new Option(label, value));
     pick.value = rvLoot.where;
-    tools.append(text, min, pick, count);
+    tools.append(clearable(text), min, pick, count);
     box.appendChild(tools);
-    const table = mk('table', 'board'), head = table.createTHead().insertRow();
-    for (const label of [T('Item'), T('Worth'), T('Where')]) head.appendChild(mk('th', '', label));
-    const body = table.createTBody();
+    const table = mk('table', 'board slim'), body = table.createTBody();
     box.appendChild(table);
     const fill = () => {
       body.textContent = '';
       const want = rvLoot.text.trim().toLowerCase();
       const shown = rows.filter(x => x.worth >= rvLoot.min && (!rvLoot.where || x.where === rvLoot.where) && (!want || x.name.toLowerCase().includes(want))).sort((x, y) => y.worth - x.worth);
       count.textContent = TP(shown.length, '{n} item', '{n} items') + ' · ' + roubles(shown.reduce((n, x) => n + x.worth, 0));
-      for (const x of shown.slice(0, 400)) {
+      sideCount(box, rows.length);
+      for (const x of shown.slice(0, 150)) {
         const row = body.insertRow(), name = row.insertCell(), dot = mk('i');
         dot.style.background = worthCol(x.worth);
         name.append(dot, x.name + (x.n > 1 ? ' ×' + x.n : ''));
         row.insertCell().textContent = roubles(x.worth);
-        row.insertCell().textContent = x.where === 'ground' ? T('On the ground') : T('In a container');
-        if (x.at) { row.className = 'pick'; row.title = T('Show it on the map'); row.onclick = () => { rvShut(false); goTo(x.at[0], x.at[1]); }; }
+        row.title = x.where === 'ground' ? T('On the ground') : T('In a container');
+        if (x.at) { row.className = 'pick'; row.title = titleOf(row) + ' · ' + T('Show it on the map'); row.onclick = () => goTo(x.at[0], x.at[1]); }
       }
     };
     text.oninput = () => { rvLoot.text = text.value; fill(); };
     min.oninput = () => { rvLoot.min = Math.max(0, +min.value || 0); fill(); };
     pick.onchange = () => { rvLoot.where = pick.value; fill(); };
     fill();
-    // what one of them carries
-    rvSection(box, T('Bot inventory'));
-    const holders = Object.keys(loot.carried).map(pid => { let t = null; for (const x of s.tracks.values()) if (x.pid === pid) t = x; return { pid, t, total: (loot.carried[pid] || []).reduce((n, i) => n + priceOf(i[0]) * (i[1] || 1), 0) }; })
-      .filter(x => x.t).sort((x, y) => y.total - x.total);
-    if (!holders.length) { box.appendChild(mk('p', 'winNote', T('Nobody\'s inventory was recorded at this moment.'))); return; }
-    const who = mk('select');
-    for (const x of holders) who.appendChild(new Option((x.t.name || ONE[x.t.c] || x.t.c) + ' · ' + (ONE[x.t.c] || x.t.c) + ' · ' + shortWorth(x.total) + ' ₽', x.pid));
-    if (holders.some(x => x.pid === rvLoot.who)) who.value = rvLoot.who;
-    const inv = mk('table', 'board'), tools2 = mk('div', 'winTools');
-    tools2.appendChild(who);
-    box.append(tools2, inv);
-    const show = () => {
-      rvLoot.who = who.value;
-      inv.textContent = '';
-      const items = (loot.carried[who.value] || []).slice().sort((x, y) => (y[2] ? 1 : 0) - (x[2] ? 1 : 0) || priceOf(y[0]) * (y[1] || 1) - priceOf(x[0]) * (x[1] || 1));
-      for (const i of items) {
-        const row = inv.insertRow(), slot = WORN.find(w => w[0] === i[2]);
-        row.insertCell().textContent = nameOf(i[0]) + (i[1] > 1 ? ' ×' + i[1] : '');
-        row.insertCell().textContent = slot ? slot[1] : i[2] ? spaced(i[2]) : T('Carried');
-        row.insertCell().textContent = roubles(priceOf(i[0]) * (i[1] || 1));
+  }
+
+  // the switches of the map as they stood: the ones switched on by then, and when
+  function sideSwitches(box) {
+    box.textContent = '';
+    sideCount(box, switchNow.size);
+    if (!switchNow.size) { sideNone(box, T('No switches were recorded in this raid.')); return; }
+    sideCheck(box, 'switches', T('Show on map'), true);
+    const on = [...switchNow.values()].filter(e => e.d && e.d.st === 'Open' && !NOT_A_SWITCH.test(e.d.nm || ''));
+    box.appendChild(mk('p', 'winNote', TP(switchNow.size, '{n} switch recorded', '{n} switches recorded') + ' · ' + TP(on.length, '{n} switched on', '{n} switched on')));
+    for (const e of on) {
+      const b = mk('button', 'linkBtn', String(e.d.nm || T('Switch')).replace(/_+/g, ' ') + (e.t ? ' · ' + clockText(e.t) : ''));
+      b.type = 'button';
+      if (Array.isArray(e.d.at)) b.onclick = () => goTo(e.d.at[0], e.d.at[1]);
+      box.appendChild(b);
+    }
+  }
+
+  // where ORBIT's ghosts heard somebody from (the live map's own switch)
+  function sideHear(box, r) {
+    if (box.childElementCount) return;
+    const heard = r.events.filter(e => e.k === 'orbit.hear').length;
+    sideCount(box, heard);
+    if (!heard) { sideNone(box, T('No ghost heard anyone in this raid.')); return; }
+    sideCheck(box, 'orbitHear', T('Show on map'), false, T('Where ORBIT\'s parked bots heard somebody, as an ear on the map.'));
+    box.appendChild(mk('p', 'winNote', TP(heard, 'A ghost heard somebody {n} time.', 'Ghosts heard somebody {n} times.')));
+  }
+
+  // the bots QuestingBots had on a quest at the moment shown: who, and the quest
+  function sideQuests(box) {
+    box.textContent = '';
+    const on = live.filter(m => m.dyn && m.ob && m.os === 'QuestingBots' && m.c !== 'Corpse');
+    sideCount(box, on.length);
+    if (!on.length) { sideNone(box, T('No bot was on a quest at this moment.')); return; }
+    const table = mk('table', 'board slim'), body = table.createTBody();
+    for (const m of on) {
+      const row = body.insertRow(), name = row.insertCell(), dot = mk('i');
+      row.className = 'pick';
+      dot.style.background = (KINDS[m.c] || OTHER).col;
+      name.append(dot, m.t || ONE[m.c] || m.c);
+      name.appendChild(mk('small', '', ONE[m.c] || m.c));
+      row.insertCell().textContent = m.ob;
+      row.title = T('Follow on the map');
+      row.onclick = () => watch(m);
+    }
+    box.appendChild(table);
+  }
+
+  // the airdrops down by the moment shown: when each landed, and a way to it
+  function sideDrops(box, r, s) {
+    box.textContent = '';
+    const down = [...s.drops.values()].filter(x => x.t <= r.at).sort((x, y) => x.t - y.t);
+    sideCount(box, down.length);
+    if (!down.length) { sideNone(box, TP(s.drops.size, 'No airdrop yet: {n} lands later in the raid.', 'No airdrop yet: {n} land later in the raid.')); return; }
+    for (const x of down) {
+      const b = mk('button', 'linkBtn', clockText(x.t) + ' · ' + (x.name || T('Airdrop')));
+      b.type = 'button';
+      b.title = T('Show it on the map');
+      b.onclick = () => goTo(x.x, x.y);
+      box.appendChild(b);
+    }
+  }
+
+  // every bot a mod was sending somewhere at the moment shown (QuestingBots' quests have a fold of their own)
+  function sideSent(box) {
+    box.textContent = '';
+    const sent = live.filter(m => m.dyn && m.ob && m.os !== 'QuestingBots' && m.c !== 'Corpse');
+    sideCount(box, sent.length);
+    if (!sent.length) { sideNone(box, T('No bot was being sent anywhere at this moment.')); return; }
+    const table = mk('table', 'board slim'), body = table.createTBody();
+    for (const m of sent) {
+      const row = body.insertRow(), name = row.insertCell(), dot = mk('i');
+      row.className = 'pick';
+      dot.style.background = (KINDS[m.c] || OTHER).col;
+      // (one cell: who, then where they're being sent under it, so a long objective wraps in the panel's width)
+      name.className = 'sentCell';
+      name.append(dot, m.t || ONE[m.c] || m.c);
+      name.appendChild(mk('small', '', (ONE[m.c] || m.c) + ' · ' + (m.os || 'ORBIT')));
+      name.appendChild(mk('span', 'sentGoal', m.ob + (m.gh ? ' · ' + T('Ghost') : '')));
+      row.title = T('Follow on the map');
+      row.onclick = () => watch(m);
+    }
+    box.appendChild(table);
+  }
+
+  // ORBIT's and Phobos's fields: what their bots are drawn along, and their zones
+  function sideFields(box, r) {
+    if (box.childElementCount) return;
+    if (r.events.some(e => e.k === 'orbit.field')) sideCheck(box, 'orbitField', T('ORBIT field'), false, T('The arrows ORBIT\'s bots are drawn along, and its zones.'));
+    if (r.events.some(e => e.k === 'phobos.field')) sideCheck(box, 'phobosField', T('Phobos field'), false, T('The arrows Phobos\'s bots are drawn along, and its zones.'));
+    box.appendChild(mk('p', 'winNote', T('The field shown is the one recorded last before the moment shown.')));
+  }
+
+  // Keep the squad's reported objective order, independently of which goals are in progress.
+  function sideOrbit(box, r, s) {
+    box.textContent = '';
+    sideCheck(box, 'orbitMain', T('Show on map'), false, T('Where each ORBIT squad is headed, and what for.'));
+    sideCheck(box, 'orbitRush', T('Rush points'), false, T('The places an ORBIT squad is to sweep, as rings.'));
+    sideCheck(box, 'orbitTactics', T('Squad tactical routes'), true, T('Show the reported destinations of all squads on tactical assignments.'));
+    const squads = modOn('ORBIT') && orbitMain ? list(orbitMain.d.s) : [];
+    sideCount(box, squads.length);
+    if (!squads.length) sideNone(box, T('ORBIT had no squad objectives at this moment (or wasn\'t in this raid).'));
+    const selected = orbitSquadOf(liveById.get(chased)?.pid);
+    const names = new Map();
+    for (const t of s.tracks.values()) if (t.pid) names.set(t.pid, t.name || ONE[t.c] || t.c);
+    for (const squad of selected ? [selected, ...squads.filter(team => team !== selected)] : squads) {
+      const row = mk('div', 'squadRow' + (squad === selected ? ' selected' : ''));
+      const members = list(squad.MemberProfileIds).map(pid => names.get(pid)).filter(Boolean);
+      row.dataset.squad = squad.SquadId;
+      row.appendChild(mk('b', '', T('Squad {n}', { n: squad.SquadId ?? '?' }) + (members.length ? ' · ' + members.join(', ') : '')));
+      const chain = mk('div', 'goalChain');
+      for (const o of list(squad.MainObjectives)) {
+        if (!o) continue;
+        const state = orbitGoalState(o, squad), chip = mk('button', 'goal ' + state);
+        chip.type = 'button';
+        chip.append(mk('i', '', orbitLetter(o)), mk('span', '', orbitGoalName(o) + orbitStepCount(o)),
+          mk('small', '', orbitStateText(o, state, squad)));
+        const phase = o.OperationState || o.CampState || o.AirdropStage;
+        if (state === 'active' && phase && phase !== 'active') chip.lastChild.prepend(words(String(phase)) + ' · ');
+        chip.title = [o.OperationStep, o.OperationState, o.CampState, o.CampFailure, o.AirdropStage].filter(Boolean).join(' · ');
+        if (Number.isFinite(o.X) && Number.isFinite(o.Z)) chip.onclick = () => goTo(o.X, o.Z);
+        chain.appendChild(chip);
+      }
+      if (!chain.childElementCount) chain.appendChild(mk('span', 'dim', T('Nothing planned')));
+      row.appendChild(chain);
+      box.appendChild(row);
+    }
+    box.appendChild(mk('p', 'winNote', 'K ' + T('Kills') + ' · L ' + T('Loot') + ' · Q ' + T('Quest') + ' · E ' + T('Extract camp') + ' · A ' + T('Airdrop')
+      + ' · S ' + T('Spawn rush') + ' · B ' + T('Boss rush') + ' · R ' + T('Marked room rush') + ' · N ' + T('Sniper overwatch') + ' · C ' + T('Custom rush')));
+  }
+
+  // Every bot and what it has at the moment shown, as Raid Review lists them: the dearest first, each with what it's
+  // worth; pressed, what it wears and carries is set out under it (pressed again: put away). The dead are there too,
+  // as their bodies hold it. Following one on the map is a press on its name in the list beside the map.
+  // ---- Why: what the bot followed is doing and why, as the mods running it said at the moment shown ----------------
+  // Who's in control of it (COMET in a fight, ORBIT, asleep as ORBIT's ghost, getting unstuck), ORBIT's goal and why
+  // it's leaving, COMET's move with every option it weighed (each one's score, and why it could or couldn't), what
+  // else COMET has it doing (medical, reloads, searching, its squad's plan), and its moves before, each pressed to go
+  // there. COMET's choices come from the raid's recording of them (history.comet), one bot's at a time, asked for as
+  // it's followed. COMET's own words for its reasons are shown as it says them, in English.
+  const whyOf = new Map();
+  let whyPrint = '';
+  function whyLoad(r, pid) {
+    const raid = r.about.id, key = raid + '|' + pid;
+    // (a load that failed is tried again, 10 s on)
+    const had = whyOf.get(key);
+    if (had && !(had.state === 'error' && performance.now() > had.retryAt)) return had;
+    const got = { state: 'loading', ev: [] };
+    whyOf.set(key, got);
+    fetch('api/history/comet?id=' + encodeURIComponent(raid) + '&p=' + encodeURIComponent(pid)).then(a => {
+      if (!a.ok) throw new Error(String(a.status));
+      return a.json();
+    }).then(j => {
+      // The server timestamps these rows from recording start. The map trims the loading screen.
+      got.ev = j && Array.isArray(j.ev) ? j.ev.filter(e => e && e.d && Number.isFinite(e.t))
+        .map(e => ({ t: Math.max(0, e.t - r.lead), d: e.d })).sort((x, y) => x.t - y.t) : [];
+      got.choices = got.ev.filter(e => e.d.stage === 'selected' && /^A\d\d$/.test(e.d.feature) && e.d.decision);
+      got.state = j && j.none ? 'none' : got.ev.length ? 'ok' : 'empty';
+    }).catch(() => { got.state = 'error'; got.retryAt = performance.now() + 10000; }).then(() => { if (replay === r) { whyPrint = ''; dirty = true; hpSideShow(); if (prefs.hpActions) showActionOverlay(r); } });
+    return got;
+  }
+  // COMET's word for a reason ("zzap-ranked-selection", "native-push:incompletePath") as plain words
+  const codeSaid = c => {
+    const said = String(c || '').replace(/^zzap-/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').replace(/\s*:\s*/g, ': ').replace(/\s+/g, ' ').trim().toLowerCase();
+    return said.charAt(0).toUpperCase() + said.slice(1);
+  };
+  const WHY_OWNERS = { combat: T('Combat'), orbit: T('ORBIT'), sleep: T('Asleep (ORBIT ghost)'), recovery: T('Getting unstuck'), other: T('The game\'s own brain') };
+  const WHY_SEEN = 60000;
+  // Who's in control of a bot as its marker has it now (the brain layer, "ly", in every report): "COMET : Post-combat"
+  // is "COMET · Post-combat", ORBIT's layer "ORBIT · Orbit Brain Layer", a ghost "Asleep (ORBIT ghost)", the rest by
+  // their layer's name. Null without one (COMET's own word for it, T04, is said then: it only comes now and then).
+  function whyControl(m) {
+    if (m.gh) return WHY_OWNERS.sleep;
+    const layer = m.ly || '';
+    if (!layer) return null;
+    const owned = /^(\w+)\s*:\s*(.+)$/.exec(layer);
+    if (owned) return owned[1].toUpperCase() + ' · ' + owned[2];
+    return (/^Orbit/i.test(layer) ? 'ORBIT · ' : '') + spaced(layer);
+  }
+  function lastAt(events, at) {
+    let lo = 0, hi = events.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (events[mid].t <= at) lo = mid + 1; else hi = mid;
+    }
+    return lo - 1;
+  }
+  // Keep evidence from the same action together. An unnamed release never inherits an unrelated decision.
+  function recentMove(events, last, at) {
+    let event = null, choice = null;
+    for (let i = last; i >= 0 && at - events[i].t <= WHY_SEEN; i--) {
+      const e = events[i], d = e.d;
+      if (!/^A\d\d$/.test(d.feature) || !['started', 'selected', 'accepted', 'rejected', 'released'].includes(d.stage)) continue;
+      if (!event) event = e;
+      else if (d.feature !== event.d.feature || ['released', 'rejected'].includes(d.stage) || (event.d.decision && d.decision !== event.d.decision)) break;
+      if (d.stage === 'selected') { choice = e; break; }
+    }
+    return { event, choice };
+  }
+  function phaseName(d) {
+    if (d.stage === 'released') return T('Ended');
+    if (d.stage === 'rejected') return T('Declined');
+    if (d.stage === 'started') return d.reason === 'native-action-observed' ? T('Observed') : T('Started');
+    if (d.stage === 'accepted') return T('Accepted');
+    return T('Selected');
+  }
+  function moveReason(d) {
+    const c = (d.candidates || []).find(c => c && c.decision === d.decision);
+    const reason = c && c.reason && c.reason !== 'available' ? c.reason : d.reason;
+    if (!reason || ['zzap-ranked-selection', 'zzap-capability-refreshed', 'native-action-observed', 'available'].includes(reason)) return '';
+    if (reason === 'hidden-contact-handoff') return T('Switched to tracking a hidden target');
+    if (reason === 'visible-contact-handoff') return T('Switched to a visible target');
+    return codeSaid(reason);
+  }
+  const SAMPLED_SAIN_ACTIONS = { 'SAIN:Reload': T('Reloading'), 'SAIN:SeekCover': T('Moving to cover'), 'SAIN:RushEnemy': T('Pushing') };
+  function currentAction(m, brain, compact = false) {
+    if (!brain) return '';
+    if (brain.by === 'ORBIT') {
+      if (m.ob === 'Synthetic (Moving)') return T('Moving');
+      if (m.ob === 'AmbushHotspot (Moving)') return T('Ambush') + ' · ' + T('Moving to it');
+      return brain.ghost ? (m.ob || T('Ghost')) : brain.text;
+    }
+    const dc = m.dc || '';
+    if (!brain.ghost && /^(SAIN|COMET)/i.test(m.ly || '') && modOn('SAIN') && /^SAIN:(?!None$|Peace$).+/.test(dc))
+      return SAMPLED_SAIN_ACTIONS[dc] || cometMove(dc.slice(5));
+    if (brain.fight && brain.by === 'SAIN') return 'SAIN · ' + T('Combat');
+    if (brain.by === 'COMET' && m.cm) {
+      const label = m.cm === 'Storm' ? T('Squad assault') : brain.text;
+      if (!compact) return T('Selected') + ' · ' + label;
+      return m.cm.startsWith('PostCombat') && m.cm.length > 10 ? cometMove(m.cm.slice(10)) : label;
+    }
+    return brain.text;
+  }
+  const orbitGoalName = o => o.Type === 'LootValue' ? T('Loot value') : o.Type === 'Kills' ? (o.KillAmbush ? T('Kill ambush') : T('Looking for kills')) : spaced(String(o.OperationName || o.QuestTitle || o.Type || ''));
+  // A hunt timer belongs to the squad. Several main objectives can be pending at the same time.
+  let huntSnapshot;
+  const huntsByMember = new Map();
+  function squadHunt(m) {
+    if (!orbitMain || !m.pid || !modOn('ORBIT') || !/^(Synthetic \(Moving\)|AmbushHotspot\b)/.test(m.ob || '')) return '';
+    if (huntSnapshot !== orbitMain) {
+      huntSnapshot = orbitMain;
+      huntsByMember.clear();
+      for (const squad of list(orbitMain.d.s)) {
+        const active = list(squad.MainObjectives).filter(o => o && o.Type === 'Kills' && !o.Completed &&
+          (o.KillAmbush ? ['approach', 'holding'].includes(o.CampState) : o.KillsRoamStartedAt > 0));
+        for (const pid of list(squad.MemberProfileIds)) huntsByMember.set(pid, active);
+      }
+    }
+    const ambush = m.ob.startsWith('AmbushHotspot');
+    const active = (huntsByMember.get(m.pid) || []).find(o => !!o.KillAmbush === ambush);
+    return active ? orbitGoalName(active) : '';
+  }
+  function mapContext(m, brain) {
+    const activity = replay && m.pid && modOn('COMET') && activityAt(replay, m.pid);
+    const context = movementContext(m, brain);
+    return activity ? (context ? activity + ' · ' + context : activity) : context;
+  }
+  function extractReason(reason) {
+    return /^all mains done$/i.test(reason || '') ? T('All objectives done') : reason;
+  }
+  function movementContext(m, brain) {
+    if (!brain) return '';
+    const q = m.sq;
+    if (q && q.f === 'S06' && q.a && modOn('COMET') && !brain.ghost && !squadOver(q) &&
+        q.u !== 'interrupted' && q.u !== 'declined' && (brain.by === 'SAIN' || brain.by === 'COMET')) {
+      if (q.why === 'hurt') return T('Target looks badly hurt');
+      if (q.why === 'extract') return T('Target is extracting');
+      if (q.why === 'reload') return T('Target is reloading');
+      if (q.why === 'heal') return T('Target is healing');
+      if (q.why === 'loot') return T('Target is looting');
+      if (q.why === 'grenade') return T('Target has a grenade out');
+      if (q.why === 'alone') return T('Target appears isolated');
+      if (q.why === 'vulnerable') return T('Target looks vulnerable');
+    }
+    if (brain.by !== 'ORBIT') return '';
+    if (m.xr && /^Exfil\b/.test(m.ob || '')) return extractReason(m.xr);
+    return squadHunt(m);
+  }
+  // A proposal, a requested animation or crossing time while scrubbing is never evidence of execution.
+  const GESTURE_LABELS = new Map([
+    ['CornerPeek', T('Corner peek')], ['Prefire', T('Prefire')], ['Zigzag', T('Zigzag')],
+    ['TacticalJump', T('Tactical jump')], ['DoorwayJump', T('Doorway jump')], ['CoverFeint', T('Cover feint')],
+    ['FakeReload', T('Fake reload')], ['DoorwayPeek', T('Doorway peek')], ['FakeGrenade', T('Fake grenade')],
+    ['FakeHeal', T('Fake heal')], ['EnteredRoom', T('Entered room')],
+    ['DrewPistolEmpty', T('Drew pistol · primary empty')], ['DrewPistol', T('Drew pistol')],
+    ['BackToPrimary', T('Back to primary weapon')], ['SwitchedForRange', T('Switched guns for range')], ['SwitchedPrimary', T('Switched primary weapon')],
+    ['LeftExposedCover', T('Left cover · taking hits')], ['ReachedNewCover', T('Reached new cover')],
+    ['InterruptedSurgery', T('Interrupted surgery')], ['InterruptedSurgeryHit', T('Interrupted surgery · hit')],
+    ['InterruptedSurgeryThreat', T('Interrupted surgery · enemy nearby')], ['RepairedLimb', T('Repaired a limb')],
+    ['StoppedHeavyBleed', T('Stopped heavy bleeding')], ['StoppedLightBleed', T('Stopped light bleeding')], ['TreatedFracture', T('Treated fracture')],
+    ['SprintedPastDoor', T('Sprinted past doorway')], ['ThrewIntoRoom', T('Threw grenade into room')],
+    ['ScatteredFromGrenade', T('Split from squad · grenade')], ['FledGrenade', T('Fled grenade')], ['DroppedProneGrenade', T('Went prone · grenade')],
+    ['SwitchedDevicesOff', T('Switched tactical devices off')]
+  ]);
+  const GESTURE_MS = 3000, reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function indexMapSignals(events, lead) {
+    const shares = [], voices = new Map(), blasts = [], seen = new Set();
+    for (const e of events) {
+      if ((e.k !== 'bot.share' && e.k !== 'bot.voice' && e.k !== 'grenade.blast') || seen.has(e.n)) continue;
+      const t = e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead);
+      if (e.k === 'bot.share' && e.p && e.d.to && e.p !== e.d.to) shares.push({ t, from: e.p, to: e.d.to });
+      if (e.k === 'bot.voice' && e.p && e.d.phrase) {
+        if (!voices.has(e.p)) voices.set(e.p, []);
+        voices.get(e.p).push({ t, phrase: e.d.phrase });
+      }
+      if (e.k === 'grenade.blast' && Array.isArray(e.d.at)) blasts.push(blastEvent(e, t));
+      seen.add(e.n);
+    }
+    shares.sort((a, b) => a.t - b.t);
+    blasts.sort((a, b) => a.t - b.t);
+    for (const calls of voices.values()) calls.sort((a, b) => a.t - b.t);
+    return { shares, voices, blasts };
+  }
+
+  function blastEvent(e, t) {
+    return { t, pid: e.p, x: e.d.at[0], y: e.d.at[1], name: e.d.i || '', confirmed: true };
+  }
+
+  const noSignals = Object.freeze([]);
+  function recentSignals(track, time, duration) {
+    if (!track.length) return noSignals;
+    const end = lastAt(track, time);
+    if (end < 0 || time - track[end].t >= duration) return noSignals;
+    let first = end;
+    while (first >= 0 && time - track[first].t < duration) first--;
+    return track.slice(first + 1, end + 1);
+  }
+
+  function indexSightings(events, lead) {
+    const tracks = new Map(), seen = new Set();
+    for (const e of events) {
+      if (e.k !== 'bot.sight' || !e.p || !e.d?.target || seen.has(e.n)) continue;
+      seen.add(e.n);
+      if (!tracks.has(e.p)) tracks.set(e.p, []);
+      tracks.get(e.p).push({ t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), target: e.d.target });
+    }
+    const lastSight = new Map();
+    for (const [observer, track] of tracks) {
+      track.sort((a, b) => a.t - b.t);
+      tracks.set(observer, track.filter(e => startsSightContact(lastSight, observer, e.target, e.t)));
+    }
+    return tracks;
+  }
+  function markerHop(track, time, radius) {
+    if (!track || reducedMotion.matches) return 0;
+    const duration = 650;
+    for (let i = lastAt(track, time); i >= 0 && time - track[i].t < duration; i--) {
+      if (track[i].jump) {
+        const phase = (time - track[i].t) / duration;
+        return 2 * radius * 4 * phase * (1 - phase);
+      }
+    }
+    return 0;
+  }
+  function indexGestures(events, lead, hasGestures) {
+    const tracks = new Map(), seen = new Set(), mags = new Set();
+    for (const e of events) {
+      if (!e.p || !e.d || seen.has(e.n)) continue;
+      let name;
+      if (e.k === 'comet.gesture') name = GESTURE_LABELS.get(e.d.action);
+      else if (hasGestures && e.k === 'comet.mag') {
+        if (e.d.st === 'queued') name = T('Dropped magazine');
+        if (e.d.st === 'completed') name = T('Recovered magazine');
+        if (name && e.d.id) {
+          const key = e.p + '/' + e.d.id;
+          if (e.d.st === 'queued') {
+            if (mags.has(key)) continue;
+            mags.add(key);
+          } else mags.delete(key);
+        }
+      }
+      if (!name) continue;
+      seen.add(e.n);
+      if (!tracks.has(e.p)) tracks.set(e.p, []);
+      tracks.get(e.p).push({ t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), name,
+        jump: e.k === 'comet.gesture' && (e.d.action === 'TacticalJump' || e.d.action === 'DoorwayJump') });
+    }
+    for (const track of tracks.values()) track.sort((a, b) => a.t - b.t);
+    return tracks;
+  }
+  const ACTIVITY_LABELS = new Map([
+    ['PerformingSurgery', T('Performing surgery')], ['UsingStim', T('Using a stim')], ['UsingFirstAid', T('Using first aid')],
+    ['TreatingFracture', T('Treating a fracture')], ['TreatingHeavyBleed', T('Treating heavy bleeding')],
+    ['TreatingLightBleed', T('Treating light bleeding')], ['FlashAffected', T('Blinded by flash')], ['InsideGas', T('Inside CS gas')]
+  ]);
+  function indexActivities(events, lead) {
+    const bots = new Map(), times = [], seen = new Set();
+    for (const e of events) {
+      if (e.k !== 'comet.activity' || !e.p || !ACTIVITY_LABELS.has(e.d.action) || typeof e.d.active !== 'boolean' || seen.has(e.n)) continue;
+      seen.add(e.n);
+      if (!bots.has(e.p)) bots.set(e.p, new Map());
+      const tracks = bots.get(e.p), action = e.d.action;
+      if (!tracks.has(action)) tracks.set(action, []);
+      const edge = { t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), on: e.d.active, n: e.n };
+      tracks.get(action).push(edge);
+      times.push(edge);
+    }
+    const order = (a, b) => a.t - b.t || a.n - b.n;
+    for (const tracks of bots.values()) for (const track of tracks.values()) track.sort(order);
+    return { bots, times: times.sort(order) };
+  }
+  function activityAt(r, pid) {
+    const tracks = r.activities.bots.get(pid);
+    if (!tracks) return '';
+    let label = '';
+    for (const [action, track] of tracks) {
+      const i = lastAt(track, r.at);
+      // Require both recorded edges. An incomplete archive cannot establish how long this lasted.
+      if (i >= 0 && track[i].on && track[i + 1]?.on === false) {
+        const next = ACTIVITY_LABELS.get(action);
+        label = label ? label + ' · ' + next : next;
+      }
+    }
+    return label;
+  }
+  function gestureTrack(r, pid, loadOld) {
+    if (r.hasGestures || r.gestures.size) return r.gestures.get(pid);
+    if (!loadOld) return r.legacyGestures?.get(pid);
+    // Older formats kept detailed evidence per bot. Reuse evidence already loaded, and load a followed bot on demand.
+    const got = whyLoad(r, pid);
+    if (got.state !== 'ok') return null;
+    if (r.legacyGestures?.has(pid)) return r.legacyGestures.get(pid);
+    const track = actionTrack(got.ev);
+    (r.legacyGestures ||= new Map()).set(pid, track);
+    return track;
+  }
+  function drawGestures(m, r, x, y, scale) {
+    const track = gestureTrack(r, m.pid, chased === m.id);
+    if (!track || !track.length) return;
+    const last = lastAt(track, r.at);
+    let row = 0;
+    for (let i = last; i >= 0 && r.at - track[i].t < GESTURE_MS; i--) {
+      // Two sources in an older debug recording may describe the same door jump.
+      let repeated = false;
+      for (let k = i + 1; k <= last; k++) if (track[k].name === track[i].name) { repeated = true; break; }
+      if (repeated) continue;
+      const age = (r.at - track[i].t) / GESTURE_MS;
+      const rise = reducedMotion.matches ? 0 : 15 * age;
+      write(track[i].name, 12 * scale, x, y - (rise + row * 16) * scale, '#ffd17c', Math.min(1, (1 - age) * 3));
+      row++;
+    }
+  }
+  const actionTrackOf = new WeakMap();
+  function actionTrack(events) {
+    if (actionTrackOf.has(events)) return actionTrackOf.get(events);
+    const track = [], previous = new Map();
+    let weave = null;
+    for (const { t, d } of events) {
+      if (d.stage !== 'evaluated') continue;
+      const f = d.feature;
+      const edge = (key, ok, identity, name) => {
+        if (!ok) { previous.delete(key); return; }
+        if (previous.has(key) && previous.get(key) === identity) return;
+        previous.set(key, identity);
+        track.push({ t, name, jump: f === 'M12' || f === 'D02' });
+      };
+      if (f === 'M03' && d.cornerPeek) {
+        const q = d.cornerPeek;
+        edge(f, q.openObserved && q.peeks > 0, q.episode + '/' + q.peeks, T('Corner peek'));
+      } else if (f === 'M06' && d.cornerPrefire) {
+        const q = d.cornerPrefire;
+        edge(f, q.actualShots > 0, q.episode, T('Prefire'));
+      } else if (f === 'M11' && d.retreatWeave) {
+        const q = d.retreatWeave;
+        const turn = x => Math.abs(x) >= 5 && Math.abs(x) <= 85 ? Math.sign(x) : 0;
+        const dir = turn(q.yaw);
+        if (q.state !== 'evading' || !q.moveRequested || !(q.speed > 0) || !dir || dir !== turn(q.observedYaw)) continue;
+        if (weave && t - weave.t <= 2000 && weave.context === q.context && weave.dir !== dir)
+          track.push({ t, name: T('Zigzag') });
+        weave = { t, context: q.context, dir };
+      } else if (f === 'M12' && d.tacticalJump) {
+        const q = d.tacticalJump;
+        edge(f, q.takeoffObserved, q.attempt, q.sourceFeature === 'D02' ? T('Doorway jump') : T('Tactical jump'));
+      } else if (f === 'M14' && d.coverFeint) {
+        const q = d.coverFeint;
+        edge('mag', q.animationObserved && q.magazineAccepted, q.episode, T('Fake reload'));
+        edge(f, q.exposedObserved && q.movementObserved, q.episode, T('Cover feint'));
+      } else if (f === 'D02' && d.doorJumpPeek) {
+        const q = d.doorJumpPeek;
+        edge(f, q.takeoffObserved, q.door + '/' + q.target, T('Doorway jump'));
+      } else if (f === 'D04' && d.doorStepPeek) {
+        const q = d.doorStepPeek;
+        edge(f, q.arrived && q.looking, q.door + '/' + q.peek, T('Doorway peek'));
+      } else if (f === 'D05' && d.doorFakeGrenade) {
+        const q = d.doorFakeGrenade;
+        edge(f, q.state === 'completed' && q.handsObserved, q.opportunity, T('Fake grenade'));
+      } else if (f === 'D06' && d.doorFakeMedical) {
+        const q = d.doorFakeMedical, med = q.medical;
+        edge(f, q.state === 'completed' && q.handsObserved && med && med.consumptionObserved === false && !med.medicalHandoff, q.opportunity, T('Fake heal'));
+      } else if ((f === 'D07' || f === 'D08') && d.doorRoomClear) {
+        const q = d.doorRoomClear;
+        edge(f, q.thresholdCrossed && q.movementObserved, q.door + '/' + q.target, T('Entered room'));
+      }
+    }
+    actionTrackOf.set(events, track);
+    return track;
+  }
+
+  const actionDock = $('actionDock'), actionBox = $('actionOverlay');
+  let actionFrame = null, actionPrint = '';
+  const fraction = v => Math.max(0, Math.min(1, v));
+  function placeActionOverlay() {
+    if (actionDock.hidden) return;
+    const x = Number.isFinite(prefs.hpActionX) ? fraction(prefs.hpActionX) : 1;
+    const y = Number.isFinite(prefs.hpActionY) ? fraction(prefs.hpActionY) : 0;
+    actionBox.style.left = Math.round(x * Math.max(0, actionDock.clientWidth - actionBox.offsetWidth)) + 'px';
+    actionBox.style.top = Math.round(y * Math.max(0, actionDock.clientHeight - actionBox.offsetHeight)) + 'px';
+  }
+  draggable($('actionHandle'), actionBox, (x, y) => {
+    const r = actionDock.getBoundingClientRect();
+    prefs.hpActionX = fraction((x - r.left) / Math.max(1, r.width - actionBox.offsetWidth));
+    prefs.hpActionY = fraction((y - r.top) / Math.max(1, r.height - actionBox.offsetHeight));
+    save(); placeActionOverlay();
+  }, null, true);
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(placeActionOverlay);
+    observer.observe(actionDock); observer.observe(actionBox);
+  }
+  const overlayBot = m => m && m.pid && isMapBot(m, KINDS[m.c] || OTHER) && !isHidden(m.c) && !inArea(m);
+  const activeRole = m => !m.gh && modOn('COMET') && m.sq && m.sq.a && !squadOver(m.sq) &&
+    m.sq.u !== 'interrupted' && m.sq.u !== 'declined' ? m.sq : null;
+
+  function showActionOverlay(r) {
+    if (!prefs.hpActions || prefs.hpNoPeople || chased === null) {
+      if (!actionDock.hidden) actionDock.hidden = true;
+      actionFrame = null;
+      return;
+    }
+    const m = liveById.get(chased);
+    if (!r.about || !overlayBot(m)) {
+      if (!actionDock.hidden) actionDock.hidden = true;
+      actionFrame = null;
+      return;
+    }
+    const track = (modOn('COMET') && gestureTrack(r, m.pid, true)) || [];
+    const last = lastAt(track, r.at), recent = [];
+    for (let i = last; i >= 0 && r.at - track[i].t < GESTURE_MS; i--) {
+      if (!recent.some(a => a.name === track[i].name)) recent.push(track[i]);
+    }
+    const printTime = Math.floor(r.at / 1000) + '/' + lastAt(r.activities.times, r.at) + '/' + recent.map(a => a.t).join(',');
+    if (actionFrame && actionFrame.raid === r && actionFrame.next === r.next && actionFrame.m === m &&
+        actionFrame.time === printTime && actionFrame.goals === orbitMain && !actionDock.hidden) return;
+    actionFrame = { raid: r, next: r.next, m, time: printTime, goals: orbitMain };
+    const plans = orbitMain && modOn('ORBIT') ? list(orbitMain.d.s) : [];
+    const squad = plans.find(s => list(s.MemberProfileIds).includes(m.pid));
+    const memberIds = squad && list(squad.MemberProfileIds);
+    const role = activeRole(m), team = teamKey(m);
+    const others = live.filter(x => {
+      if (x.id === m.id || !overlayBot(x)) return false;
+      if (memberIds) return memberIds.includes(x.pid);
+      if (plans.some(s => list(s.MemberProfileIds).includes(x.pid))) return false;
+      const otherRole = activeRole(x);
+      return (role && otherRole && role.p && role.p === otherRole.p) || (team && team === teamKey(x));
+    });
+    const members = [m, ...others], inSquad = members.length > 1 || !!role;
+    const title = inSquad ? T('Squad') : T('Bot');
+    const rows = members.map((x, i) => {
+      const brain = brainOf(x), q = activeRole(x);
+      return { name: latin(x.t || x.c), action: currentAction(x, brain), context: mapContext(x, brain),
+        role: q ? squadTactic(q) + ' · ' + squadPart(q) : '',
+        moments: i ? [] : recent.map(a => clockText(a.t) + ' · ' + a.name) };
+    });
+    if (actionDock.hidden) actionDock.hidden = false;
+    const objectives = [];
+    for (const goal of list(squad?.MainObjectives)) {
+      const state = orbitGoalState(goal, squad);
+      if (state !== 'active' && state !== 'paused') continue;
+      const detail = orbitGoalDetail(goal, state, squad);
+      if (!detail) continue;
+      objectives.push(orbitGoalName(goal) + ' · ' + (state === 'paused' ? orbitStateNames.paused + ' · ' : '') + detail);
+    }
+    const print = JSON.stringify([title, rows, objectives]);
+    if (print !== actionPrint) {
+      actionPrint = print;
+      $('actionTitle').textContent = title;
+      const body = $('actionRows'); body.replaceChildren();
+      for (const objective of objectives) body.appendChild(mk('div', 'actionMember', objective));
+      for (const row of rows) {
+        const el = mk('div', 'actionMember');
+        el.appendChild(mk('strong', '', row.name));
+        for (const detail of [row.action, row.context]) if (detail) el.appendChild(mk('small', '', detail));
+        if (row.role) el.appendChild(mk('small', 'actionRole', row.role));
+        for (const moment of row.moments) el.appendChild(mk('small', 'actionMoment', moment));
+        body.appendChild(el);
+      }
+      placeActionOverlay();
+    }
+  }
+  // the bot followed, when it's one (not a person)
+  function whyBot() {
+    const m = chased !== null ? liveById.get(chased) : null;
+    return m && m.pid && !PEOPLE.includes(m.c) ? m : null;
+  }
+  function sideWhy(box, r) {
+    const bot = whyBot();
+    const got = bot ? whyLoad(r, bot.pid) : null, at = r.at;
+    // (made again only when something in it changes)
+    const last = got ? lastAt(got.ev, at) : -1;
+    const brain = bot && brainOf(bot), action = bot && currentAction(bot, brain), context = bot && mapContext(bot, brain);
+    const tactic = bot && bot.sq && bot.sq.a && !squadOver(bot.sq) && !['declined', 'interrupted'].includes(bot.sq.u) ? squadSaid(bot.sq) : '';
+    const print = [r.about.id, bot && bot.pid, got && got.state, last, action, context, tactic, bot && bot.ly,
+      bot && bot.cm, bot && bot.ob, bot && bot.xr, bot && bot.gh, Math.floor(at / 1000)].join('|');
+    if (print === whyPrint && box.childElementCount) return;
+    whyPrint = print;
+    const detailsOpen = box.dataset.pid === (bot && bot.pid) && !!box.querySelector('.whyDetails[open]');
+    box.dataset.pid = bot ? bot.pid : '';
+    box.textContent = '';
+    if (!bot) { sideNone(box, T('Follow a bot (press it on the map or in the list) to see why it does what it does.')); return; }
+    const head = mk('div', 'whyHead'), name = mk('b', '', markerText(bot) || bot.t || ONE[bot.c] || bot.c);
+    name.style.color = (KINDS[bot.c] || OTHER).col;
+    head.append(name, mk('small', '', ONE[bot.c] || bot.c));
+    box.appendChild(head);
+    const ago = t => at - t < 1000 ? T('just now') : T('{t} ago', { t: clockText(at - t) });
+    const line = (label, text, cls, parent = box) => { const row = mk('div', 'whyLine' + (cls ? ' ' + cls : '')); row.append(mk('i', '', label), mk('span', '', text)); parent.appendChild(row); return row; };
+    // the latest of a feature (or features) at the moment shown, no older than WHY_SEEN
+    const latest = (test, within = WHY_SEEN) => { for (let i = last; i >= 0; i--) { const e = got.ev[i]; if (at - e.t > within) return null; if (test(e.d)) return e; } return null; };
+    if (action) box.appendChild(mk('div', 'whyAction', action));
+    if (context) line(T('Why'), context);
+    if (tactic) line(T('Squad'), tactic);
+    // Who owns the sampled action can differ from the last COMET decision.
+    const control = whyControl(bot);
+    const ctl = !control && got && got.state === 'ok' ? latest(d => d.feature === 'T04' && d.controlJournal, Infinity) : null;
+    if (control) {
+      const row = line(T('In control'), control);
+      if (/^SAIN\s*:\s*(Combat|Squad) Layer$/i.test(bot.ly || '')) row.title = T('SAIN is handling combat. Check the shot events to see when the bot fired.');
+    }
+    else if (ctl) {
+      const c = ctl.d.controlJournal;
+      line(T('In control'), (WHY_OWNERS[c.owner] || codeSaid(c.owner)) + (c.layer ? ' · ' + spaced(c.layer) : ''));
+    }
+    // ORBIT
+    if (bot.ob && brain && brain.by !== 'ORBIT') line('ORBIT', bot.ob);
+    if (bot.xr && bot.xr !== context) line(T('Leaving'), bot.xr, 'hot');
+    if (!got || got.state === 'loading') { box.appendChild(mk('p', 'hpNone', T('Loading…'))); return; }
+    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.') : got.state === 'none' ? T('COMET\'s decisions weren\'t recorded in this raid. To record them, set "comet": true under "history" in the server\'s config.jsonc.') : T('No decision details recorded.')); return; }
+    const { event: move, choice } = recentMove(got.ev, last, at);
+    const d = move && move.d, selected = choice && choice.d;
+    const decision = d && (d.decision || (selected && selected.decision));
+    if (move) {
+      const title = mk('div', 'whyMove' + (d.stage === 'released' ? ' over' : ''));
+      title.append(mk('b', '', [phaseName(d), decision && cometMove(decision)].filter(Boolean).join(' · ')), mk('small', '', ago(move.t)));
+      rvSection(box, T("COMET's move"));
+      box.appendChild(title);
+      const reason = moveReason(d) || (d.stage !== 'released' && selected && moveReason(selected));
+      if (reason) line(T('Why'), reason);
+      const mistake = ((selected || d).mixing || {}).mistake;
+      if (mistake && mistake.state === 'mistake-selected') line(T('Note'), T('Picked a worse option on purpose, as its personality allows ({best} was best)', { best: cometMove(mistake.best || '') }), 'hot');
+    }
+    if (last < 0) return;
+    const details = mk('details', 'whyDetails');
+    details.appendChild(mk('summary', '', T('Decision details')));
+    const fill = () => {
+      if (!details.open || details.childElementCount > 1) return;
+      if (move) {
+        details.appendChild(mk('p', 'winNote', [d.feature, d.stage, d.reason].filter(Boolean).join(' · ')));
+        const options = ((selected || d).candidates || []).filter(c => c && c.decision);
+        if (options.length) {
+          const table = mk('table', 'whyOptions');
+          const top = table.createTHead().insertRow();
+          for (const [text, cls] of [[T('Option'), ''], [T('Score'), 'num'], [T('Why'), '']]) top.appendChild(mk('th', cls, text));
+          const body = table.createTBody();
+          for (const c of options.slice().sort((x, y) => (Number.isFinite(y.score) ? y.score : -1e9) - (Number.isFinite(x.score) ? x.score : -1e9))) {
+            const row = body.insertRow();
+            row.className = (c.decision === decision ? 'on' : '') + (c.eligible ? '' : ' no');
+            row.insertCell().textContent = cometMove(c.decision);
+            const score = row.insertCell();
+            score.className = 'num';
+            score.textContent = Number.isFinite(c.score) ? String(Math.round(c.score * 10) / 10) : '–';
+            row.insertCell().textContent = c.eligible ? (c.reason && c.reason !== 'available' ? codeSaid(c.reason) : T('Could')) : codeSaid(c.reason || '');
+          }
+          details.appendChild(table);
+        }
+      }
+      // what else COMET has it doing
+      const also = [];
+      const med = latest(d => d.feature === 'H01' && d.medicalChoice, 30000);
+      if (med) also.push([T('Medical'), cometMove(med.d.medicalChoice.choice || '') + ' · ' + codeSaid(med.d.medicalChoice.reason || med.d.reason)]);
+      const reload = latest(d => d.feature === 'W04' && d.quickReload, 30000);
+      if (reload) also.push([T('Reload'), codeSaid(reload.d.quickReload.choice || '') + ' · ' + codeSaid(reload.d.quickReload.reason || reload.d.reason)]);
+      const search = latest(d => d.feature === 'P09' && d.searchAbandonment, 30000);
+      if (search) also.push([T('Searching'), codeSaid(search.d.searchAbandonment.state || '') + ' · ' + codeSaid(search.d.searchAbandonment.reason || search.d.reason)]);
+      const squad = latest(d => /^S\d\d$/.test(d.feature) && d.stage === 'evaluated', 30000);
+      if (squad) {
+        const q = squad.d, part = q.crossfire || q[Object.keys(q).find(k => q[k] && typeof q[k] === 'object' && 'state' in q[k])] || {};
+        also.push([T('Squad'), codeSaid(q.decision || q.feature) + (part.state ? ' · ' + codeSaid(part.state) : '') + (part.execution ? ' · ' + part.execution : '') + (q.reason ? ' · ' + codeSaid(q.reason) : '')]);
+      }
+      const learnt = latest(d => d.feature === 'E04' && d.tacticalOutcome && d.tacticalOutcome.result && !['pending', 'neutral'].includes(d.tacticalOutcome.result), 30000);
+      if (learnt) also.push([T('Learnt'), cometMove(learnt.d.tacticalOutcome.action || '') + ' · ' + codeSaid(learnt.d.tacticalOutcome.result)]);
+      if (also.length) {
+        rvSection(details, T('Also'));
+        for (const [label, text] of also) line(label, text, '', details);
+      }
+      // its moves before: the newest first, each pressed to go there (the same move chosen again and again, as COMET
+      // weighs it anew every moment, once: when it was first chosen)
+      const before = [];
+      for (let i = lastAt(got.choices, at); i >= 0 && before.length < 12; i--) {
+        const e = got.choices[i];
+        if (before.length && before[before.length - 1].d.decision === e.d.decision) before[before.length - 1] = e;
+        else before.push(e);
+      }
+      if (before.length) {
+        rvSection(details, T('Before'));
+        const list = mk('div', 'whyBefore');
+        for (const e of before) {
+          const b = mk('button', '', '');
+          b.type = 'button';
+          const best = (e.d.candidates || []).find(c => c.decision === e.d.decision);
+          b.append(mk('i', '', clockText(e.t)), mk('b', '', cometMove(e.d.decision)), mk('small', '', best && Number.isFinite(best.score) ? String(Math.round(best.score * 10) / 10) : ''));
+          b.title = T('Go to this moment on the map');
+          b.onclick = () => { seekReplay(e.t); replayShown = ''; showReplay(); whyPrint = ''; };
+          list.appendChild(b);
+        }
+        details.appendChild(list);
+      }
+      if (details.childElementCount === 1) {
+        // (none by this moment: COMET only decides once a bot is in a fight; its first, later on, a press away)
+        const next = got.choices.find(e => e.t > at);
+        sideNone(details, next ? T('COMET decides only once a bot is fighting: it made no decision for this one by this moment.') : T('No decision details recorded.'));
+        if (next) {
+          const go = mk('button', 'linkBtn', T('Its first decision, at {t}', { t: clockText(next.t) }));
+          go.type = 'button';
+          go.onclick = () => { seekReplay(next.t); replayShown = ''; showReplay(); whyPrint = ''; };
+          details.appendChild(go);
+        }
       }
     };
-    who.onchange = show;
-    show();
+    details.ontoggle = fill;
+    details.open = detailsOpen;
+    fill();
+    box.appendChild(details);
+  }
+
+  // Debug panels stay on the page they were opened at while the replay runs. Only the explicit
+  // playhead button starts a new archive lookup. Expanding one field builds just its children.
+  function cometFields(parent, data) {
+    for (const [key, value] of Object.entries(data)) {
+      if (value !== null && typeof value === 'object') {
+        const group = mk('details', 'cometFields'), count = Object.keys(value).length;
+        group.appendChild(mk('summary', '', key + ' (' + count + ')'));
+        group.ontoggle = () => {
+          if (group.open && group.childElementCount === 1) cometFields(group, value);
+        };
+        parent.appendChild(group);
+      } else {
+        const row = mk('div', 'whyLine');
+        row.append(mk('i', '', key), mk('span', '', value === '' ? '""' : String(value)));
+        parent.appendChild(row);
+      }
+    }
+  }
+
+  function cometButton(label, action) {
+    const b = mk('button', '', label);
+    b.type = 'button'; b.onclick = action;
+    return b;
+  }
+
+  function cometEventRow(parent, r, event, names) {
+    const d = event.d, time = Math.max(0, event.t - r.lead);
+    const fold = mk('details', 'cometDebugRow');
+    const stamp = clockText(time) + '.' + String(Math.floor(time % 1000)).padStart(3, '0');
+    const heading = mk('summary', '', [stamp, d.feature, d.decision, d.stage, d.name || names.get(event.p)].filter(Boolean).join(' · '));
+    fold.appendChild(heading);
+    fold.ontoggle = () => {
+      if (!fold.open || fold.childElementCount > 1) return;
+      if (d.name || d.reason) fold.appendChild(mk('p', 'winNote', [d.name, d.reason].filter(Boolean).join(' · ')));
+      fold.appendChild(cometButton(T('Go to this moment on the map'), () => { seekReplay(time); showReplay(); }));
+      if (Array.isArray(d.candidates) && d.candidates.length) {
+        const table = mk('table', 'whyOptions'), head = table.createTHead().insertRow();
+        for (const label of [T('Option'), T('Score'), T('Why')]) head.appendChild(mk('th', '', label));
+        const body = table.createTBody();
+        for (const c of d.candidates) {
+          if (!c || typeof c !== 'object') continue;
+          const row = body.insertRow();
+          row.className = (c.decision === d.decision ? 'on' : '') + (c.eligible === false ? ' no' : '');
+          for (const value of [c.decision, c.score, c.reason]) row.insertCell().textContent = value ?? '';
+        }
+        fold.appendChild(table);
+      }
+      cometFields(fold, d);
+    };
+    parent.appendChild(fold);
+  }
+
+  const reportNames = { T01: T('Combat journal'), T02: T('Decision counters'), T03: T('Weapon journal'), T04: T('Control transitions') };
+  function cometReports(parent, events) {
+    const groups = new Map();
+    for (const { d } of events) {
+      const page = d.tacticCounters || d.journalReport;
+      if (!reportNames[d.feature] || !page || !d.session) continue;
+      const key = d.session + '|' + d.feature;
+      if (!groups.has(key)) groups.set(key, { code: d.feature, pages: [] });
+      groups.get(key).pages.push({ data: d, page });
+    }
+    if (!groups.size) { sideNone(parent, T('No COMET reports were recorded.')); return; }
+    const present = new Set([...groups.values()].map(g => g.code));
+    for (const code of Object.keys(reportNames)) if (!present.has(code))
+      sideNone(parent, code + ' · ' + reportNames[code] + ' · ' + T('No COMET reports were recorded.'));
+    for (const { code, pages } of [...groups.values()].sort((a, b) => a.code.localeCompare(b.code))) {
+      pages.sort((a, b) => a.page.part - b.page.part);
+      const header = pages.find(p => p.page.part === 0)?.page;
+      const expected = header?.parts ?? pages[0].page.parts;
+      const valid = new Map();
+      for (const { page } of pages) if (Number.isInteger(page.part) && page.part >= 0 && page.part < expected &&
+        page.parts === expected && !valid.has(page.part)) valid.set(page.part, page);
+      const complete = header && Number.isInteger(expected) && expected > 0 && valid.size === expected &&
+        pages.every(({ page }) => page.version === 1 && page.parts === expected && Number.isInteger(page.part) &&
+          page.part >= 0 && page.part < expected && page.complete === true);
+      const fold = mk('details', 'cometDebugRow');
+      fold.appendChild(mk('summary', '', code + ' · ' + reportNames[code] + ' · ' + valid.size + '/' + (expected ?? '?') +
+        ' · ' + (header?.enabled === false ? T('Off') : complete ? T('Complete') : T('Partial'))));
+      fold.ontoggle = () => {
+        if (!fold.open || fold.childElementCount > 1) return;
+        if (valid.size !== expected || !header) fold.appendChild(mk('p', 'winNote', T('Some report pages are missing.')));
+        if (header) {
+          const counters = {};
+          for (const field of ['recordedOpportunities', 'queueDropped', 'capacitySkipped', 'invalidEvents', 'omittedEvents', 'oversizeEvents', 'observationGaps'])
+            if (header[field] > 0) counters[codeSaid(field)] = header[field];
+          cometFields(fold, counters);
+        }
+        const records = [...valid.values()].flatMap(p => list(p.rows)).filter(row => row && typeof row === 'object');
+        const listBox = mk('div', 'cometReportRows');
+        if (records.length > 1) {
+          const search = mk('input');
+          search.type = 'search'; search.placeholder = T('Search'); search.setAttribute('aria-label', reportNames[code] + ' · ' + search.placeholder);
+          search.oninput = () => {
+            const term = search.value.trim().toLowerCase();
+            for (const item of listBox.children) item.hidden = !item.firstChild.textContent.toLowerCase().includes(term);
+          };
+          fold.appendChild(search);
+        }
+        fold.appendChild(listBox);
+        for (const row of records) {
+          const entry = mk('details', 'cometFields');
+          entry.appendChild(mk('summary', '', [row.name || row.feature || row.profileId, row.decision || row.action || row.owner, row.personality].filter(Boolean).join(' · ') || T('Details')));
+          entry.ontoggle = () => { if (entry.open && entry.childElementCount === 1) cometFields(entry, row); };
+          listBox.appendChild(entry);
+        }
+        const original = mk('details', 'cometFields');
+        original.appendChild(mk('summary', '', T('Recorded pages')));
+        original.ontoggle = () => {
+          if (original.open && original.childElementCount === 1) cometFields(original, pages.map(p => p.data));
+        };
+        fold.appendChild(original);
+      };
+      parent.appendChild(fold);
+    }
+  }
+
+  function sideCometDebug(box, r) { cometInspector(box, r, false); }
+  function sideCometReports(box, r) { cometInspector(box, r, true); }
+  function cometInspector(box, r, reports) {
+    const bot = whyBot(), pid = reports ? '' : bot?.pid || '';
+    const key = r.about.id + '|' + pid;
+    if (box.cometInspector?.key === key) return;
+    box.cometInspector?.abort(); box.replaceChildren();
+    const state = { key, controller: null, abort: () => state.controller?.abort() };
+    box.cometInspector = state;
+    const nav = mk('div', 'cometDebugTools'), results = mk('div', 'cometDebugResults');
+    const text = mk('input'), scope = mk('input');
+    const search = mk('form', 'cometDebugTools');
+    let from = 0, cursor = 0, previous = [], term = '';
+    function reset(at) { from = at; cursor = 0; previous = []; term = text.value.trim(); load(); }
+    if (!reports) {
+      text.type = 'search'; text.maxLength = 80; text.placeholder = T('Bot, feature, stage or reason');
+      text.setAttribute('aria-label', text.placeholder);
+      const submit = mk('button', '', T('Search')); submit.type = 'submit';
+      search.append(text, submit);
+      search.onsubmit = ev => { ev.preventDefault(); reset(0); };
+      if (pid) {
+        const label = mk('label', 'row'); scope.type = 'checkbox'; scope.checked = true;
+        label.append(scope, mk('span', '', bot.t || pid)); scope.onchange = () => reset(from);
+        nav.appendChild(label);
+      }
+      nav.append(cometButton(T('From playhead'), () => reset(Math.floor(r.at + r.lead))), cometButton(T('From raid start'), () => reset(0)));
+      box.append(search, nav);
+    }
+    box.appendChild(results);
+    async function load() {
+      state.abort();
+      const controller = state.controller = new AbortController();
+      const params = new URLSearchParams({ id: r.about.id, debug: '1' });
+      if (reports) params.set('sum', '1');
+      else {
+        if (scope.checked) params.set('p', pid);
+        if (term) params.set('filter', term);
+        if (from) params.set('at', from);
+        if (cursor) params.set('cursor', cursor);
+      }
+      results.replaceChildren(mk('p', 'winNote', T('Loading…')));
+      try {
+        const response = await fetch('api/history/comet?' + params, { signal: controller.signal });
+        if (!response.ok) throw new Error(String(response.status));
+        const page = await response.json();
+        if (controller.signal.aborted || box.cometInspector !== state || replay !== r) return;
+        results.replaceChildren();
+        if (page.partial || page.unresolved || page.malformed) sideNone(results, T('Some recorded data could not be read.'));
+        const rows = list(page.ev);
+        if (reports) cometReports(results, rows);
+        else {
+          if (!rows.length) sideNone(results, T('No matching COMET events.'));
+          const names = new Map();
+          for (const track of scanReplay(r).tracks.values()) if (track.pid) names.set(track.pid, track.name);
+          for (const row of rows) cometEventRow(results, r, row, names);
+          if (previous.length || page.next != null) {
+            const pages = mk('div', 'cometDebugTools');
+            if (previous.length) pages.appendChild(cometButton('← ' + T('Previous'), () => { cursor = previous.pop(); load(); }));
+            if (page.next != null) pages.appendChild(cometButton(T('Next') + ' →', () => { previous.push(cursor); cursor = page.next; load(); }));
+            results.appendChild(pages);
+          }
+        }
+        if (reports && !rows.length || !reports && (!rows.length || rows.every(e => e.d.schema == null)))
+          results.appendChild(mk('p', 'winNote', T('For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.')));
+      } catch (err) {
+        if (controller.signal.aborted || box.cometInspector !== state) return;
+        results.replaceChildren(cometButton(T('Retry'), load));
+      }
+    }
+    load();
+  }
+
+  function sideInv(box, r, s) {
+    box.textContent = '';
+    const loot = things;
+    const priceOf = tpl => loot && (loot.names[tpl] || {}).p || 0, nameOf = tpl => loot && ((loot.names[tpl] || {}).s || (loot.names[tpl] || {}).n) || tpl;
+    const worth = (items, side) => (items || []).reduce((n, i) => n + (cantLoot(loot.names, i, side) ? 0 : priceOf(i[0]) * (i[1] || 1)), 0);
+    const byPid = new Map();
+    for (const [id, t] of s.tracks) if (t.pid) byPid.set(t.pid, [id, t]);
+    const holders = [];
+    if (loot) {
+      for (const pid of Object.keys(loot.carried)) {
+        const found = byPid.get(pid);
+        if (found && !PEOPLE.includes(found[1].c)) holders.push({ pid, id: found[0], t: found[1], items: loot.carried[pid] || [], dead: false });
+      }
+      // (the dead: their bodies, by whose they were)
+      for (const b of loot.bodies) {
+        const found = b.pid ? byPid.get(b.pid) : null, items = loot.inside[b.id];
+        if (found && items && items.length && !PEOPLE.includes(found[1].c) && !holders.some(h => h.pid === b.pid)) holders.push({ pid: b.pid, id: found[0], t: found[1], items, dead: true });
+      }
+    }
+    for (const h of holders) h.total = worth(h.items, h.t.sd);
+    holders.sort((x, y) => y.total - x.total);
+    sideCount(box, holders.length);
+    if (!holders.length) { sideNone(box, loot ? T('No bot\'s gear was recorded by this moment: it\'s kept about once a minute.') : T('This recording has no inventories (it was made before they were kept, or loot is switched off on the server).')); return; }
+    const listEl = mk('div', 'invList');
+    for (const h of holders) {
+      const open = rvLoot.who === h.pid, row = mk('button', 'invRow' + (open ? ' open' : '') + (h.dead ? ' dead' : '')), dot = mk('i');
+      row.type = 'button';
+      dot.style.background = (KINDS[h.t.c] || OTHER).col;
+      const name = mk('span', 'invName', h.t.name || ONE[h.t.c] || h.t.c);
+      name.appendChild(mk('small', '', (ONE[h.t.c] || h.t.c) + (h.dead ? ' · ' + T('dead') : '')));
+      const value = mk('b', '', shortWorth(h.total) + ' ₽');
+      value.style.color = worthCol(h.total);
+      row.append(dot, name, value, mk('em', '', open ? '▴' : '▾'));
+      row.title = open ? T('Put the list away') : T('What it wears and carries');
+      row.onclick = () => { rvLoot.who = open ? '' : h.pid; sideInv(box, r, s); };
+      listEl.appendChild(row);
+      if (!open) continue;
+      const gear = mk('div', 'invGear');
+      const items = h.items.filter(i => i[2] !== 'SecuredContainer' || prefs.secureShown).sort((x, y) => (y[2] ? 1 : 0) - (x[2] ? 1 : 0) || priceOf(y[0]) * (y[1] || 1) - priceOf(x[0]) * (x[1] || 1));
+      for (const i of items) {
+        // (what can't be looted: listed, faint, and not counted)
+        const slot = WORN.find(w => w[0] === i[2]), no = cantLoot(loot.names, i, h.t.sd), line = mk('div', 'invItem' + (no ? ' noLoot' : '')), v = no ? 0 : priceOf(i[0]) * (i[1] || 1);
+        line.append(mk('i', '', slot ? slot[1] : i[2] ? spaced(i[2]) : ''), mk('span', '', nameOf(i[0]) + (i[1] > 1 ? ' ×' + i[1] : '')), mk('em', '', no ? T('can\'t be looted') : v ? roubles(v) : ''));
+        line.lastChild.style.color = v ? worthCol(v) : '';
+        gear.appendChild(line);
+      }
+      const follow = mk('button', 'linkBtn', T('Follow on the map'));
+      follow.type = 'button';
+      follow.onclick = () => { const m = liveById.get(h.id); if (m) watch(m); };
+      if (!h.dead) gear.appendChild(follow);
+      listEl.appendChild(gear);
+    }
+    box.appendChild(listEl);
   }
 
   // ---- the recordings' upkeep: this raid, all of them, and the raids Raid Review left behind ----
-  let historyInfo = { bytes: 0, keep: 30, rr: false }, rrRaids = null, rrBusy = false;
+  let historyInfo = { bytes: 0, keep: 30, mb: 0, per: 'all', held: new Set(), rr: false }, rrRaids = null, rrBusy = false;
   const bytesSaid = n => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB';
   const twice = (b, act) => { b.type = 'button'; b.onclick = () => { if (!b.classList.contains('sure')) { b.classList.add('sure'); b.dataset.was = b.textContent; b.textContent = T('Press again to be sure'); setTimeout(() => { b.classList.remove('sure'); b.textContent = b.dataset.was; }, 3500); return; } b.classList.remove('sure'); b.textContent = b.dataset.was; act(); }; return b; };
   async function loadRr() {
@@ -9677,25 +14115,162 @@
     await loadHistory();
     loadRr();
   }
-  function upkeep(box, r) {
-    if (r) {
-      rvSection(box, T('This raid'));
-      const row = mk('div', 'winTools'), give = mk('a', 'btn', T('Export raid'));
-      give.href = 'api/history/export?id=' + encodeURIComponent(r.about.id);
-      give.download = '';
-      give.title = T('Export this raid as a zip, to share.');
-      row.appendChild(give);
-      if (!r.about.live) row.appendChild(twice(mk('button', 'danger', T('Delete this raid')), async () => {
-        try { await fetch('api/history/delete?id=' + encodeURIComponent(r.about.id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
-        leaveReplay();
+  // Trimming the recordings: every raid that matches any of the ticked (the player's own: no kills, died, ran
+  // through, ended abruptly, short) deleted at once, after a second press. A raid holding a record stays unless asked,
+  // and the one being recorded always does. What's ticked stays while the page is open (rvTrim).
+  const rvTrim = { noKills: false, died: false, runner: false, abrupt: false, short: false, scan: false, keepHeld: true };
+  const TRIM_SHORT = 5 * 60000;
+  const mbSaid = b => b < 0.05 * 1048576 ? '<0.1 MB' : (b / 1048576).toFixed(b < 10 * 1048576 ? 1 : 0) + ' MB';
+  const raidDied = a => !!a.died || a.exit === 'Killed' || a.exit === 'MissingInAction';
+  function trimmed(a) {
+    if (a.live || (rvTrim.keepHeld && historyInfo.held.has(a.id))) return false;
+    return (rvTrim.noKills && a.mine === 0) || (rvTrim.died && raidDied(a)) || (rvTrim.runner && a.exit === 'Runner')
+      || (rvTrim.abrupt && !a.exit && !a.died) || (rvTrim.short && (a.ms || 0) < TRIM_SHORT) || (rvTrim.scan && isScan(a));
+  }
+  function trimTools(box) {
+    rvSection(box, T('Trim recordings'));
+    box.appendChild(mk('p', 'winNote', T('Delete every raid that matches any of these at once. The raid being recorded is never deleted.')));
+    const form = mk('div', 'trimForm'), said = mk('p', 'winNote'), tools = mk('div', 'winTools');
+    let go = null;
+    const update = () => {
+      const hit = (historyRaids || []).filter(trimmed), size = hit.reduce((n, a) => n + (a.size || 0), 0);
+      said.textContent = hit.length ? TP(hit.length, '{n} raid matches', '{n} raids match') + (size ? ' · ' + mbSaid(size) : '') : T('No raid matches.');
+      tools.textContent = '';
+      if (!hit.length) return;
+      go = twice(mk('button', 'danger', TP(hit.length, 'Delete {n} raid', 'Delete {n} raids')), async () => {
+        go.disabled = true;
+        for (const a of hit) {
+          try { await fetch('api/history/delete?id=' + encodeURIComponent(a.id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+          if (replay && replay.about && replay.about.id === a.id) leaveReplay();
+        }
         loadHistory();
-      }));
-      box.appendChild(row);
+      });
+      tools.appendChild(go);
+    };
+    for (const [key, label, tip] of [['noKills', T('I got no kills'), T('Raids where you killed nobody')], ['died', T('I died'), T('Raids you were killed in, or went missing in')],
+      ['runner', T('Run-through'), T('Raids that ended as a run-through')], ['abrupt', T('Ended abruptly'), T('Raids whose end wasn\'t recorded: the game was closed or crashed first')],
+      ['short', T('Shorter than 5 minutes'), T('Raids that lasted less than 5 minutes')], ['scan', T('Map scanner runs'), T('The map scanner\'s own runs, which end as “Map scan”')], ['keepHeld', T('Keep raids that hold a record (★)'), T('A raid holding one of the records stays, whatever else it matches')]]) {
+      const row = mk('label', 'row'), tick = mk('input');
+      tick.type = 'checkbox';
+      tick.checked = rvTrim[key];
+      tick.onchange = () => { rvTrim[key] = tick.checked; update(); };
+      row.title = tip;
+      row.append(tick, mk('span', '', label));
+      if (key === 'keepHeld') row.classList.add('keepHeld');
+      form.appendChild(row);
     }
+    box.append(form, said, tools);
+    update();
+  }
+  // Every raid kept, with what it takes on the disk, in the order picked: a press on a column's head sorts by it
+  // (pressed again: the other way). Each can be deleted on its own (pressed twice).
+  const rvOrder = { key: 'began', down: true };
+  const RV_SORTS = {
+    loc: a => placeName(a.loc), began: a => a.began || 0, out: a => outcomeOf(a).text, mine: a => a.mine !== undefined ? a.mine : -1,
+    ms: a => a.ms || 0, size: a => a.size || 0
+  };
+  function everyRaid(box) {
+    const raids = (historyRaids || []).slice();
+    if (!raids.length) return;
+    rvSection(box, T('Every raid'));
+    const by = RV_SORTS[rvOrder.key] || RV_SORTS.began;
+    raids.sort((x, y) => {
+      const p = by(x), q = by(y), d = typeof p === 'string' ? p.localeCompare(q) : p - q;
+      return (rvOrder.down ? -d : d) || (y.began || 0) - (x.began || 0);
+    });
+    const table = mk('table', 'board sizes');
+    const top = table.createTHead().insertRow();
+    for (const [key, text, cls] of [['loc', T('Map'), ''], ['began', T('When'), ''], ['out', T('How it ended'), ''], ['mine', T('Kills'), 'num'], ['ms', T('Length'), 'num'], ['size', T('Size'), 'num'], ['', '', '']]) {
+      const th = mk('th', cls);
+      if (key) {
+        const b = mk('button', 'sortBtn' + (rvOrder.key === key ? ' on' : ''), text + (rvOrder.key === key ? (rvOrder.down ? ' ▾' : ' ▴') : ''));
+        b.type = 'button';
+        b.title = T('Sort by this (again: the other way)');
+        // (words A to Z first; numbers and dates the biggest and newest first)
+        b.onclick = () => { if (rvOrder.key === key) rvOrder.down = !rvOrder.down; else { rvOrder.key = key; rvOrder.down = key !== 'loc' && key !== 'out'; } showWins(); };
+        th.appendChild(b);
+      }
+      top.appendChild(th);
+    }
+    const body = table.createTBody();
+    for (const a of raids) {
+      const row = body.insertRow(), out = outcomeOf(a);
+      row.insertCell().textContent = placeName(a.loc) + (historyInfo.held.has(a.id) ? ' ★' : '');
+      row.insertCell().textContent = a.began ? new Date(a.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+      const ended = row.insertCell();
+      ended.textContent = out.text;
+      ended.className = 'out ' + (out.cls || '');
+      const kills = row.insertCell();
+      kills.className = 'num';
+      kills.textContent = a.mine !== undefined ? String(a.mine) : '';
+      const len = row.insertCell();
+      len.className = 'num';
+      len.textContent = clockText(a.ms || 0);
+      const size = row.insertCell();
+      size.className = 'num';
+      size.textContent = a.size ? mbSaid(a.size) : '';
+      const act = row.insertCell();
+      if (!a.live) {
+        act.appendChild(twice(mk('button', 'linkBtn danger', T('Delete')), async () => {
+          try { await fetch('api/history/delete?id=' + encodeURIComponent(a.id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+          if (replay && replay.about && replay.about.id === a.id) leaveReplay();
+          loadHistory();
+        }));
+      }
+    }
+    box.appendChild(table);
+  }
+  function upkeep(box) {
     rvSection(box, T('All recordings'));
     const n = (historyRaids || []).length;
-    box.appendChild(mk('p', 'winNote', TP(n, '{n} raid kept', '{n} raids kept') + ' · ' + bytesSaid(historyInfo.bytes) + ' · '
-      + T('The newest {n} are kept (history.keep in the server\'s config.jsonc); imported raids are never deleted to make room.', { n: historyInfo.keep })));
+    box.appendChild(mk('p', 'winNote', TP(n, '{n} raid kept', '{n} raids kept') + ' · ' + bytesSaid(historyInfo.bytes)));
+    // recording on or stopped (as the live map's REC button; on a phone, only here)
+    if (historyOn) {
+      const rec = mk('p', 'winNote', (recState.paused ? T('Recording is stopped.') : T('Raids are recorded.')) + ' ');
+      const flip = mk('button', 'linkBtn', recState.paused ? T('Start recording') : T('Stop recording'));
+      flip.type = 'button';
+      flip.onclick = () => askRec(!recState.paused);
+      rec.appendChild(flip);
+      box.appendChild(rec);
+    }
+    // what's kept: the newest so many raids and/or so much on the disk, for every raid together or each player's own;
+    // the oldest go first. Never deleted to make room: a raid holding a record (until it's beaten), imported raids.
+    rvSection(box, T('What\'s kept'));
+    const form = mk('div', 'winTools keepForm');
+    const field = (label, value, tip, unit) => {
+      const l = mk('label', 'keepField'), input = mk('input');
+      input.type = 'number';
+      input.min = '0';
+      input.value = String(value || 0);
+      l.title = tip;
+      l.append(mk('span', '', label), input, mk('small', '', unit));
+      form.appendChild(l);
+      return input;
+    };
+    const keepIn = field(T('Raids'), historyInfo.keep, T('The newest this many raids are kept; older ones are deleted. 0: no limit.'), T('newest (0: no limit)'));
+    const mbIn = field(T('Size on disk'), historyInfo.mb, T('The oldest raids are deleted while the history takes more than this. 0: no limit.'), T('MB (0: no limit)'));
+    const per = mk('span', 'seg recPer');
+    let perV = historyInfo.per;
+    for (const [v, label, tip] of [['all', T('For everyone'), T('The limits are for every raid together')], ['player', T('For each player'), T('Each player\'s raids have the limits to themselves (in a Fika raid every friend\'s game records too)')]]) {
+      const b = mk('button', perV === v ? 'on' : '', label);
+      b.type = 'button';
+      b.title = tip;
+      b.onclick = () => { perV = v; for (const x of per.children) x.classList.toggle('on', x === b); };
+      per.appendChild(b);
+    }
+    form.appendChild(per);
+    const saveB = mk('button', '', T('Save'));
+    saveB.type = 'button';
+    saveB.onclick = async () => {
+      const keep = Math.max(0, Math.round(+keepIn.value || 0)), mb = Math.max(0, Math.round(+mbIn.value || 0));
+      saveB.disabled = true;
+      try { await fetch('api/history/keep?keep=' + keep + '&mb=' + mb + '&per=' + perV, { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+      saveB.disabled = false;
+      loadHistory();
+    };
+    form.appendChild(saveB);
+    box.appendChild(form);
+    box.appendChild(mk('p', 'winNote', T('A raid that holds one of the records (★ in the list) is kept until another raid beats it, and imported raids are never deleted to make room.')));
     const row = mk('div', 'winTools');
     row.appendChild(twice(mk('button', 'danger', T('Delete all recordings')), async () => {
       try { await fetch('api/history/deleteAll', { method: 'POST' }); } catch (e) { /* listed again all the same */ }
@@ -9713,15 +14288,17 @@
     };
     row.appendChild(tidy);
     box.appendChild(row);
+    trimTools(box);
+    everyRaid(box);
     if (!historyInfo.rr) return;
     rvSection(box, T('Raids from Raid Review'));
     if (rrRaids === null) { box.appendChild(mk('p', 'winNote', T('Loading…'))); loadRr(); return; }
     const todo = rrRaids.filter(x => !x.have);
     box.appendChild(mk('p', 'winNote', T('Raid Review is installed beside Satellite and has raids of its own. Imported, they play here like any other; Raid Review\'s own files are left as they are.')));
-    const tools = mk('div', 'winTools'), all = mk('button', '', rrBusy ? T('Importing…') : TP(todo.length, 'Import {n} raid', 'Import all {n} raids'));
+    // (every one already here: said so, the button greyed)
+    const tools = mk('div', 'winTools'), all = mk('button', '', rrBusy ? T('Importing…') : todo.length ? TP(todo.length, 'Import {n} raid', 'Import all {n} raids') : T('No raids to import'));
     all.type = 'button';
-    all.disabled = rrBusy;
-    all.hidden = !todo.length && !rrBusy;
+    all.disabled = rrBusy || !todo.length;
     all.onclick = () => importRr('all');
     tools.appendChild(all);
     box.appendChild(tools);
@@ -9744,128 +14321,42 @@
     }
     box.appendChild(table);
   }
-  function rvSettings(box, r) { upkeep(box, r); }
 
-  // ---- the History window: every raid kept, as a table ----
-  function showHistWin() {
-    if (histWin.hidden) return;
-    const box = $('hwBody');
-    const keep = box.scrollTop;
-    box.textContent = '';
-    if (!historyRaids) { box.appendChild(mk('p', 'winNote', T('Loading…'))); return; }
-    if (!historyRaids.length) box.appendChild(mk('p', 'winNote', historyOn ? T('No raids recorded yet. Play one: it shows here once it has begun.') : T('Raids aren\'t recorded: history.record is off in the server\'s config.jsonc.')));
-    else {
-      const table = mk('table', 'board raids'), head = table.createTHead().insertRow();
-      for (const label of [T('Map'), T('Played'), T('Length'), T('Player'), T('Kills'), T('Outcome'), '']) head.appendChild(mk('th', '', label));
-      const body = table.createTBody();
-      for (const r of historyRaids) {
-        const row = body.insertRow();
-        row.className = 'pick' + (replay && replay.about.id === r.id ? ' open' : '');
-        row.title = T('Look into this raid');
-        row.insertCell().textContent = placeName(r.loc);
-        row.insertCell().textContent = new Date(r.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
-        row.insertCell().textContent = clockText(r.ms - (r.lead || 0));
-        row.insertCell().textContent = (r.name ? latin(r.name) : '') + (r.hl ? ' (' + T('headless') + ')' : '');
-        row.insertCell().textContent = (r.kills || 0) + (r.mine ? ' (' + T('{n} yours', { n: r.mine }) + ')' : '');
-        const out = row.insertCell();
-        out.textContent = [r.exit ? spaced(EXITS[r.exit] || r.exit) + (r.exitName && r.exit === 'Survived' ? ' · ' + r.exitName : '') : r.died ? spaced(T('died')) : '', r.live ? T('recording now') : '',
-          r.rr ? 'Raid Review' : r.imported ? T('imported') : ''].filter(Boolean).join(' · ');
-        out.className = r.exit === 'Survived' ? 'good' : r.died || r.exit === 'Killed' ? 'bad' : '';
-        const acts = row.insertCell();
-        acts.className = 'acts';
-        const play = mk('button', '', '▶ ' + T('Play'));
-        play.type = 'button';
-        play.title = T('Play this raid back on the map');
-        play.onclick = e => { e.stopPropagation(); histWin.hidden = true; startReplay(r); };
-        acts.appendChild(play);
-        if (!r.live) {
-          const give = mk('a', 'btn', '⭳');
-          give.href = 'api/history/export?id=' + encodeURIComponent(r.id);
-          give.download = '';
-          give.title = T('Export this raid as a zip, to share.');
-          give.onclick = e => e.stopPropagation();
-          acts.appendChild(give);
-          const drop = mk('button', 'danger', '×');
-          drop.type = 'button';
-          drop.title = T('Delete this recording. Press twice.');
-          drop.onclick = async e => {
-            e.stopPropagation();
-            if (!drop.classList.contains('sure')) { drop.classList.add('sure'); setTimeout(() => drop.classList.remove('sure'), 3000); return; }
-            try { await fetch('api/history/delete?id=' + encodeURIComponent(r.id), { method: 'POST' }); } catch (err) { /* listed again all the same */ }
-            if (replay && replay.about.id === r.id) leaveReplay();
-            loadHistory();
-          };
-          acts.appendChild(drop);
-        }
-        row.onclick = () => startReplay(r, true);
-      }
-      box.appendChild(table);
-      box.appendChild(mk('p', 'winNote', T('Press a raid to look into it: its summary, leaderboard, charts, timeline and what every bot was doing. Play shows it on the map.')));
-    }
-    upkeep(box, null);
-    box.scrollTop = keep;
-  }
-  function showWins() { showHistWin(); if (!raidWin.hidden && rvTab === 'settings') rvShow(); }
-  function openHistWin(on) {
-    histWin.hidden = on === undefined ? !histWin.hidden : !on;
-    if (histWin.hidden) return;
-    raidWin.hidden = true;
-    rnShow();
-    showHistWin();
-    loadHistory();
-  }
-  $('hwClose').onclick = () => openHistWin(false);
-  $('hwRefresh').onclick = () => { rrRaids = null; loadHistory(); };
-  $('hwImport').onclick = () => $('historyFile').click();
-
-  // ---- the map's key, in a replay: who is on it now by kind and by squad, and what the marks mean ----
-  let keyOpen = false, keyPrint = '';
+  // ---- the map's key, in a replay: over the Raid list down the left, as Raid Review's legend: who is on the map now
+  // by kind and by team, and what the marks mean ----
+  let keyPrint = '';
   function showKey() {
-    let box = $('mapKey');
-    if (!replay || !keyOpen) { if (box) box.hidden = true; keyPrint = ''; return; }
-    if (!box) { box = mk('div', 'ui'); box.id = 'mapKey'; document.body.appendChild(box); }
+    if (!HIST || !replay || hp.tab !== 'map' || $('side').hidden) { keyPrint = ''; return; }
+    const home = $('sideBody');
+    if (home.firstChild !== hpLegend) home.prepend(hpLegend);
+    const box = $('hpLegendBody');
     const here = live.filter(m => m.dyn && m.c !== 'Corpse' && m.c !== 'BTR' && m.c !== 'Airdrop');
-    const print = here.map(m => m.id + (m.g || '')).join(',');
-    box.hidden = false;
+    const print = here.map(m => m.id + (m.g || '')).join(',') + '|' + [prefs.actionIcons, prefs.sightIcons, prefs.shareIcons, prefs.voiceIcons].join();
     if (print === keyPrint) return;
     keyPrint = print;
     box.textContent = '';
-    const kinds = new Map();
-    for (const m of here) kinds.set(m.c, (kinds.get(m.c) || 0) + 1);
-    box.appendChild(mk('h4', '', T('On the map now')));
-    for (const [kind, n] of [...kinds].sort((x, y) => (KINDS[y[0]] || OTHER).order - (KINDS[x[0]] || OTHER).order)) {
-      const row = mk('div', 'keyRow'), dot = mk('i');
-      dot.style.background = (KINDS[kind] || OTHER).col;
-      row.append(dot, mk('span', '', (KINDS[kind] || {}).name || kind), mk('b', '', String(n)));
-      box.appendChild(row);
-    }
-    const squads = new Map();
-    for (const m of here) if (m.g && squadOf(m)) { const n = squadNo(m.g); if (!squads.has(n)) squads.set(n, []); squads.get(n).push(m); }
-    if (squads.size) box.appendChild(mk('h4', '', T('Teams')));
-    for (const [n, members] of [...squads].sort((x, y) => x[0] - y[0])) {
-      const row = mk('div', 'keyRow team'), badge = mk('i', 'squadDot', String(n));
-      badge.style.background = squadCol(n);
-      row.appendChild(badge);
-      for (const m of members) {
-        const b = mk('button', 'linkBtn', m.t || ONE[m.c] || m.c);
-        b.type = 'button';
-        b.style.color = (KINDS[m.c] || OTHER).col;
-        b.onclick = () => watch(m);
-        row.appendChild(b);
-      }
-      box.appendChild(row);
-    }
-    box.appendChild(mk('h4', '', T('Marks')));
+    // (who's on the map, by kind and by team, the Raid list under it says: here only what the marks mean)
     for (const [cls, label] of [['kKill', T('Somebody died here')], ['kHit', T('Hit by a bullet')], ['kBlast', T('A grenade went off')], ['kDown', T('Down, can be got up')],
       ['kSwitch', T('Switch (green: on)')], ['kGoal', T('ORBIT squad objective')], ['kGhost', T('Parked by ORBIT as a ghost')]]) {
       const row = mk('div', 'keyRow');
       row.append(mk('i', 'mark ' + cls), mk('span', '', label));
       box.appendChild(row);
     }
+    // over a bot: PBT's mark, a brief action as it happens, and the action icons (as the switches for them are on)
+    const over = [['kPbt', T('Flagged by PBT: point at it for why')], ['kBrief', T('A brief action, as it happens: a peek, a jump, a feint')]];
+    for (const [cls, label] of over) {
+      const row = mk('div', 'keyRow');
+      row.append(mk('i', 'mark ' + cls, cls === 'kPbt' ? '!' : 'Aa'), mk('span', '', label));
+      box.appendChild(row);
+    }
+    if (prefs.actionIcons !== false) for (const [kind, label] of ACTION_KEYS) {
+      if (kind === 'sight' && prefs.sightIcons === false || kind === 'share' && prefs.shareIcons === false || kind === 'voice' && prefs.voiceIcons === false) continue;
+      const row = mk('div', 'keyRow');
+      row.append(actionIcon(kind), mk('span', '', label));
+      box.appendChild(row);
+    }
   }
 
-  $('replayKey').onclick = () => { keyOpen = !keyOpen; $('replayKey').classList.toggle('on', keyOpen); dirty = true; };
-  $('historyWinBtn').onclick = () => openHistWin(true);
   $('replayMini').onclick = () => { prefs.minimap = prefs.minimap === false; $('optMinimap').checked = prefs.minimap; save(); replayShown = ''; showReplay(); dirty = true; };
   winsReady = true;
 
@@ -9873,7 +14364,45 @@
   // Each comes as an event (see Recorded in the game's plugin), live and in a replay.
   //   switchNow: every switch as it stands, by its id (the latest "switch" event of each)
   //   orbitMain, orbitField: ORBIT's latest snapshot of each ("s": as ORBIT gives it, places as the game's x, y, z)
-  let switchNow = new Map(), orbitMain = null, orbitField = null, phobosField = null, hitFlashes = [];
+  let switchNow = new Map(), orbitMain = null, orbitField = null, phobosField = null, hitFlashes = [], magNow = new Map();
+  // COMET's magazine stages, as said (Raid Review's words)
+  const MAG_SAID = { queued: T('Magazine dropped in a quick reload'), started: T('Going back for a dropped magazine'), arrived: T('Getting ready to pick up a magazine'),
+    'pickup-wait': T('Getting ready to pick up a magazine'), 'pickup-started': T('Picking up a magazine'), 'pickup-ready': T('Picking up a magazine'),
+    completed: T('Magazine picked up'), failed: T('Couldn\'t pick the magazine up'), interrupted: T('Going back for the magazine was cut short'), unavailable: T('The magazine was gone') };
+  const MAG_ACTIVE = ['started', 'arrived', 'pickup-wait', 'pickup-started', 'pickup-ready'];
+  // The magazines lying where they were dropped (gone once picked up, or gone), live and in a replay: a small
+  // magazine, amber, with a ring while a bot is on its way to it. Pointed at: whose, and what's happening to it.
+  function drawMags(scale) {
+    if (!magNow.size || prefs.hpNoEvents && replay) return;
+    ctx.save();
+    for (const e of magNow.values()) {
+      const d = e.d;
+      if (!Array.isArray(d.at) || d.st === 'completed' || d.st === 'unavailable' || offFloor(d.at[0], d.at[1], d.at[2])) continue;
+      const s = toScreen(d.at[0], d.at[1]), w = 5 * scale, h = 9 * scale;
+      if (s[0] < -20 || s[1] < -20 || s[0] > vw + 20 || s[1] > vh + 20) continue;
+      ctx.save();
+      ctx.translate(s[0], s[1]);
+      ctx.rotate(-0.35);
+      ctx.fillStyle = '#e0a63a';
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1.4 * scale;
+      ctx.beginPath();
+      ctx.rect(-w / 2, -h / 2, w, h);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      if (MAG_ACTIVE.includes(d.st)) {
+        ctx.beginPath();
+        ctx.arc(s[0], s[1], 9 * scale, 0, Math.PI * 2);
+        ctx.setLineDash([3 * scale, 3 * scale]);
+        ctx.lineWidth = 1.6 * scale;
+        ctx.strokeStyle = '#ffd27a';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
   const HIT_MS = 450;
   function drawHits(scale) {
     if (!hitFlashes.length) return;
@@ -9933,87 +14462,193 @@
         lines: [on ? T('Switched on') : T('Not switched'), e.t ? raidClock(e.t) : ''] } });
     }
   }
-  // Where each ORBIT squad is headed, and what for: a blue diamond at each thing it's out to do (the one it's on
-  // now strong, the ones after it faint), a line to it from the squad, and the points of a rush as small rings.
+  // ORBIT objectives and the individual points of a rush share the squad's recorded progress.
   const ORBIT_LETTER = { Kills: 'K', LootValue: 'L', Quest: 'Q' };
+  // Snapshot-local membership. ORBIT's squad id and the native game group are separate identifiers.
+  let indexedOrbitMain, orbitByMember = new Map(), orbitReceivedAt = 0;
+  function orbitSquadOf(pid) {
+    if (!pid || !orbitMain || !modOn('ORBIT')) return null;
+    if (indexedOrbitMain !== orbitMain) {
+      indexedOrbitMain = orbitMain;
+      orbitByMember.clear();
+      for (const squad of list(orbitMain.d.s)) for (const member of list(squad.MemberProfileIds)) {
+        if (orbitByMember.has(member) && orbitByMember.get(member) !== squad) orbitByMember.set(member, null);
+        else orbitByMember.set(member, squad);
+      }
+    }
+    return orbitByMember.get(pid) || null;
+  }
+  const activeOrbitStages = new Set(['approach', 'holding', 'searching cover', 'planning route', 'entering room',
+    'returning to room', 'opening door', 'unlocking door', 'looting', 'searching', 'interacting', 'extracting',
+    'waiting', 'loot', 'approaching camp cover', 'camping', 'finding camp cover', 'looting area', 'returning to camp',
+    'approaching site', 'leaving post', 'looting own kill', 'returning to post', 'surveying another post',
+    'surveying corrected site', 'surveying post', 'waiting for transfer']);
+  function orbitGoalState(o, squad) {
+    const stage = String(o.OperationState || o.CampState || o.AirdropStage || '').toLowerCase();
+    if (/^(failed|aborted|cancelled)(?:\b|:)/.test(stage)) return 'failed';
+    if (o.Completed) return 'done';
+    if (stage === 'paused' || o.LootValueInterrupted) return 'paused';
+    if (activeOrbitStages.has(stage) || o.CampHolding || o.Type === 'LootValue' && o.LootValueEnteredAt > 0 ||
+        o.Type === 'Kills' && !o.KillAmbush && o.KillsRoamStartedAt > 0) return 'active';
+    // A recorded Quest order has only a destination. Match its rounded coordinates to a unique quest in this squad.
+    if (squad && o.Type === 'Quest' && Number.isFinite(o.X) && Number.isFinite(o.Z)) {
+      const near = (x, z) => Math.abs(x - o.X) <= .26 && Math.abs(z - o.Z) <= .26;
+      const member = live.find(m => m.c !== 'Corpse' && (!m.os || m.os === 'ORBIT') && orbitSquadOf(m.pid) === squad &&
+        m.ob === 'Quest (Moving)' && Array.isArray(m.og) && near(m.og[0], m.og[1]) &&
+        (!Number.isFinite(m.og[2]) || !Number.isFinite(o.Y) || Math.abs(m.og[2] - o.Y) <= .26) &&
+        (m.gh || /^orbit/i.test(m.ly || '')));
+      if (member && !list(squad.MainObjectives).some(g => g !== o && g?.Type === 'Quest' && !g.Completed && near(g.X, g.Z)))
+        return 'active';
+    }
+    return 'planned';
+  }
+  const orbitStateNames = { active: T('In progress'), paused: T('Paused'), done: T('Done'), failed: T('Failed'), planned: T('Planned') };
+  const orbitStateColors = { active: '#65dec4', paused: '#f5bd62', done: '#94aa9d', failed: '#ef8982', planned: '#8db8e0' };
+  function orbitStepCount(o) {
+    return o.OperationStepIndex > 0 && o.OperationStepCount > 0 ? ' ' + o.OperationStepIndex + '/' + o.OperationStepCount : '';
+  }
+  function huntKey(squad, goal) {
+    return [squad.SquadId, goal.X, goal.Z, goal.Y, goal.KillsRoamStartedAt].join('/');
+  }
+  function orbitGoalDetail(o, state, squad) {
+    if (o.Type === 'LootValue' && Number.isFinite(o.LootValueTotal)) return roubles(o.LootValueTotal);
+    if (state === 'done' || state === 'failed') return '';
+    const at = replay ? replay.mainTimes.get(orbitMain?.n) : orbitReceivedAt;
+    const age = at == null ? 0 : Math.max(0, ((replay ? replay.at : performance.now()) - at) / 1000);
+    let remaining, approximate = false;
+    if (state === 'active' || state === 'paused') {
+      if (o.CampUntilTimeExtract && Number.isFinite(o.CampExtractRemainingSeconds))
+        remaining = o.CampExtractRemainingSeconds - age;
+      else if (o.CampTargetDuration > 0 && Number.isFinite(o.CampElapsed) && (o.CampHolding || state === 'paused'))
+        remaining = o.CampTargetDuration - o.CampElapsed - (state === 'active' && o.CampHolding ? age : 0);
+      else if (o.Type === 'Kills' && !o.KillAmbush && o.KillsRoamStartedAt > 0) {
+        if (Number.isFinite(o.KillsRoamRemainingSeconds))
+          remaining = o.KillsRoamRemainingSeconds - (o.KillsRoamTimerRunning ? age : 0);
+        else if (replay && squad && o.KillsRoamTargetDuration > 0) {
+          const first = replay.firstHunts.get(huntKey(squad, o));
+          if (first != null) {
+            remaining = o.KillsRoamTargetDuration - Math.max(0, replay.at - first) / 1000;
+            approximate = true;
+          }
+        }
+      }
+    }
+    if (remaining != null) return (approximate ? '~' : '') + T('{t} left', { t: clockText(Math.max(0, Math.ceil(remaining)) * 1000) });
+    return o.Type === 'Kills' && o.KillsRoamTargetDuration > 0 ? T('Target duration {t}', { t: clockText(o.KillsRoamTargetDuration * 1000) }) : '';
+  }
+  function orbitStateText(o, state, squad) {
+    const detail = orbitGoalDetail(o, state, squad);
+    return detail ? orbitStateNames[state] + ' · ' + detail : orbitStateNames[state];
+  }
+  function orbitGoalOf(pid) {
+    const squad = orbitSquadOf(pid);
+    if (!squad) return null;
+    const active = list(squad.MainObjectives).filter(o => o && orbitGoalState(o, squad) === 'active');
+    return active.length ? { text: active.map(o => {
+      const goal = orbitGoalName(o) + orbitStepCount(o);
+      return o.Type === 'LootValue' && Number.isFinite(o.LootValueTotal) ? goal + ' · ' + roubles(o.LootValueTotal) : goal;
+    }).join(' · ') } : null;
+  }
+  function orbitTacticalOrder(m) {
+    if (!replay || prefs.orbitTactics === false || (m.os && m.os !== 'ORBIT') || !m.ob || !Array.isArray(m.og) || !modOn('ORBIT')) return false;
+    const squad = orbitSquadOf(m.pid);
+    if ((!m.gh && m.ly && !/^ORBIT/i.test(m.ly)) || /\((?:Failed|paused|interrupted)\)/i.test(m.ob)) return false;
+    const operation = squad && list(squad.MainObjectives).find(o => o?.OperationName && m.ob.startsWith(o.OperationName + ':'));
+    if (operation) return orbitGoalState(operation) === 'active';
+    return /^(?:Ambush|Airdrop|SquadCover|MultiStep:|(?:Spawn|Boss|Marked|Custom) rush\b|Sniper overwatch\b)/i.test(m.ob);
+  }
   function drawOrbitMain(scale) {
     const plans = !!prefs.orbitMain, rush = !!prefs.orbitRush;
-    if (!orbitMain || !(plans || rush) || !modOn('ORBIT')) return;
-    const squads = Array.isArray(orbitMain.d.s) ? orbitMain.d.s : [];
+    if (!orbitMain || !modOn('ORBIT')) return;
+    const selected = orbitSquadOf(liveById.get(chased)?.pid);
+    const focus = selected || orbitSquadOf(liveById.get(rosterOver)?.pid) || orbitSquadOf(liveById.get(pointed)?.pid);
+    if (!(plans || rush || focus)) return;
+    const squads = list(orbitMain.d.s), visible = new Map();
+    for (const m of live) {
+      if (m.c === 'Corpse' || isHidden(m.c) || inArea(m)) continue;
+      const squad = orbitSquadOf(m.pid);
+      if (!squad || !(plans || rush || squad === focus)) continue;
+      if (!visible.has(squad)) visible.set(squad, []);
+      visible.get(squad).push(m);
+    }
     ctx.save();
     for (const squad of squads) {
-      const members = list(squad.MemberProfileIds), goals = list(squad.MainObjectives).filter(o => o && !o.Completed && Number.isFinite(o.X) && Number.isFinite(o.Z));
-      if (!goals.length) continue;
-      const here = live.filter(m => m.pid && members.includes(m.pid) && m.c !== 'Corpse');
-      // (a squad nobody of which is shown: its plans aren't either)
-      if (!here.length || here.every(m => isHidden(m.c) || inArea(m))) continue;
-      goals.forEach((o, i) => {
+      const shown = squad === focus;
+      const here = visible.get(squad);
+      if (!here) continue;
+      const goals = list(squad.MainObjectives).filter(o => o && Number.isFinite(o.X) && Number.isFinite(o.Z));
+      goals.forEach(o => {
         if (offFloor(o.X, o.Z, o.Y)) return;
-        const s = toScreen(o.X, o.Z), r = 8 * scale;
-        const what = o.AirdropStage ? 'Airdrop · ' + words(String(o.AirdropStage)) : words(String(o.OperationName || o.Type || ''));
-        ctx.globalAlpha = i ? 0.45 : 1;
-        if (plans && !i && Number.isFinite(here[0].cx)) {
-          const from = toScreen(here[0].cx, here[0].cy);
-          ctx.beginPath();
-          ctx.moveTo(from[0], from[1]);
-          ctx.lineTo(s[0], s[1]);
-          ctx.setLineDash([3 * scale, 6 * scale]);
-          ctx.lineWidth = 1.5 * scale;
-          ctx.strokeStyle = 'rgba(111, 188, 255, 0.75)';
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
+        const s = toScreen(o.X, o.Z), r = (shown ? 10 : 8) * scale, state = orbitGoalState(o, squad);
+        const what = orbitGoalName(o), status = orbitStateNames[state], detail = orbitGoalDetail(o, state, squad);
+        ctx.globalAlpha = focus && !shown ? .38 : shown || state === 'active' ? 1 : .74;
         // the places the squad is to sweep (a rush), each a ring named over its top: what for, and by whom
         for (const p of rush ? list(o.RushPoints) : []) {
           if (!p || !Number.isFinite(p.X) || !Number.isFinite(p.Z)) continue;
           const at = toScreen(p.X, p.Z), rr = Math.max(4 * scale, (p.Radius || 0) * zoom);
           if (at[0] + rr < 0 || at[1] + rr < 0 || at[0] - rr > vw || at[1] - rr > vh) continue;
-          const done = /done|visited|complete/i.test(p.State || '');
+          const done = /done|visited|complete/i.test(p.State || ''), current = p.State === 'current';
           ctx.beginPath();
           ctx.arc(at[0], at[1], rr, 0, Math.PI * 2);
           ctx.lineWidth = 1.3 * scale;
-          ctx.strokeStyle = done ? 'rgba(61, 220, 90, 0.8)' : 'rgba(111, 188, 255, 0.8)';
+          ctx.strokeStyle = current ? orbitStateColors[state] : done ? '#94aa9d' : '#7999bd';
           ctx.stroke();
-          const label = 'ORBIT · ' + (what || T('Rush point')) + (here.length ? ' · ' + (here[0].t || ONE[here[0].c] || here[0].c) + (here.length > 1 ? ' +' + (here.length - 1) : '') : '');
+          const label = T('Squad {n}', { n: squad.SquadId }) + ' · ' + (p.Name || what || T('Rush point')) + (current ? ' · ' + status : '');
           ctx.font = Math.round(10.5 * scale) + 'px ' + FONT;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
           ctx.lineWidth = 3 * scale;
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
           ctx.strokeText(label, at[0], at[1] - rr - 2 * scale);
-          ctx.fillStyle = done ? '#7ee89a' : '#bfe0ff';
+          ctx.fillStyle = current ? orbitStateColors[state] : '#bfe0ff';
           ctx.fillText(label, at[0], at[1] - rr - 2 * scale);
         }
-        if (!plans) return;
+        if (!plans && !shown) return;
         if (s[0] < -30 || s[1] < -30 || s[0] > vw + 30 || s[1] > vh + 30) return;
         ctx.beginPath();
         ctx.moveTo(s[0], s[1] - r * 1.25); ctx.lineTo(s[0] + r * 1.25, s[1]); ctx.lineTo(s[0], s[1] + r * 1.25); ctx.lineTo(s[0] - r * 1.25, s[1]);
         ctx.closePath();
         ctx.fillStyle = '#12314d';
         ctx.fill();
-        ctx.lineWidth = 2 * scale;
-        ctx.strokeStyle = '#6fbcff';
+        ctx.lineWidth = (shown ? 3 : 2) * scale;
+        ctx.strokeStyle = orbitStateColors[state];
         ctx.stroke();
         ctx.font = 'bold ' + Math.round(10 * scale) + 'px ' + FONT;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#d7ecff';
         ctx.fillText(orbitLetter(o), s[0], s[1] + 0.5);
+        const captionVisible = shown || state === 'active' || state === 'paused';
+        if (captionVisible) {
+          const caption = T('Squad {n}', { n: squad.SquadId }) + ' · ' + status;
+          ctx.font = Math.round(11 * scale) + 'px ' + FONT;
+          ctx.lineWidth = 3 * scale; ctx.strokeStyle = '#101622';
+          ctx.strokeText(caption, s[0], s[1] + r * 2.1); ctx.fillStyle = orbitStateColors[state];
+          ctx.fillText(caption, s[0], s[1] + r * 2.1);
+        }
+        if (detail) {
+          const y = s[1] + r * 2.1 + (captionVisible ? 13 * scale : 0);
+          ctx.font = Math.round(11 * scale) + 'px ' + FONT;
+          ctx.lineWidth = 3 * scale; ctx.strokeStyle = '#101622';
+          ctx.strokeText(detail, s[0], y); ctx.fillStyle = orbitStateColors[state];
+          ctx.fillText(detail, s[0], y);
+        }
         thingsDrawn.push({ x: s[0], y: s[1], r: r * 1.4, tip: { title: 'ORBIT · ' + what,
-          lines: [o.OperationStep ? words(o.OperationStep) + (o.OperationStepCount ? ' (' + ((o.OperationStepIndex || 0) + 1) + '/' + o.OperationStepCount + ')' : '') : '',
-            o.QuestTitle || '', o.CampState ? words(o.CampState) : '', o.KillAmbush ? 'Ambush' : '',
-            T('Squad:') + ' ' + here.map(m => m.t || ONE[m.c] || m.c).slice(0, 6).join(', '),
-            i ? '' : goals.length > 1 ? T('…and {n} more', { n: goals.length - 1 }) : ''] } });
+          lines: [status, detail, o.OperationStep ? words(o.OperationStep) + orbitStepCount(o) : '',
+            o.QuestTitle || '', o.CampFailure || o.OperationState || o.CampState || o.AirdropStage || '',
+            T('Squad:') + ' ' + here.map(m => m.t || ONE[m.c] || m.c).join(', ')] } });
       });
     }
     ctx.restore();
   }
   // ORBIT's field: the arrows its bots are drawn along (one for each of its squares, thinned out from afar), and
   // its zones as circles.
-  const drawOrbitField = scale => drawFieldOf(scale, orbitField && prefs.orbitField && modOn('ORBIT') ? orbitField.d.s : null, '111, 188, 255');
+  // (ORBIT gives a zone's place in squares of its field, fractions too, a square's middle at a whole number, and its
+  // radius in metres)
+  const drawOrbitField = scale => drawFieldOf(scale, orbitField && prefs.orbitField && modOn('ORBIT') ? orbitField.d.s : null, '111, 188, 255', true);
   // (Phobos's field is the same sort of thing, with the arrows of where its bots are drawn together as well)
   const drawPhobosField = scale => drawFieldOf(scale, phobosField && prefs.phobosField && modHere('Phobos') ? phobosField.d.s : null, '183, 227, 161');
-  function drawFieldOf(scale, f, rgb) {
+  function drawFieldOf(scale, f, rgb, orbit) {
     if (!f || !Number.isFinite(f.CellSize) || !(f.CellSize > 0)) return;
     const size = f.CellSize * zoom, every = Math.max(1, Math.ceil(18 * scale / size));
     ctx.save();
@@ -10039,10 +14674,10 @@
     for (const z of list(f.Zones)) {
       if (!z || !Number.isFinite(z.X) || !Number.isFinite(z.Y)) continue;
       // (a zone's place is a square of the field, or the game's own x and z: an ORBIT says which by how big they are)
-      const inCells = z.X < f.GridCols && z.Y < f.GridRows && z.X >= 0 && z.Y >= 0 && Number.isInteger(z.X) && Number.isInteger(z.Y);
+      const inCells = orbit || (z.X < f.GridCols && z.Y < f.GridRows && z.X >= 0 && z.Y >= 0 && Number.isInteger(z.X) && Number.isInteger(z.Y));
       const s = inCells ? toScreen(f.WorldMinX + (z.X + 0.5) * f.CellSize, f.WorldMinZ + (z.Y + 0.5) * f.CellSize) : toScreen(z.X, z.Y);
       ctx.beginPath();
-      ctx.arc(s[0], s[1], Math.max(4, (z.Radius || 0) * (inCells ? f.CellSize : 1) * zoom), 0, Math.PI * 2);
+      ctx.arc(s[0], s[1], Math.max(4, (z.Radius || 0) * (inCells && !orbit ? f.CellSize : 1) * zoom), 0, Math.PI * 2);
       ctx.fillStyle = z.Force < 0 ? 'rgba(255, 110, 100, 0.07)' : 'rgba(' + rgb + ', 0.07)';
       ctx.fill();
       ctx.strokeStyle = z.Force < 0 ? 'rgba(255, 110, 100, 0.6)' : 'rgba(' + rgb + ', 0.6)';
@@ -10059,7 +14694,20 @@
   let lootFloats = [];
   const FLOAT_MS = 6000;
   function floatLoot(e) {
-    if (prefs.lootFloats === false || replaySeeking || (e.k === 'loot' && !eventListed(e, 'loot')) || (e.k === 'drop' && (isHidden(e.d.wk || 'None') || prefs.areaKinds.includes(e.d.wk)))) return;
+    if (e.k === 'door' && (prefs.doorEvents === false || replaySeeking || !pidShown(e.p))) return;
+    if (e.k === 'door') {
+      const at = e.d.at;
+      if (!Array.isArray(at)) return;
+      const now = performance.now();
+      lootFloats = lootFloats.filter(f => now - f.at < FLOAT_MS);
+      lootFloats.push({ x: at[0], y: at[1], z: at[2], at: now, row: lootFloats.filter(f => Math.hypot(f.x - at[0], f.y - at[1]) < 5).length,
+        text: doorSaid(e.d), who: e.nm ? latin(e.nm) : '', col: '#d9c29a' });
+      if (lootFloats.length > 40) lootFloats.shift();
+      dirty = true;
+      return;
+    }
+    // (a grenade thrown isn't a drop: its arc and burst show it, Settings > Grenades)
+    if (prefs.lootFloats === false || replaySeeking || (e.k === 'loot' && !eventListed(e, 'loot', prefs.floatWorth)) || (e.k === 'drop' && (e.d.g || isHidden(e.d.wk || 'None') || prefs.areaKinds.includes(e.d.wk)))) return;
     let at = Array.isArray(e.d.at) ? e.d.at : null;
     if (!at) {
       const m = e.p ? live.find(o => o.pid === e.p && o.c !== 'Corpse') : null;
@@ -10070,7 +14718,7 @@
     lootFloats = lootFloats.filter(f => now - f.at < FLOAT_MS);
     const row = lootFloats.filter(f => Math.hypot(f.x - at[0], f.y - at[1]) < 5).length;
     lootFloats.push({ x: at[0], y: at[1], z: at[2], at: now, row,
-      text: (e.k === 'drop' ? '− ' : '+ ') + e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : ''), who: e.d.wk === 'Main Player' || !e.nm ? '' : latin(e.nm),
+      text: (e.k === 'drop' ? '− ' : '+ ') + e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : '') + (e.d.ad === 1 ? ' · ' + T('airdrop') : ''), who: e.d.wk === 'Main Player' || !e.nm ? '' : latin(e.nm),
       col: e.k === 'drop' ? '#b9bcc8' : e.d.qi ? LAYERS.quest.col : Number.isFinite(worth) ? worthCol(worth) : '#e8e9eb' });
     if (lootFloats.length > 40) lootFloats.shift();
     dirty = true;
@@ -10134,11 +14782,14 @@
   placeQuick();
   showTab(tab, false);
   showModes();
-  togglePanel(phone.matches ? false : prefs.panel !== undefined ? !!prefs.panel : window.innerWidth >= 900, false);
-  toggleSide(prefs.side !== undefined ? !!prefs.side : window.innerWidth >= 900, false);
-  // the page's address ending in ?menu=loot (or raid, quests, map, settings): the menu starts open on that tab
+  // (the history page has no menu, and the Raid list only beside a replay's map: see hpShow)
+  togglePanel(HIST || phone.matches ? false : prefs.panel !== undefined ? !!prefs.panel : window.innerWidth >= 900, false);
+  toggleSide(HIST ? false : prefs.side !== undefined ? !!prefs.side : window.innerWidth >= 900, false);
+  // the page's address ending in ?menu=loot (or raid, quests, map, settings): the menu starts open on that tab.
+  // ?menu=history (the address of the raid history before it had a page of its own) goes to that page.
   const asked = new URLSearchParams(location.search).get('menu');
-  if (TABS.includes(asked)) { showTab(asked, false); togglePanel(true, false); }
+  if (asked === 'history' && RECORDING && !HIST) location.replace('raids/');
+  else if (TABS.includes(asked) && !HIST) { showTab(asked, false); togglePanel(true, false); }
   phone.addEventListener('change', () => { placeQuick(); sidesNow(); measureCover(); findShown = ''; listRoster(); });
   // started again by itself (see again): whole now, so it's shown
   // (the bar is whole once the list of maps has come and one is shown: until then it would be seen shuffling about)
@@ -10152,17 +14803,27 @@
   }
   // the sheet is as tall as what's in it: measured again whenever that changes
   if (window.ResizeObserver) new ResizeObserver(measureCover).observe($('panel'));
+  // what sits under the bar starts under it, however many rows the bar takes in a narrow window (--bar-b)
+  const fitBar = () => document.documentElement.style.setProperty('--bar-b', Math.round($('bar').getBoundingClientRect().bottom + 10) + 'px');
+  if (window.ResizeObserver) new ResizeObserver(fitBar).observe($('bar'));
+  addEventListener('resize', fitBar);
+  fitBar();
   // full screen can't be had on some phones (an iPhone's browser): no button for it there
   if (!document.documentElement.requestFullscreen) $('full').hidden = true;
   loadMaps();
   setInterval(() => { if (serverAway()) return; if (!streamUp) loadMaps(); loadPlaces(false); loadSpawns(); }, 4000);
-  listen();
-  askGames();
-  setInterval(() => {
-    if (serverAway()) return;
-    // the stream given up on (the server didn't have the map): opened again once it's time to ask again
-    if (source && source.readyState === 2) listen();
-    if (!streamUp) askGames();
-  }, 3000);
+  if (HIST) {
+    // the raid history page: no live game at all (no stream, no games asked for), only the raid the address names
+    hpRoute();
+  } else {
+    listen();
+    askGames();
+    setInterval(() => {
+      if (serverAway()) return;
+      // the stream given up on (the server didn't have the map): opened again once it's time to ask again
+      if (source && source.readyState === 2) listen();
+      if (!streamUp) askGames();
+    }, 3000);
+  }
   requestAnimationFrame(frame);
 })();

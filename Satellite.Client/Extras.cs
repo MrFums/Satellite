@@ -40,6 +40,30 @@ namespace Satellite.Client
             }
 
             Recorded.Hook(harmony);
+            ContactSharing.Hook(harmony);
+            After(harmony, Types.Find("SAIN.Components.PlayerComponentSpace.PlayerComponent"), "PlayVoiceLine",
+                typeof(Recorded), nameof(Recorded.VoicePlayed));
+            // (Grenade has two Explosion: the one with the grenade's item, where it went off and who threw it, is the one)
+            try
+            {
+                MethodInfo blast = null;
+                foreach (var one in typeof(Grenade).GetMethods(Any))
+                {
+                    var said = one.Name == nameof(Grenade.Explosion) ? one.GetParameters() : null;
+                    if (said != null && said.Length >= 4 && said[2].ParameterType == typeof(Vector3) && said[3].ParameterType == typeof(string))
+                    {
+                        blast = one;
+                        break;
+                    }
+                }
+
+                if (blast == null) throw new MissingMethodException("Grenade.Explosion");
+                harmony.Patch(blast, postfix: new HarmonyMethod(typeof(Shots).GetMethod(nameof(Shots.Exploded), Any)));
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Grenade names on explosions are unavailable: {e.Message}");
+            }
         }
 
         private static void After(Harmony harmony, Type type, string method, Type mine, string with)
@@ -152,6 +176,27 @@ namespace Satellite.Client
 
         private static readonly List<One> Waiting = new List<One>();
 
+        public static void Exploded(bool __runOriginal, object __1, Vector3 __2, string __3)
+        {
+            if (!__runOriginal || !World.Watched || Events.Raid.Length == 0) return;
+            // The explosive itself is authoritative, including for a launcher carrying different rounds.
+            var item = __1 as Item;
+            string name = null;
+            try { if (item != null) name = RichText.Plain(item.LocalizedShortName()); }
+            catch (Exception) { /* The blast still has a position when an addon's item has no name. */ }
+            Events.Add("grenade.blast", __3, null, Time.realtimeSinceStartup, to =>
+            {
+                to.Append("{\"at\":");
+                Hooks.Place(to, __2.x, __2.y, __2.z);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    to.Append(",\"i\":");
+                    World.Text(to, name);
+                }
+                to.Append('}');
+            });
+        }
+
         public static void Fired(object __0)
         {
             if (!World.Watched || __0 == null)
@@ -261,6 +306,15 @@ namespace Satellite.Client
         }
 
         private static readonly Dictionary<string, Gone> Out = new Dictionary<string, Gone>();
+        // how long a thing taken out may be gone and still be one's own put back, not dropped and picked up (a
+        // reload's magazine is out for two or three seconds): a drop is told this long after
+        private const float BackWithin = 6f;
+
+        // rounds (not a box or pack of them): what a gun's magazines are filled with
+        private static bool IsRounds(Item item)
+        {
+            return item is EFT.InventoryLogic.Ammo;
+        }
         private static readonly List<string> Due = new List<string>();
         // the last one told, so a thing the game tells twice (Fika's copy of a player does) is told once
         private static string _lastKey;
@@ -288,6 +342,13 @@ namespace Satellite.Client
                     return;
                 }
 
+                // A bot's rounds come and go as it reloads and as the game tops its ammo up: not a pick-up or a drop
+                // (rounds a bot takes off a body or out of a box come with what it takes, the rest isn't news)
+                if (IsRounds(item) && World.IsBot(__instance))
+                {
+                    return;
+                }
+
                 var key = who + "|" + item.Id;
                 var told = key + (added ? "+" : "-");
                 if (told == _lastKey && now - _lastAt < 0.03f)
@@ -307,17 +368,19 @@ namespace Satellite.Client
                     var type = item.GetType().Name;
                     Out[key] = new Gone
                     {
-                        At = now, Who = who, Template = item.TemplateId.ToString(), Said = item.LocalizedShortName(), Count = item.StackObjectsCount,
+                        At = now, Who = who, Template = item.TemplateId.ToString(), Said = RichText.Plain(item.LocalizedShortName()), Count = item.StackObjectsCount,
                         Grenade = type.IndexOf("ThrowWeap", StringComparison.OrdinalIgnoreCase) >= 0 || type.IndexOf("Grenade", StringComparison.OrdinalIgnoreCase) >= 0,
                         Where = __instance.Position
                     };
                     return;
                 }
 
+                // its own thing put back (a magazine into the gun or back into the rig as it reloads, a thing moved from
+                // a pocket to a bag): not a pick-up, nor was taking it out a drop
                 if (Out.TryGetValue(key, out var left))
                 {
                     Out.Remove(key);
-                    if (now - left.At <= 0.1f)
+                    if (now - left.At <= BackWithin)
                     {
                         return;
                     }
@@ -326,10 +389,11 @@ namespace Satellite.Client
                 World.Names.TryGetValue(who, out var name);
                 World.Kinds.TryGetValue(who, out var kind);
                 var template = item.TemplateId.ToString();
-                var said = item.LocalizedShortName();
+                var said = RichText.Plain(item.LocalizedShortName());
                 var count = item.StackObjectsCount;
                 var quest = item.QuestItem;
                 var where = __instance.Position;
+                var into = SlotOf(location);
                 Events.Add("loot", who, name, now, to =>
                 {
                     to.Append("{\"tpl\":");
@@ -352,6 +416,13 @@ namespace Satellite.Client
                         World.Text(to, kind);
                     }
 
+                    // what it went into: the slot it's worn in, or the one holding the bag, rig or pocket it was put in
+                    if (!string.IsNullOrEmpty(into))
+                    {
+                        to.Append(",\"in\":");
+                        World.Text(to, into);
+                    }
+
                     // where they stood
                     World.Spot(to, "at", where);
                     to.Append('}');
@@ -361,6 +432,44 @@ namespace Satellite.Client
             {
                 // not told
             }
+        }
+
+        // the slots of somebody's gear
+        private static readonly HashSet<string> GearSlots = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "FirstPrimaryWeapon", "SecondPrimaryWeapon", "Holster", "Scabbard", "Headwear", "Earpiece", "FaceCover", "Eyewear", "ArmorVest",
+            "TacticalVest", "Backpack", "Pockets", "SecuredContainer", "ArmBand", "SpecialSlot1", "SpecialSlot2", "SpecialSlot3", "Dogtag"
+        };
+
+        // The slot of somebody's gear a thing went into, however deep: "Backpack", "TacticalVest", "Pockets",
+        // "SecuredContainer", "FirstPrimaryWeapon" (a part on a gun)... Up from where it was put, container by
+        // container (a grid's or slot's item, and where that item is), the last of them that's a slot of the gear.
+        // Null when it can't be told.
+        private static string SlotOf(object location)
+        {
+            string found = null;
+            try
+            {
+                var container = Hooks.Get(location, "Container");
+                for (var i = 0; i < 10 && container != null; i++)
+                {
+                    var id = Hooks.Text(container, "ID");
+                    if (id != null && GearSlots.Contains(id))
+                    {
+                        found = id;
+                    }
+
+                    var parent = Hooks.Get(container, "ParentItem");
+                    var address = parent != null ? Hooks.Get(parent, "CurrentAddress") : null;
+                    container = address != null ? Hooks.Get(address, "Container") : null;
+                }
+            }
+            catch (Exception)
+            {
+                // as far as it got
+            }
+
+            return found;
         }
 
         // with every report: what was taken out and hasn't come back is a drop
@@ -377,7 +486,7 @@ namespace Satellite.Client
                 Due.Clear();
                 foreach (var pair in Out)
                 {
-                    if (now - pair.Value.At > 0.25f)
+                    if (now - pair.Value.At > BackWithin)
                     {
                         Due.Add(pair.Key);
                     }
@@ -528,6 +637,58 @@ namespace Satellite.Client
                 now = Mathf.RoundToInt(all.Current);
                 whole = Mathf.RoundToInt(all.Maximum);
                 return whole > 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // the body's parts in the order the page names them: head, chest, stomach, left arm, right arm, left leg, right leg
+        internal static readonly EBodyPart[] Parts =
+        {
+            EBodyPart.Head, EBodyPart.Chest, EBodyPart.Stomach, EBodyPart.LeftArm, EBodyPart.RightArm, EBodyPart.LeftLeg, EBodyPart.RightLeg
+        };
+
+        // what each part of the body has left, into `into` (as long as Parts); false when it can't be told
+        internal static bool PartsOf(Player player, int[] into)
+        {
+            try
+            {
+                var health = player != null ? player.HealthController : null;
+                if (health == null)
+                {
+                    return false;
+                }
+
+                for (var i = 0; i < Parts.Length; i++)
+                {
+                    into[i] = Mathf.RoundToInt(health.GetBodyPartHealth(Parts[i], true).Current);
+                }
+
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // a person's energy and water, as the game shows them
+        internal static bool UpkeepOf(Player player, out int energy, out int water)
+        {
+            energy = water = 0;
+            try
+            {
+                var health = player != null ? player.HealthController : null;
+                if (health == null)
+                {
+                    return false;
+                }
+
+                energy = Mathf.RoundToInt(health.Energy.Current);
+                water = Mathf.RoundToInt(health.Hydration.Current);
+                return true;
             }
             catch (Exception)
             {
@@ -891,7 +1052,83 @@ namespace Satellite.Client
         }
 
         private static bool _looked;
-        private static FieldInfo _accounts;
+        private static FieldInfo _accounts, _rolled, _forced;
+        private static PropertyInfo _personality, _cheats, _forcedValue;
+        private static Type _cheatType;
+
+        private static void Look()
+        {
+            if (_looked)
+            {
+                return;
+            }
+
+            _looked = true;
+            try
+            {
+                const BindingFlags all = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                var roster = Types.Find("PBT.Client.Cheaters.CheaterRoster");
+                _accounts = roster?.GetField("accounts", all);
+                // what it rolled for each: its personality and its cheats (read, never asked for: asking can roll one)
+                _rolled = roster?.GetField("rolled", all);
+                _forced = roster?.GetField("forced", all);
+                var args = _rolled?.FieldType.GetGenericArguments();
+                var entry = args != null && args.Length == 2 ? args[1] : null;
+                _personality = entry?.GetProperty("Type");
+                _cheats = entry?.GetProperty("Cheats");
+                _cheatType = _cheats?.PropertyType;
+                _forcedValue = _forced?.FieldType.GetProperty("Value");
+            }
+            catch (Exception)
+            {
+                _accounts = null;
+            }
+        }
+
+        // "personality|cheat,cheat" for one of PBT's cheaters, as PBT rolled it; null while it hasn't yet (asked
+        // again later), "" when it can't be told (an older PBT)
+        internal static string Detail(Player player)
+        {
+            Look();
+            try
+            {
+                if (_rolled == null || _personality == null || _cheats == null || _cheatType == null || !_cheatType.IsEnum
+                    || player?.Profile == null || !int.TryParse(player.Profile.AccountId, out var account))
+                {
+                    return "";
+                }
+
+                var entries = _rolled.GetValue(null) as System.Collections.IDictionary;
+                var entry = entries != null && entries.Contains(account) ? entries[account] : null;
+                if (entry == null)
+                {
+                    return null;
+                }
+
+                var bits = Convert.ToUInt64(_cheats.GetValue(entry, null));
+                var config = _forced?.GetValue(null);
+                if (config != null && _forcedValue != null)
+                {
+                    bits |= Convert.ToUInt64(_forcedValue.GetValue(config, null));
+                }
+
+                var names = new System.Collections.Generic.List<string>();
+                foreach (var value in Enum.GetValues(_cheatType))
+                {
+                    var bit = Convert.ToUInt64(value);
+                    if (bit != 0 && (bit & (bit - 1)) == 0 && (bits & bit) != 0)
+                    {
+                        names.Add(Enum.GetName(_cheatType, value));
+                    }
+                }
+
+                return (_personality.GetValue(entry, null)?.ToString() ?? "") + "|" + string.Join(",", names);
+            }
+            catch (Exception)
+            {
+                return "";
+            }
+        }
 
         internal static bool Is(Player player, string layer)
         {
@@ -900,19 +1137,7 @@ namespace Satellite.Client
                 return true;
             }
 
-            if (!_looked)
-            {
-                _looked = true;
-                try
-                {
-                    _accounts = Types.Find("PBT.Client.Cheaters.CheaterRoster")
-                        ?.GetField("accounts", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                }
-                catch (Exception)
-                {
-                    _accounts = null;
-                }
-            }
+            Look();
 
             try
             {

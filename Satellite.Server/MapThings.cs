@@ -192,6 +192,9 @@ public partial class LiveMapRoute
 
     // A list of flat objects: strings, numbers, true or false, and lists of up to three numbers. Anything else in
     // them is dropped; a list that isn't one comes back empty.
+    // a number in JSON, or NaN
+    private static double Number(JsonNode? node) => node is JsonValue v && v.TryGetValue<double>(out var d) ? d : double.NaN;
+
     private static JsonArray Plain(JsonNode? list, int most)
     {
         var kept = new JsonArray();
@@ -259,15 +262,7 @@ public partial class LiveMapRoute
                 return sent.Sent;
             }
 
-            if (!_places.TryGetValue(location, out text))
-            {
-                var file = Path.Combine(MapsFolder, location, "places.json");
-                text = File.Exists(file) ? File.ReadAllText(file) : null;
-                if (text != null)
-                {
-                    _places[location] = text;
-                }
-            }
+            text = PlacesText(location);
         }
 
         if (text == null || JsonNode.Parse(text) is not JsonObject places)
@@ -327,6 +322,22 @@ public partial class LiveMapRoute
         return answer;
     }
 
+    // a location's places.json, as it's kept; null: none (under _mapsLock)
+    private string? PlacesText(string location)
+    {
+        if (!_places.TryGetValue(location, out var text))
+        {
+            var file = Path.Combine(MapsFolder, location, "places.json");
+            text = File.Exists(file) ? File.ReadAllText(file) : null;
+            if (text != null)
+            {
+                _places[location] = text;
+            }
+        }
+
+        return text;
+    }
+
     // a location's places as a page is answered, and the places.json text it was made of
     private readonly Dictionary<string, (string From, Answer Sent)> _placesSent = new(StringComparer.Ordinal);
 
@@ -349,6 +360,87 @@ public partial class LiveMapRoute
         {
             context.Response.StatusCode = 400;
             return;
+        }
+
+        await SendJson(context, "{\"saved\":true}", cancellationToken);
+    }
+
+    // POST api/more: where the raid's containers and quest places stand, once a raid. For the game's pages, only the
+    // ones the location's places.json doesn't have (a cache that spawns by chance, a quest place a mod adds), or has
+    // somewhere else: some of a location's containers have other ids from raid to raid (about 150 of Streets'), so an id
+    // in places.json can be another container in this raid. All of the raid's containers are kept too (Spots), for its
+    // recording: a replay goes by them, whatever places.json says by then.
+    private async Task SaveMore(MongoId sessionId, HttpContext context, CancellationToken cancellationToken)
+    {
+        var id = GameSession(sessionId);
+        if (id == null)
+        {
+            context.Response.StatusCode = 403;
+            return;
+        }
+
+        var sent = JsonNode.Parse(await ReadBody(context, cancellationToken)) as JsonObject;
+        var location = sent?["loc"] is JsonValue loc && loc.TryGetValue<string>(out var name) ? name : "";
+        if (sent == null || !LocationName().IsMatch(location))
+        {
+            context.Response.StatusCode = 400;
+            return;
+        }
+
+        // the ids places.json has already, and where each stands
+        var known = new Dictionary<string, JsonArray?>(StringComparer.Ordinal);
+        string? text;
+        lock (_mapsLock)
+        {
+            text = PlacesText(WithoutSnow(location));
+        }
+
+        try
+        {
+            if (text != null && JsonNode.Parse(text) is JsonObject places)
+            {
+                foreach (var list in new[] { "boxes", "zones" })
+                {
+                    foreach (var thing in places[list] as JsonArray ?? [])
+                    {
+                        if (thing?["id"] is JsonValue v && v.TryGetValue<string>(out var thingId))
+                        {
+                            known[thingId] = thing["p"] as JsonArray;
+                        }
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // all of them are new, then
+        }
+
+        // (a place more than a metre from where places.json has it is another one under the same id)
+        bool Same(JsonArray? had, JsonNode? now) =>
+            had is { Count: >= 3 } && now is JsonArray { Count: >= 3 } at
+            && Math.Pow(Number(had[0]) - Number(at[0]), 2) + Math.Pow(Number(had[1]) - Number(at[1]), 2) + Math.Pow(Number(had[2]) - Number(at[2]), 2) <= 1;
+
+        var allBoxes = Plain(sent["boxes"], 5000);
+        JsonArray New(JsonArray all) =>
+            new(all.Where(t => t?["id"] is JsonValue v && v.TryGetValue<string>(out var thing) && !(known.TryGetValue(thing, out var had) && Same(had, t["p"])))
+                .Select(t => t!.DeepClone()).ToArray());
+
+        var boxes = New(allBoxes);
+        var zones = New(Plain(sent["zones"], 5000));
+        var session = _sessions.GetOrAdd(id, key => new Session(key));
+        session.More = boxes.Count + zones.Count > 0
+            ? new JsonObject { ["loc"] = location, ["boxes"] = boxes, ["zones"] = zones }.ToJsonString()
+            : null;
+        session.Spots = allBoxes.Count > 0 ? new JsonObject { ["loc"] = location, ["boxes"] = allBoxes }.ToJsonString() : null;
+        session.SpotsAt = Now;
+
+        // the pages ask for the loot again, which brings them
+        session.ThingsMade = null;
+        if (session.Things != null)
+        {
+            var count = Interlocked.Increment(ref session.ThingsSent);
+            Publish(session, "{\"t\":\"things\",\"v\":" + count + ",\"loc\":" + JsonSerializer.Serialize(location) + "}");
         }
 
         await SendJson(context, "{\"saved\":true}", cancellationToken);
@@ -437,9 +529,25 @@ public partial class LiveMapRoute
             }
         }
 
+        // the raid's containers and quest places places.json doesn't have, when they're of this raid's location
+        if (session.More is { } moreText && JsonNode.Parse(moreText) is JsonObject more
+            && more["loc"]?.GetValue<string>() == things["loc"]?.GetValue<string>())
+        {
+            more.Remove("loc");
+            foreach (var box in more["boxes"] as JsonArray ?? [])
+            {
+                if (box?["tpl"] is JsonValue v && v.TryGetValue<string>(out var tpl))
+                {
+                    named.Add(tpl);
+                }
+            }
+
+            things["more"] = more;
+        }
+
         things["sid"] = session.Id;
         things["v"] = session.ThingsSent;
-        things["names"] = Names(named);
+        things["names"] = Names(named, session.Id);
         // packed quickly rather than small: it's made again every few seconds of a raid
         var answer = Packed(things.ToJsonString(), System.IO.Compression.CompressionLevel.Fastest);
         session.ThingsMade = new ThingsAnswer(text, answer);
@@ -452,14 +560,20 @@ public partial class LiveMapRoute
 
     private readonly Lock _namesLock = new();
     private Dictionary<string, string>? _locale;
+    // the colour a mod gave an item's name in the game's rich text, by item id ("#ff8000"): see NameOf
+    private readonly Dictionary<string, string> _tints = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, double>? _handbook;
     private readonly Dictionary<string, JsonObject> _names = new(StringComparer.Ordinal);
 
-    private JsonObject Names(IEnumerable<string> ids)
+    // (sid: the game whose player the prices are for, under "Most it sells for" and "Trader only"; null: the game heard
+    // from last)
+    private JsonObject Names(IEnumerable<string> ids, string? sid = null)
     {
         var all = new JsonObject();
         lock (_namesLock)
         {
+            var mode = PriceMode();
+            var seller = mode is "most" or "trader" ? SellerOf(sid) : null;
             foreach (var id in ids)
             {
                 if (!_names.TryGetValue(id, out var entry))
@@ -468,10 +582,24 @@ public partial class LiveMapRoute
                 }
 
                 var copy = entry.DeepClone();
-                // Better Flea's price, once it's been asked for (FleaPrices), over SPT's
-                if (copy is JsonObject named && FleaPrice(id) is { } flea)
+                // handbook prices only (a game without the flea market, FleaPrices), else Better Flea's price, once
+                // it's been asked for, over SPT's
+                if (copy is JsonObject named && HandbookOnly())
                 {
-                    named["p"] = Math.Round(flea);
+                    _handbook ??= (templates.Handbook?.Items ?? []).GroupBy(i => i.Id.ToString()).ToDictionary(g => g.Key, g => g.First().Price ?? 0);
+                    named["p"] = Math.Round(_handbook.GetValueOrDefault(id));
+                }
+                else if (copy is JsonObject fleaNamed && FleaPrice(id) is { } flea)
+                {
+                    fleaNamed["p"] = Math.Round(flea);
+                }
+
+                // the most the player can sell it for: the flea's (as above) while that's open to them and pays more,
+                // else the best trader's; only the best trader's, under "Trader only"
+                if (seller != null && copy is JsonObject sold)
+                {
+                    var onFlea = mode == "most" && seller.Flea && FleaSells(id) && sold["p"] is JsonValue fp && fp.TryGetValue<double>(out var fleaPrice) ? fleaPrice : 0;
+                    sold["p"] = Math.Round(Math.Max(onFlea, TraderPrice(id, seller)));
                 }
 
                 all[id] = copy;
@@ -492,7 +620,13 @@ public partial class LiveMapRoute
             {
                 foreach (var (key, value) in locales.GetLocaleDb("en") ?? [])
                 {
-                    _locale[key] = value;
+                    // (without the rich text some mods add to names, but with an item name's colour: see RichText)
+                    if (key.EndsWith(" Name", StringComparison.OrdinalIgnoreCase) && RichText.Colour(value) is { } tint)
+                    {
+                        _tints[key[..^5]] = tint;
+                    }
+
+                    _locale[key] = RichText.Plain(value);
                 }
             }
             catch (Exception ex)
@@ -599,11 +733,24 @@ public partial class LiveMapRoute
     private JsonObject NameOf(string id)
     {
         var locale = Locale();
+        var name = locale.GetValueOrDefault(id + " Name");
+        var shortName = locale.GetValueOrDefault(id + " ShortName");
+        // an item a mod gave no name goes by its short name, else its template's own name, before its id
+        var internalName = MongoId.IsValidMongoId(id) && templates.Items.TryGetValue(new MongoId(id), out var template) ? template.Name : null;
         var entry = new JsonObject
         {
-            ["n"] = locale.GetValueOrDefault(id + " Name") ?? id,
-            ["s"] = locale.GetValueOrDefault(id + " ShortName") ?? ""
+            ["n"] = !string.IsNullOrWhiteSpace(name) ? name
+                : !string.IsNullOrWhiteSpace(shortName) ? shortName
+                : !string.IsNullOrWhiteSpace(internalName) ? internalName
+                : id,
+            ["s"] = shortName ?? ""
         };
+        // "t": the colour a mod gave its name in the game, for the page to show it in (Loot > More > Mods' name colours on the page)
+        if (_tints.TryGetValue(id, out var tint))
+        {
+            entry["t"] = tint;
+        }
+
         if (!MongoId.IsValidMongoId(id))
         {
             return entry;
@@ -628,6 +775,14 @@ public partial class LiveMapRoute
             if (item.Properties?.QuestItem == true)
             {
                 entry["q"] = 1;
+            }
+
+            // "u": can't be taken off somebody wearing it in that slot, of those sides ("Scabbard|Bear,Usec": a PMC's
+            // melee), so what somebody carries is worth only what can be looted
+            if (item.Properties?.Unlootable == true && !string.IsNullOrEmpty(item.Properties.UnlootableFromSlot))
+            {
+                var sides = item.Properties.UnlootableFromSide?.Select(s => s.ToString()) ?? [];
+                entry["u"] = item.Properties.UnlootableFromSlot + "|" + string.Join(",", sides);
             }
 
             var sort = ContainerSorts.FirstOrDefault(s => s.Name.IsMatch(item.Name ?? "")).Sort;

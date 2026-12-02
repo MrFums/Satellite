@@ -18,6 +18,8 @@ namespace Satellite.Client
     //   "left"        a bot left the raid alive (it extracted): {"wk":what kind it was,"at":[..]}
     //   "orbit.main"  what each ORBIT squad is out to do, whenever that changes: {"s":ORBIT's own snapshot}
     //   "orbit.field" ORBIT's field over the map, every two minutes: {"s":ORBIT's own snapshot}
+    //   "door"        a door opened, shut or unlocked: {"id","nm":its name,"st":how it stands now,"was":before,
+    //                 "at":[..]}, whose: the nearest one alive within DoorReach of it (with nobody that near, not told)
     // ORBIT's snapshots are passed on as they are (every public field, by its own name), so a newer ORBIT's are
     // recorded whole without this plugin knowing them; places in them are the game's own x, y (height), z.
     internal static class Recorded
@@ -28,6 +30,11 @@ namespace Satellite.Client
         private static GameWorld _world;
         private static readonly Dictionary<WorldInteractiveObject, string> Switches = new Dictionary<WorldInteractiveObject, string>();
         private static bool _switchesFailed;
+        private static readonly Dictionary<WorldInteractiveObject, string> Doors = new Dictionary<WorldInteractiveObject, string>();
+        // how each door last stood still (Locked, Shut or Open): what it was before a change, as the game's own "before"
+        // is only the moment in between (Interacting), so an unlock would look like a door shut
+        private static readonly Dictionary<WorldInteractiveObject, EDoorState> DoorStood = new Dictionary<WorldInteractiveObject, EDoorState>();
+        private const float DoorReach = 4f;
 
         // called with every report of a raid that's watched or recorded
         internal static void Tick()
@@ -174,6 +181,37 @@ namespace Satellite.Client
             to.Append(']');
         }
 
+        // The player's raid is over: the switches and doors let go of at once, not when the next raid begins, so the
+        // game's clean-up after the raid finds nothing of it held here. (The world is kept, so they aren't looked for
+        // again in the raid that's ending.)
+        internal static void Release()
+        {
+            Unhook(Switches, SwitchChanged);
+            Unhook(Doors, DoorChanged);
+            DoorStood.Clear();
+            Things.Release();
+        }
+
+        private static void Unhook(Dictionary<WorldInteractiveObject, string> all, WorldInteractiveObjectInteract changed)
+        {
+            foreach (var one in all.Keys)
+            {
+                try
+                {
+                    if (one != null)
+                    {
+                        one.OnDoorStateChanged -= changed;
+                    }
+                }
+                catch (Exception)
+                {
+                    // gone with its scene
+                }
+            }
+
+            all.Clear();
+        }
+
         internal static void Forget()
         {
             _phobosAt = -1000f;
@@ -193,6 +231,23 @@ namespace Satellite.Client
             }
 
             Switches.Clear();
+            foreach (var one in Doors.Keys)
+            {
+                try
+                {
+                    if (one != null)
+                    {
+                        one.OnDoorStateChanged -= DoorChanged;
+                    }
+                }
+                catch (Exception)
+                {
+                    // gone with its scene
+                }
+            }
+
+            Doors.Clear();
+            DoorStood.Clear();
             _world = null;
             _mainRevision = int.MinValue;
             _fieldAt = -1000f;
@@ -211,27 +266,27 @@ namespace Satellite.Client
 
             try
             {
-                // (asked for by the type the game keeps them under: asked for as Switch, nothing comes back). At most
-                // 150 rooms' light switches (Customs has about that many): they don't keep the others out.
-                var lights = 0;
+                // (asked for by the type the game keeps them under: asked for as Switch, nothing comes back)
                 foreach (var one in LocationScene.GetAllObjects<WorldInteractiveObject>(true))
                 {
+                    // a door: told only when somebody opens, shuts or unlocks it (at most 1500 a map)
+                    if (one is Door && !Doors.ContainsKey(one) && Doors.Count < 1500)
+                    {
+                        Doors[one] = string.IsNullOrEmpty(one.Id) ? "i" + one.GetInstanceID() : one.Id;
+                        DoorStood[one] = one.DoorState;
+                        one.OnDoorStateChanged += DoorChanged;
+                        continue;
+                    }
+
                     if (!(one is Switch) || one == null || Switches.ContainsKey(one))
                     {
                         continue;
                     }
 
+                    // (a room's light switch isn't one anybody looks for: Customs alone has 76. Only power switches, levers,
+                    // extract and door switches, alarms and buttons, 150 at most)
                     var id = string.IsNullOrEmpty(one.Id) ? "i" + one.GetInstanceID() : one.Id;
-                    if (LightSwitch.IsMatch(id) || LightSwitch.IsMatch(one.name ?? ""))
-                    {
-                        if (lights >= 150)
-                        {
-                            continue;
-                        }
-
-                        lights++;
-                    }
-                    else if (Switches.Count - lights >= 150)
+                    if (LightSwitch.IsMatch(id) || LightSwitch.IsMatch(one.name ?? "") || Switches.Count >= 150)
                     {
                         continue;
                     }
@@ -263,6 +318,86 @@ namespace Satellite.Client
             }
         }
 
+        private static void DoorChanged(WorldInteractiveObject one, EDoorState before, EDoorState after)
+        {
+            try
+            {
+                // (the moments in between, interacting and being breached, aren't told: only where it ends up, against
+                // where it last stood: Locked to Shut or Open is an unlock)
+                if (one == null || !Doors.TryGetValue(one, out var id) || _world == null)
+                {
+                    return;
+                }
+
+                if (after == EDoorState.Locked)
+                {
+                    DoorStood[one] = after;
+                    return;
+                }
+
+                if (!(after == EDoorState.Open || after == EDoorState.Shut))
+                {
+                    return;
+                }
+
+                var stood = DoorStood.TryGetValue(one, out var last) ? last : before;
+                DoorStood[one] = after;
+                if (stood == after)
+                {
+                    return;
+                }
+
+                before = stood;
+
+                var at = one.transform.position;
+                string who = null;
+                var best = DoorReach * DoorReach;
+                foreach (var player in _world.AllAlivePlayersList)
+                {
+                    if (player == null)
+                    {
+                        continue;
+                    }
+
+                    var d = (player.Position - at).sqrMagnitude;
+                    if (d < best)
+                    {
+                        best = d;
+                        who = player.ProfileId;
+                    }
+                }
+
+                // (nobody by it: the map moving its own doors, not news)
+                if (who == null)
+                {
+                    return;
+                }
+
+                World.Names.TryGetValue(who, out var name);
+
+                var doorName = one.name ?? "";
+                var now = after.ToString();
+                var was = before.ToString();
+                Events.Add("door", who, name, Time.realtimeSinceStartup, to =>
+                {
+                    to.Append("{\"id\":");
+                    World.Text(to, id);
+                    to.Append(",\"nm\":");
+                    World.Text(to, doorName);
+                    to.Append(",\"st\":");
+                    World.Text(to, now);
+                    to.Append(",\"was\":");
+                    World.Text(to, was);
+                    World.Spot(to, "at", at);
+                    to.Append('}');
+                });
+            }
+            catch (Exception)
+            {
+                // not told
+            }
+        }
+
         private static void Said(WorldInteractiveObject one, string id, EDoorState state)
         {
             var at = one.transform.position;
@@ -286,6 +421,17 @@ namespace Satellite.Client
 
         internal static void Hook(Harmony harmony)
         {
+            try
+            {
+                var sight = AccessTools.Method(typeof(EnemyInfo), nameof(EnemyInfo.SetVisible), new[] { typeof(bool) });
+                harmony.Patch(sight, prefix: new HarmonyMethod(typeof(Recorded), nameof(BeforeSight)),
+                    postfix: new HarmonyMethod(typeof(Recorded), nameof(AfterSight)));
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Bot sightings are unavailable: {e.Message}");
+            }
+
             try
             {
                 var end = AccessTools.Method(typeof(Player), "OnGameSessionEnd");
@@ -326,6 +472,77 @@ namespace Satellite.Client
             }
         }
 
+        // Squad callouts, including reloads and requests for help. Excludes pain and death sounds.
+        private static readonly HashSet<EPhraseTrigger> Callouts = new HashSet<EPhraseTrigger>
+        {
+            EPhraseTrigger.OnEnemyGrenade, EPhraseTrigger.OnGrenade, EPhraseTrigger.FollowMe,
+            EPhraseTrigger.Gogogo, EPhraseTrigger.Suppress, EPhraseTrigger.Covering,
+            EPhraseTrigger.Going, EPhraseTrigger.Regroup, EPhraseTrigger.Roger,
+            EPhraseTrigger.Negative, EPhraseTrigger.GetInCover, EPhraseTrigger.GetBack,
+            EPhraseTrigger.HoldPosition, EPhraseTrigger.OnYourOwn, EPhraseTrigger.Repeat,
+            EPhraseTrigger.Stop, EPhraseTrigger.Ready, EPhraseTrigger.OnPosition,
+            EPhraseTrigger.CoverMe, EPhraseTrigger.LostVisual, EPhraseTrigger.OnLostVisual,
+            EPhraseTrigger.Rat, EPhraseTrigger.OnFirstContact, EPhraseTrigger.OnRepeatedContact,
+            EPhraseTrigger.OnEnemyConversation, EPhraseTrigger.OnEnemyShot, EPhraseTrigger.SniperPhrase,
+            EPhraseTrigger.EnemyDown, EPhraseTrigger.GoodWork, EPhraseTrigger.OnFriendlyDown,
+            EPhraseTrigger.LootBody, EPhraseTrigger.LootGeneric, EPhraseTrigger.OnLoot,
+            EPhraseTrigger.CheckHim, EPhraseTrigger.OnWeaponReload, EPhraseTrigger.NeedMedkit,
+            EPhraseTrigger.NeedSniper, EPhraseTrigger.NeedHelp, EPhraseTrigger.OnSix,
+            EPhraseTrigger.LeftFlank, EPhraseTrigger.RightFlank, EPhraseTrigger.InTheFront,
+            EPhraseTrigger.NoisePhrase, EPhraseTrigger.OpenDoor, EPhraseTrigger.OnFight,
+            EPhraseTrigger.GoForward, EPhraseTrigger.UnderFire, EPhraseTrigger.NeedAmmo,
+            EPhraseTrigger.OnOutOfAmmo,
+        };
+
+        public static void VoicePlayed(object __instance, EPhraseTrigger __0, bool __runOriginal, bool __result)
+        {
+            if (!__runOriginal || !__result || !World.Watched || World.BrainsOff || Events.Raid.Length == 0
+                || !Callouts.Contains(__0)) return;
+            var player = Hooks.Get(__instance, "Player") as Player;
+            if (player == null || (player.AIData?.BotOwner?.BotsGroup?.MembersCount ?? 0) < 2) return;
+            Events.Add("bot.voice", player.ProfileId, player.Profile?.Nickname, Time.realtimeSinceStartup, to =>
+            {
+                to.Append("{\"phrase\":");
+                World.Text(to, __0.ToString());
+                to.Append('}');
+            });
+        }
+
+        private static void BeforeSight(EnemyInfo __instance, bool __0, out bool __state)
+        {
+            __state = __0 && !__instance.IsVisible;
+        }
+
+        private static void AfterSight(EnemyInfo __instance, bool __state)
+        {
+            if (!__state || !__instance.IsVisible || !World.Watched || World.BrainsOff || Events.Raid.Length == 0) return;
+            var target = __instance.Person;
+            var observer = __instance.Owner;
+            if (observer == null || target == null || !target.IsAI || string.IsNullOrEmpty(target.ProfileId)) return;
+            // one sighting per contact: a bot that keeps seeing the same one (in and out of view as it peeks) says
+            // it again only after 5 s without it, as the page shows them
+            var key = (observer.ProfileId, target.ProfileId);
+            var now = Time.realtimeSinceStartup;
+            bool again = LastSight.TryGetValue(key, out var last) && now - last < 5f;
+            LastSight[key] = now;
+            if (again) return;
+            ReportSight(observer.ProfileId, target.ProfileId);
+        }
+
+        private static readonly Dictionary<(string, string), float> LastSight = new Dictionary<(string, string), float>();
+
+        internal static void ForgetSights() => LastSight.Clear();
+
+        private static void ReportSight(string observer, string target)
+        {
+            Events.Add("bot.sight", observer, null, Time.realtimeSinceStartup, to =>
+            {
+                to.Append("{\"target\":");
+                World.Text(to, target);
+                to.Append('}');
+            });
+        }
+
         // Player.OnGameSessionEnd(ExitStatus exitStatus, float pastTime, string locationId, string exitName)
         public static void Ended(Player __instance, object __0, string __2, string __3)
         {
@@ -338,7 +555,19 @@ namespace Satellite.Client
 
                 var status = Convert.ToString(__0);
                 var exit = __3 ?? "";
+                Release();
                 var at = __instance.Position;
+                // "inv": what they have on them now, [template, how many] (the server prices it: what they got out with)
+                var had = new List<KeyValuePair<string, int>>();
+                try
+                {
+                    Had(__instance.Inventory != null ? __instance.Inventory.Equipment : null, had, 0);
+                }
+                catch (Exception)
+                {
+                    had.Clear();
+                }
+
                 Events.Add("end", __instance.ProfileId, null, Time.realtimeSinceStartup, to =>
                 {
                     to.Append("{\"st\":");
@@ -346,12 +575,74 @@ namespace Satellite.Client
                     to.Append(",\"ex\":");
                     World.Text(to, exit);
                     World.Spot(to, "at", at);
+                    if (had.Count > 0)
+                    {
+                        to.Append(",\"inv\":[");
+                        for (var i = 0; i < had.Count; i++)
+                        {
+                            to.Append(i > 0 ? ",[" : "[");
+                            World.Text(to, had[i].Key);
+                            to.Append(',').Append(had[i].Value).Append(']');
+                        }
+
+                        to.Append(']');
+                    }
+
                     to.Append('}');
                 });
             }
             catch (Exception)
             {
                 // not told
+            }
+        }
+
+        // everything somebody has on them: what's worn in each slot (not the pockets themselves) and what's in it, the
+        // secure container's too, a few bags deep
+        private static void Had(EFT.InventoryLogic.CompoundItem holder, List<KeyValuePair<string, int>> into, int depth)
+        {
+            if (holder == null || depth > 4 || into.Count > 400)
+            {
+                return;
+            }
+
+            if (holder.Slots != null)
+            {
+                foreach (var slot in holder.Slots)
+                {
+                    var worn = slot != null ? slot.ContainedItem : null;
+                    if (worn == null)
+                    {
+                        continue;
+                    }
+
+                    if (depth > 0 || (slot.ID != "Pockets" && slot.ID != "SecuredContainer"))
+                    {
+                        into.Add(new KeyValuePair<string, int>(worn.TemplateId.ToString(), Math.Max(1, worn.StackObjectsCount)));
+                    }
+
+                    if (depth == 0 && worn is EFT.InventoryLogic.CompoundItem bag)
+                    {
+                        Had(bag, into, depth + 1);
+                    }
+                }
+            }
+
+            if (holder.Grids == null)
+            {
+                return;
+            }
+
+            foreach (var grid in holder.Grids)
+            {
+                foreach (var item in grid.Items)
+                {
+                    into.Add(new KeyValuePair<string, int>(item.TemplateId.ToString(), Math.Max(1, item.StackObjectsCount)));
+                    if (item is EFT.InventoryLogic.CompoundItem inner && inner.Grids != null && inner.Grids.Length > 0)
+                    {
+                        Had(inner, into, depth + 1);
+                    }
+                }
             }
         }
 

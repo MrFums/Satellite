@@ -28,6 +28,22 @@ A live map of your raid in the browser, for SPT 4.1. Use it on a second monitor,
 - Lets you turn every marker and feature on or off
 - Lets you export and import your settings
 
+## Raid history
+
+![Raid history](examples/HistoryExample.webp)
+
+Raid Review is officially merged into Satellite. The server records every raid, whether the page is open or not.
+Live map | Raid history at the top of the page opens them, at `https://127.0.0.1:6969/satellite/raids/`, and Left Alt + H
+opens it in game.
+
+- Replays any raid on the map, from ½× to 16× speed, with trails and a heat map
+- Shows every kill and fight on the timeline. Press one to watch it
+- Shows what each bot was doing, what it picked up and what it carried, at any moment
+- Gives each raid an overview, stats, a timeline and what every bot was doing
+- Keeps your records: raids, time in raid, survival rate, kills, best loot and more
+- Imports your Raid Review raids, and exports raids as zips to share
+- Lets you choose how many raids to keep, and clear out the ones you don't want
+
 It only reads. Nothing on the page changes anyone's game.
 
 ## Install
@@ -82,19 +98,26 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
   does); `"server": { "quietLogs": false }` in it brings them back.
 - F12 > Fums-Satellite: the key that opens the map, and how often it updates.
 
+## COMET replay diagnostics
+
+In a recorded raid, choose **Debug > Bots** to open the **COMET event inspector** or **COMET raid reports**. The inspector starts with the followed bot if one is selected. Search by bot, feature, stage or reason, or choose **From playhead** to read from the current moment. Each event links back to the map.
+
+For a full capture, enable **Extended replay data** in COMET and set `history.cometDebug` to `true` in Satellite before the raid. Restart the SPT server after changing its config. Existing recordings can show the data they already contain. Essential works with the normal replay settings.
+
 ## Build
 
 ```powershell
 .\build.ps1 -SPTPath D:\SPT
 ```
 
-Needs the .NET 10 SDK and an SPT 4.1 folder.
+Needs the .NET 10 SDK and an SPT 4.1 folder. Add `-Recording` for raid history, replays and the Why panel (releases
+from 1.1.0 are built with it), and `-NoInstall` to only build and zip. Pull requests go to `main`.
 
 ## Credits
 
 - Made by Fums.
 - The mod and its map scans are [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): use, share and change
-  them with credit, but don't sell them. See `LICENSE.md` and `LICENSE-MAPS.md`.
+  them with credit, but don't sell them. See `LICENSE.md`.
 - QR codes: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT. "QR Code"
   is a registered trademark of DENSO WAVE INCORPORATED.
 - Cursors: [Cursor Pack](https://kenney.nl/assets/cursor-pack) by Kenney, CC0.

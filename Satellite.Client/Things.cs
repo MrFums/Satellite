@@ -18,6 +18,9 @@ namespace Satellite.Client
     internal static class Things
     {
         internal const string LootRoute = "/satellite/api/things";
+        private const string MoreRoute = "/satellite/api/more";
+        private const float MoreAgain = 30f;
+        private const int MoreTries = 3;
 
         // the scene is all there by then
         private const float Settle = 12f;
@@ -37,10 +40,27 @@ namespace Satellite.Client
         private static readonly Outbox Out = new Outbox();
         // the loot that's a mounted gun (asked of each piece of loot once, not every time)
         private static readonly Dictionary<int, bool> Mounted = new Dictionary<int, bool>();
+        // Where this raid's containers and quest places stand, sent once a raid (see LookAround): the map scanner's
+        // places.json has only what was there when it scanned, so a cache that spawns by chance, or a quest place a
+        // mod adds, isn't in it. Null once sent.
+        private static byte[] _more;
+        private static volatile bool _moreSending;
+        private static float _moreNext;
+        private static volatile int _moreTries;
         // what looking at the loot costs the game, for the plugin's line in the log
         internal static double Spent, Worst;
         internal static int Looks;
         private static readonly System.Diagnostics.Stopwatch Clock = new System.Diagnostics.Stopwatch();
+        // The loot report is made a little at a time, never more than SliceMs of a frame (on Streets, made at once,
+        // it held the game up 6 to 50 ms every few seconds): what lies about and who's alive are taken as they stand
+        // when it starts, and gone through over the frames after.
+        private const double SliceMs = 1.5;
+        private static readonly System.Diagnostics.Stopwatch Slice = new System.Diagnostics.Stopwatch();
+        private static bool _building;
+        // the player's raid is over (Release): nothing more is looked at in it
+        private static bool _over;
+        private static readonly List<LootItem> LootNow = new List<LootItem>();
+        private static readonly List<Player> AliveNow = new List<Player>();
 
         // what the server's config.jsonc keeps off the page: "loose", "contents", "locks", "spawns", "carried"
         private static volatile HashSet<string> _off = new HashSet<string>();
@@ -98,14 +118,19 @@ namespace Satellite.Client
                 _looked = false;
                 _looking = false;
                 _lootPrint = 0;
+                _building = false;
+                _over = false;
                 Boxes.Clear();
                 Locked.Clear();
                 Mounted.Clear();
+                _more = null;
+                _moreNext = 0f;
+                _moreTries = 0;
             }
 
             // nothing is sent until the server has said which map (which version of the location) this is, so the
             // places of one version never land on another's
-            if (!World.Started() || !Variant.Resolved)
+            if (!World.Started() || !Variant.Resolved || _over)
             {
                 return;
             }
@@ -123,16 +148,29 @@ namespace Satellite.Client
                 plugin.StartCoroutine(LookAround(world));
             }
 
-            if (_looked && watched && !_sending && Time.unscaledTime >= _nextLoot)
+            if (_more != null && !_moreSending && Time.unscaledTime >= _moreNext)
+            {
+                SendMore(plugin);
+            }
+
+            if (_looked && watched && !_sending && !_building && Time.unscaledTime >= _nextLoot)
             {
                 _nextLoot = Time.unscaledTime + LootGap;
-                Clock.Restart();
-                SendLoot(plugin, world);
-                var ms = Clock.Elapsed.TotalMilliseconds;
-                Spent += ms;
-                Worst = Math.Max(Worst, ms);
+                _building = true;
                 Looks++;
+                plugin.StartCoroutine(Sliced(MakeLoot(plugin, world)));
             }
+        }
+
+        // The player's raid is over: what was held of it let go of now (see Recorded.Release)
+        internal static void Release()
+        {
+            _over = true;
+            Boxes.Clear();
+            Locked.Clear();
+            Mounted.Clear();
+            LootNow.Clear();
+            AliveNow.Clear();
         }
 
         // ---- the containers and locks ---------------------------------------------------------------------------
@@ -165,6 +203,101 @@ namespace Satellite.Client
 
             _looked = true;
             _looking = false;
+
+            yield return null;
+            if (Singleton<GameWorld>.Instance != world)
+            {
+                yield break;
+            }
+
+            _more = More(world);
+        }
+
+        // {"loc":..,"boxes":[{"id","tpl","p","key"?}],"zones":[{"id","p"}]}: every container this raid has and every
+        // place a quest can send you, as the map scanner writes them into places.json (the server keeps only the
+        // ones that aren't in it). Made once a raid, from the containers already found and one search for the places.
+        private static byte[] More(GameWorld world)
+        {
+            var to = new StringBuilder(32 * 1024);
+            to.Append("{\"loc\":");
+            World.Text(to, World.Location());
+            to.Append(",\"boxes\":[");
+            var count = 0;
+            foreach (var box in Boxes)
+            {
+                if (box == null || !box.isActiveAndEnabled)
+                {
+                    continue;
+                }
+
+                Comma(to, count++);
+                to.Append("{\"id\":");
+                World.Text(to, box.Id);
+                to.Append(",\"tpl\":");
+                World.Text(to, box.Template ?? "");
+                to.Append(",\"p\":");
+                At(to, box.transform.position);
+                if (!string.IsNullOrEmpty(box.KeyId))
+                {
+                    to.Append(",\"key\":");
+                    World.Text(to, box.KeyId);
+                }
+
+                to.Append('}');
+            }
+
+            // the middle of each trigger's area, as the scanner takes it
+            to.Append("],\"zones\":[");
+            count = 0;
+            foreach (var trigger in UnityEngine.Object.FindObjectsOfType<TriggerWithId>())
+            {
+                if (trigger == null || string.IsNullOrEmpty(trigger.Id))
+                {
+                    continue;
+                }
+
+                var area = trigger.GetComponent<Collider>();
+                Comma(to, count++);
+                to.Append("{\"id\":");
+                World.Text(to, trigger.Id);
+                to.Append(",\"p\":");
+                At(to, area != null ? area.bounds.center : trigger.transform.position);
+                to.Append('}');
+            }
+
+            to.Append("]}");
+            return Encoding.UTF8.GetBytes(to.ToString());
+        }
+
+        // [east, north, height]
+        private static void At(StringBuilder to, Vector3 at)
+        {
+            to.Append('[');
+            World.Number(to, at.x);
+            to.Append(',');
+            World.Number(to, at.z);
+            to.Append(',');
+            World.Number(to, at.y);
+            to.Append(']');
+        }
+
+        // sent once; again in a while, a few times at most, only when the server couldn't be reached (an answer, even a
+        // refusal from a server without the route, ends it). A new world throws it away.
+        private static void SendMore(Plugin plugin)
+        {
+            var bytes = _more;
+            _moreSending = true;
+            _moreNext = Time.unscaledTime + MoreAgain;
+            _moreTries++;
+            plugin.Post(MoreRoute, bytes, (ok, answer) =>
+            {
+                if ((ok || answer != null || _moreTries >= MoreTries) && ReferenceEquals(_more, bytes))
+                {
+                    _more = null;
+                }
+
+                _moreSending = false;
+            });
         }
 
         // ---- what lies about in this raid -------------------------------------------------------------------------
@@ -174,8 +307,62 @@ namespace Satellite.Client
         //  item; kp is 1 for a body a person playing killed (not a bot); profile is whose body it is (the corpse
         //  marker has it too); inside
         //  only lists containers (and bodies) with something in them; open lists the locks that aren't locked any more
-        private static void SendLoot(Plugin plugin, GameWorld world)
+        // Each frame's share of it run, timed (for the plugin's line in the log: the worst is one frame's) and kept out
+        // of the game's way: a failure says so once and rests until the next raid, as Tick does.
+        private static IEnumerator Sliced(IEnumerator work)
         {
+            while (true)
+            {
+                bool more;
+                Clock.Restart();
+                try
+                {
+                    more = work.MoveNext();
+                }
+                catch (Exception e)
+                {
+                    if (_broken != _world)
+                    {
+                        Plugin.Log.LogError($"Couldn't read the loot and places: {e}");
+                    }
+
+                    _broken = _world;
+                    _sending = false;
+                    _building = false;
+                    yield break;
+                }
+
+                var ms = Clock.Elapsed.TotalMilliseconds;
+                Spent += ms;
+                Worst = Math.Max(Worst, ms);
+                if (!more)
+                {
+                    break;
+                }
+
+                yield return work.Current;
+            }
+
+            _building = false;
+        }
+
+        // past this frame's share: on in the next frame (false: the raid is over, give up)
+        private static bool Full()
+        {
+            return Slice.Elapsed.TotalMilliseconds > SliceMs;
+        }
+
+        private static IEnumerator MakeLoot(Plugin plugin, GameWorld world)
+        {
+            Slice.Restart();
+            LootNow.Clear();
+            foreach (var loot in world.LootItems.GetValuesEnumerator())
+            {
+                LootNow.Add(loot);
+            }
+
+            AliveNow.Clear();
+            AliveNow.AddRange(world.AllAlivePlayersList);
             var to = Report;
             to.Length = 0;
             to.Append("{\"loc\":");
@@ -184,8 +371,19 @@ namespace Satellite.Client
             var count = 0;
             if (On("loose"))
             {
-                foreach (var loot in world.LootItems.GetValuesEnumerator())
+                foreach (var loot in LootNow)
                 {
+                    if (Full())
+                    {
+                        yield return null;
+                        if (Singleton<GameWorld>.Instance != world || _over)
+                        {
+                            yield break;
+                        }
+
+                        Slice.Restart();
+                    }
+
                     // not the bodies, nor the mounted guns (the game keeps both as loot)
                     if (loot == null || loot is Corpse || loot.Item == null || string.IsNullOrEmpty(loot.TemplateId))
                     {
@@ -229,12 +427,23 @@ namespace Satellite.Client
                 // the location's containers, and the crates of the airdrops
                 foreach (var box in Boxes)
                 {
-                    Inside(to, box, ref filled);
+                    if (Full())
+                    {
+                        yield return null;
+                        if (Singleton<GameWorld>.Instance != world || _over)
+                        {
+                            yield break;
+                        }
+
+                        Slice.Restart();
+                    }
+
+                    filled = Inside(to, box, filled);
                 }
 
                 foreach (var box in World.Crates())
                 {
-                    Inside(to, box, ref filled);
+                    filled = Inside(to, box, filled);
                 }
             }
 
@@ -242,9 +451,20 @@ namespace Satellite.Client
             // the parts of its guns, which come with the gun)
             if (On("contents"))
             {
-                foreach (var loot in world.LootItems.GetValuesEnumerator())
+                foreach (var loot in LootNow)
                 {
                     var body = loot as Corpse;
+                    if (body != null && Full())
+                    {
+                        yield return null;
+                        if (Singleton<GameWorld>.Instance != world || _over)
+                        {
+                            yield break;
+                        }
+
+                        Slice.Restart();
+                    }
+
                     var root = body != null ? body.Item as CompoundItem : null;
                     if (root == null || string.IsNullOrEmpty(body.ItemId))
                     {
@@ -290,7 +510,7 @@ namespace Satellite.Client
             var bodies = 0;
             if (On("contents"))
             {
-                foreach (var loot in world.LootItems.GetValuesEnumerator())
+                foreach (var loot in LootNow)
                 {
                     var body = loot as Corpse;
                     if (body == null || string.IsNullOrEmpty(body.ItemId))
@@ -354,8 +574,19 @@ namespace Satellite.Client
             var carrying = 0;
             if (On("carried"))
             {
-                foreach (var player in world.AllAlivePlayersList)
+                foreach (var player in AliveNow)
                 {
+                    if (Full())
+                    {
+                        yield return null;
+                        if (Singleton<GameWorld>.Instance != world || _over)
+                        {
+                            yield break;
+                        }
+
+                        Slice.Restart();
+                    }
+
                     CompoundItem worn = null;
                     try
                     {
@@ -376,7 +607,7 @@ namespace Satellite.Client
 
                     Carried.Clear();
                     CarriedSlot.Clear();
-                    Carry(worn, 0);
+                    Carry(worn, 0, true);
                     if (Carried.Count == 0)
                     {
                         continue;
@@ -410,12 +641,14 @@ namespace Satellite.Client
             }
 
             to.Append("}}");
+            LootNow.Clear();
+            AliveNow.Clear();
             // nothing changed since it was last sent (nearly always): nothing is made of it and nothing sent
             var size = Out.Take(to);
             var print = Out.Print();
             if (print == _lootPrint)
             {
-                return;
+                yield break;
             }
 
             _sending = true;
@@ -428,12 +661,12 @@ namespace Satellite.Client
         }
 
         // what's in one container, if anything: "box id":[[tpl,count],..]
-        private static void Inside(StringBuilder to, LootableContainer box, ref int filled)
+        private static int Inside(StringBuilder to, LootableContainer box, int filled)
         {
             var root = box != null && box.ItemOwner != null ? box.ItemOwner.RootItem as CompoundItem : null;
             if (root == null || root.Grids == null)
             {
-                return;
+                return filled;
             }
 
             var first = true;
@@ -465,6 +698,8 @@ namespace Satellite.Client
             {
                 to.Append(']');
             }
+
+            return filled;
         }
 
         private static readonly List<Item> Carried = new List<Item>();
@@ -472,8 +707,10 @@ namespace Satellite.Client
         private static readonly List<string> CarriedSlot = new List<string>();
 
         // What a body (or a bag on it) holds: whatever is worn in its slots, and what lies in its pockets, rig and bags,
-        // a few bags deep. Not the secure container, which can't be looted.
-        private static void Carry(CompoundItem holder, int depth)
+        // a few bags deep. Not the secure container, which can't be looted, except on a living bot (secure): what's in
+        // it is told too, each in the slot "SecuredContainer", so the page can say it's there and that it can't be looted
+        // (a bot that puts what it finds in there no longer seems to have lost it).
+        private static void Carry(CompoundItem holder, int depth, bool secure = false)
         {
             if (depth > 3 || Carried.Count > 200)
             {
@@ -485,8 +722,30 @@ namespace Satellite.Client
                 foreach (var slot in holder.Slots)
                 {
                     var worn = slot != null ? slot.ContainedItem : null;
-                    if (worn == null || slot.ID == "SecuredContainer")
+                    if (worn == null)
                     {
+                        continue;
+                    }
+
+                    if (slot.ID == "SecuredContainer")
+                    {
+                        if (secure && worn is CompoundItem kept && kept.Grids != null)
+                        {
+                            foreach (var grid in kept.Grids)
+                            {
+                                foreach (var item in grid.Items)
+                                {
+                                    if (Carried.Count > 200)
+                                    {
+                                        return;
+                                    }
+
+                                    Carried.Add(item);
+                                    CarriedSlot.Add("SecuredContainer");
+                                }
+                            }
+                        }
+
                         continue;
                     }
 
