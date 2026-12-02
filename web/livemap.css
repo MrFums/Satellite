@@ -1971,6 +1971,8 @@ html.hist #hpSide #squadPane { max-height: max(260px, calc(100vh - var(--hp-unde
 .setGroup { border-bottom: 1px solid var(--line); padding: 2px 0 4px; }
 .setGroup:last-child { border-bottom: 0; }
 .setGroup[hidden] { display: none; }
+.setGroup[data-k="cometActions"] .row[hidden] { display: none; }
+.setGroup[data-k="cometActions"] > .clearable { width: 100%; margin-block: 4px; }
 .setGroup > summary { cursor: pointer; padding: 6px 0 4px; color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
 .setGroup > summary:hover { color: var(--bright); }
 .hpSecBody .setGroup .row.range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 150px); gap: 8px; }

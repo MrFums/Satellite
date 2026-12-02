@@ -98,6 +98,10 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
   does); `"server": { "quietLogs": false }` in it brings them back.
 - F12 > Fums-Satellite: the key that opens the map, and how often it updates.
 
+With COMET's Essential replay data enabled on the AI host, the normal replay shows bots preparing, faking and crossing doorways, covering the entry team, holding fire for teammates, moving to cover and ending a search. Select a bot or watch its marker at the time of the action. A door role appears when it starts, and stays visible for the interval when the recording also contains its end.
+
+In the replay map's **Settings > COMET actions**, choose which actions appear above bot markers and in the followed bot's overlay. All actions are enabled by default except **Lowered sights while moving** and **Moved head in combat**. Changes apply immediately and are saved in your browser.
+
 ## COMET replay diagnostics
 
 In a recorded raid, choose **Debug > Bots** to open the **COMET event inspector** or **COMET raid reports**. The inspector starts with the followed bot if one is selected. Search by bot, feature, stage or reason, or choose **From playhead** to read from the current moment. Each event links back to the map.
