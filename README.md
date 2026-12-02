@@ -94,6 +94,9 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
 - Page settings are in the menu, saved in each viewer's browser.
 - `SPT_Runtime/user/mods/Satellite/config.jsonc`: the server owner can turn off any kind of marker or loot for every
   page. Made on first start. Updates don't overwrite it. Restart the server after a change.
+  Its `"history": { "markers": ... }` says what Raid history may show, kind by kind, apart from the live map: a kind
+  the live map keeps off can still be in the replay. A raid with such a kind in it opens on the History tab only
+  once it's over.
   The map's own `[Client Request]` lines are left out of the server window (other requests are logged as SPT always
   does); `"server": { "quietLogs": false }` in it brings them back.
 - F12 > Fums-Satellite: the key that opens the map, and how often it updates.

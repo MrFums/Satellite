@@ -9845,6 +9845,8 @@
   async function startReplay(about) {
     if (historyBusy) return false;
     if (replay && replay.about.id === about.id) return true;
+    // (one going on, recorded with what the live map keeps off: it opens once it's over)
+    if (about.untilOver) { hpFailed = about.id; hpShow(); return false; }
     historyBusy = true;
     hpFailed = '';
     hpShow();
@@ -11963,7 +11965,9 @@
     box.appendChild(wrap);
     if (!hp.id) hpList(wrap);
     else if (hpFailed === hp.id && !r) {
-      wrap.appendChild(mk('p', 'winNote', hpAbout(hp.id) ? T('That raid couldn\'t be loaded.') : T('There\'s no raid recorded at this address: it may have been deleted.')));
+      const held = hpAbout(hp.id)?.untilOver;
+      wrap.appendChild(mk('p', 'winNote', held ? T('This raid opens once it\'s over: its recording shows what the live map keeps hidden.')
+        : hpAbout(hp.id) ? T('That raid couldn\'t be loaded.') : T('There\'s no raid recorded at this address: it may have been deleted.')));
       wrap.appendChild(hpLink(mk('a', 'btn', '‹ ' + T('Recent raids')), '', 'list'));
     } else if (!r) wrap.appendChild(mk('p', 'winNote', T('Loading the raid…')));
     else {

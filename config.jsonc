@@ -4,6 +4,7 @@
   // What the web map may show, for everyone who opens the page. The game always reports these. The page starts
   // with enemy PMCs, scavs, guards and bosses turned off, and each viewer can turn them on for their own page.
   // false: the server never passes that kind on, so no page can show it. Restart the server after a change.
+  // (Raid history goes by its own: "history" "markers", below.)
   "markers": {
     "friendlyPlayers": true,
     "enemyPmcs": true,
@@ -80,7 +81,39 @@
     // (several times the size)
     "cometDebug": false,
     // the most COMET's decisions may take for one raid (MB): the rest of that raid's are left out
-    "cometMb": 100
+    "cometMb": 100,
+    // What a raid's replay may show, kind by kind, as "markers" above says for the live map. A kind the live map keeps
+    // off can still be recorded here: a raid with one in it opens on the History tab only once it's over, so nobody
+    // sees what the live map hides while the raid goes on. false: that kind isn't recorded.
+    "markers": {
+      "friendlyPlayers": true,
+      "enemyPmcs": true,
+      "scavs": true,
+      "snipers": true,
+      "guards": true,
+      "cultists": true,
+      "goons": true,
+      "bosses": true,
+      "raiders": true,
+      "rogues": true,
+      "smugglers": true,
+      "blackDivision": true,
+      "ruaf": true,
+      "ruafRemnant": true,
+      "untar": true,
+      "isb": true,
+      "isbWhiteTusks": true,
+      "bloodhounds": true,
+      "mercenaries": true,
+      "combine": true,
+      "civilians": true,
+      "infected": true,
+      "otherAi": true,
+      "corpses": true,
+      "extracts": true,
+      "transits": true,
+      "airdrops": true
+    }
   },
   // The SPT server itself. Restart the server after a change.
   "server": {

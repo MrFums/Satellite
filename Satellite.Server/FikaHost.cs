@@ -307,9 +307,8 @@ public partial class LiveMapRoute
             {
                 if (Compose(host, player) is { } full)
                 {
-                    player.LastFull = full;
+                    player.LastFull = Publish(player, full);
                     Interlocked.Exchange(ref player.LastFullAt, Now);
-                    Publish(player, full);
                 }
             }
             else if (kind == "fast")

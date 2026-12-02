@@ -384,6 +384,10 @@ public partial class LiveMapRoute
         return (record, keep);
     }
 
+    // A raid being recorded with what only the live map keeps off in it (config.jsonc's "history" "markers"): not
+    // played back until it's over, so nobody sees on its replay what the live map hides while it's still going on.
+    private bool UntilOver => LiveOnlyOff().Length > 0;
+
     // whether the game should report though nobody watches: it's in a raid, and raids are recorded
     private bool Recorded(Session session) => session.Raid && RecordOn();
 
@@ -1190,6 +1194,12 @@ public partial class LiveMapRoute
                         // what it takes on the disk, all its files together (not kept: it changes while it's recorded)
                         about["size"] = RaidBytes(id);
 
+                        // one that can't be played back until it's over (see UntilOver)
+                        if (going != null && UntilOver)
+                        {
+                            about["untilOver"] = true;
+                        }
+
                         // (and one recorded before its numbers were kept: counted in the background, listed next time)
                         if (going == null && !about.ContainsKey("st"))
                         {
@@ -1295,8 +1305,14 @@ public partial class LiveMapRoute
 
         if (File.Exists(plain))
         {
-            // still being recorded: as far as it's got
+            // still being recorded: as far as it's got (not while it holds what the live map keeps off: see UntilOver)
             var going = _recording.Values.FirstOrDefault(r => r.Id == id);
+            if (going != null && UntilOver)
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
+
             if (going != null)
             {
                 lock (going.Lock)

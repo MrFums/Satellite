@@ -958,6 +958,7 @@ fumsLang({
 "Delete this recording. Press twice.": "この記録を削除します。2回押してください。",
 "Loading the raid…": "レイドを読み込み中…",
 "That raid couldn't be loaded.": "そのレイドを読み込めませんでした。",
+"This raid opens once it's over: its recording shows what the live map keeps hidden.": "このレイドは終了後に開けます。その記録にはライブマップが隠しているものが含まれています。",
 "Pause (Space)": "一時停止（Space）",
 "Play (Space)": "再生（Space）",
 "{n} kills": "{n} キル",

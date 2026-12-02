@@ -970,6 +970,7 @@ fumsLang({
 "Delete this recording. Press twice.": "Supprimer cet enregistrement. Appuie deux fois.",
 "Loading the raid…": "Chargement du raid…",
 "That raid couldn't be loaded.": "Ce raid n'a pas pu être chargé.",
+"This raid opens once it's over: its recording shows what the live map keeps hidden.": "Ce raid s'ouvre une fois terminé : son enregistrement montre ce que la carte en direct cache.",
 "Pause (Space)": "Pause (Espace)",
 "Play (Space)": "Lecture (Espace)",
 "{n} kills": {"one": "{n} élimination", "other": "{n} éliminations"},

@@ -978,6 +978,7 @@ fumsLang({
 "Delete this recording. Press twice.": "Usuń to nagranie. Naciśnij dwa razy.",
 "Loading the raid…": "Wczytywanie rajdu…",
 "That raid couldn't be loaded.": "Nie udało się wczytać tego rajdu.",
+"This raid opens once it's over: its recording shows what the live map keeps hidden.": "Ten rajd otworzy się dopiero po jego zakończeniu: jego zapis pokazuje to, co mapa na żywo ukrywa.",
 "Pause (Space)": "Pauza (Spacja)",
 "Play (Space)": "Odtwarzaj (Spacja)",
 "{n} kills": {"one": "{n} zabójstwo", "few": "{n} zabójstwa", "many": "{n} zabójstw", "other": "{n} zabójstwa"},

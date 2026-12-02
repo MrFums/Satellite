@@ -978,6 +978,7 @@ fumsLang({
 "Delete this recording. Press twice.": "Удалить эту запись. Нажми дважды.",
 "Loading the raid…": "Загрузка рейда…",
 "That raid couldn't be loaded.": "Не удалось загрузить этот рейд.",
+"This raid opens once it's over: its recording shows what the live map keeps hidden.": "Этот рейд откроется после его окончания: в записи есть то, что живая карта скрывает.",
 "Pause (Space)": "Пауза (Пробел)",
 "Play (Space)": "Воспроизвести (Пробел)",
 "{n} kills": {"one": "{n} убийство", "few": "{n} убийства", "many": "{n} убийств", "other": "{n} убийства"},

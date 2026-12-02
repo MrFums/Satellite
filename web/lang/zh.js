@@ -958,6 +958,7 @@ fumsLang({
 "Delete this recording. Press twice.": "删除这条记录。按两次。",
 "Loading the raid…": "正在加载战局…",
 "That raid couldn't be loaded.": "无法加载该战局。",
+"This raid opens once it's over: its recording shows what the live map keeps hidden.": "该战局结束后才能打开：其录像包含实时地图隐藏的内容。",
 "Pause (Space)": "暂停（空格）",
 "Play (Space)": "播放（空格）",
 "{n} kills": "{n} 次击杀",
