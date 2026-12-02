@@ -80,6 +80,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         public volatile HashSet<long> Blocked = [];
         // the same of the kinds only the live map keeps off (Raid history records them: see LiveCut)
         public volatile HashSet<long> LiveBlocked = [];
+        // and of the kinds only Raid history keeps off (RecordCut)
+        public volatile HashSet<long> RecordBlocked = [];
         // what lies about in the raid, as the plugin last sent it, and how many times it has
         public volatile string? Things;
         public int ThingsSent;
@@ -582,7 +584,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string[] Off => _off ??= ReadOff(false);
 
 #if RECORDING
-    private string[]? _historyOff, _bothOff, _liveOnlyOff;
+    private string[]? _historyOff, _bothOff, _liveOnlyOff, _recordOnlyOff;
 
     // the kinds config.jsonc's "history" "markers" keeps out of the raids recorded (none when it hasn't any)
     private string[] HistoryOff => _historyOff ??= ReadOff(true);
@@ -610,6 +612,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
         return _liveOnlyOff;
     }
+    // what only Raid history keeps off: taken out of the recording (RecordCut), the live map still showing it
+    private string[] RecordOnlyOff() => RecordOn() ? _recordOnlyOff ??= HistoryOff.Where(k => !Off.Contains(k)).ToArray() : [];
 #else
     private string[] InnerOff() => Off;
 
@@ -1165,14 +1169,23 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     // A report on its way to the live pages, once it's been recorded: what only the live map keeps off taken out (the
     // kinds config.jsonc's "markers" turns off and its "history" "markers" doesn't), as Censor takes out what's off for
     // both. Their ids are kept from a full report, so the fast ones until the next full one lose them too.
-    private string LiveCut(Session session, string report)
+    private string LiveCut(Session session, string report) =>
+        Cut(report, LiveOnlyOff(), Off, session.LiveBlocked, blocked => session.LiveBlocked = blocked);
+
+#if RECORDING
+    // the same for its recording: what only Raid history keeps off ("history" "markers" false, "markers" true)
+    private string RecordCut(Session session, string report) =>
+        Cut(report, RecordOnlyOff(), HistoryOff, session.RecordBlocked, blocked => session.RecordBlocked = blocked);
+#endif
+
+    // a report without these kinds, its "off" saying what's off for where it goes (all: shown, known: the ids last cut)
+    private static string Cut(string report, string[] off, string[] all, HashSet<long> known, Action<HashSet<long>> keep)
     {
-        var off = LiveOnlyOff();
         if (off.Length == 0)
         {
-            if (session.LiveBlocked.Count > 0)
+            if (known.Count > 0)
             {
-                session.LiveBlocked = [];
+                keep([]);
             }
 
             return report;
@@ -1186,9 +1199,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         if (report.AsSpan(6).StartsWith("full\""))
         {
             var node = JsonNode.Parse(report)!.AsObject();
-            node["off"] = OffList(Off);
+            node["off"] = OffList(all);
             var blocked = DropKinds(node, off);
-            session.LiveBlocked = blocked;
+            keep(blocked);
             DropShots(node, blocked);
             if (off.Contains("Airdrop"))
             {
@@ -1209,7 +1222,6 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             return node.ToJsonString();
         }
 
-        var known = session.LiveBlocked;
         return known.Count > 0 && report.AsSpan(6).StartsWith("fast\"") ? DropRows(report, known) : report;
     }
 
@@ -1291,7 +1303,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string Publish(Session session, string report)
     {
 #if RECORDING
-        Record(session, report);
+        Record(session, RecordCut(session, report));
 #endif
         report = LiveCut(session, report);
         var message = Envelope(session, 0, report);
