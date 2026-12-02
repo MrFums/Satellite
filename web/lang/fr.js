@@ -1257,6 +1257,8 @@ fumsLang({
 "{name} (lower)": "{name} (bas)",
 "Ground floor": "Rez-de-chaussée",
 "Parking": "Parking",
+"Put the bar away": "Ranger la barre",
+"Bring the bar back": "Ramener la barre",
 "{name} {n}": "{name} {n}",
 "{n} floor": "Étage {n}",
 "{name} (upper)": "{name} (haut)",

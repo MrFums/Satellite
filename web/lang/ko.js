@@ -1245,6 +1245,8 @@ fumsLang({
 "{name} (lower)": "{name} (아래)",
 "Ground floor": "1층",
 "Parking": "주차장",
+"Put the bar away": "바 접기",
+"Bring the bar back": "바 다시 펼치기",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n}층",
 "{name} (upper)": "{name} (위)",

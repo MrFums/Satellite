@@ -1265,6 +1265,8 @@ fumsLang({
 "{name} (lower)": "{name} (нижний)",
 "Ground floor": "Первый этаж",
 "Parking": "Парковка",
+"Put the bar away": "Убрать панель",
+"Bring the bar back": "Вернуть панель",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n}-й этаж",
 "{name} (upper)": "{name} (верхний)",

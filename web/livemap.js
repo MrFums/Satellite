@@ -3671,7 +3671,8 @@
     spawnCard = null;
     return true;
   }
-  function openSpawnCard(what, sx, sy) {
+  // at: where on the map the spawn point or container is: the card keeps beside it as the map moves (see keepSpawnCard)
+  function openSpawnCard(what, sx, sy, at) {
     closeSpawnCard();
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
     const card = spawnCard = el('div', 'spawnCard');
@@ -3726,6 +3727,17 @@
     card.style.left = Math.min(left, Math.max(8, window.innerWidth - 8 - box.width)) + 'px';
     card.style.top = Math.max(8, Math.min(sy - 20, window.innerHeight - 8 - box.height)) + 'px';
     $('tip').hidden = true;
+    if (at) { card.at = at; card.from = toScreen(at[0], at[1]); card.moved = ''; }
+  }
+  // The card open moved with the map, so it stays beside what it's about; out of sight while that's off the screen
+  function keepSpawnCard() {
+    const card = spawnCard;
+    if (!card || !card.at) return;
+    const s = toScreen(card.at[0], card.at[1]);
+    const move = 'translate(' + Math.round(s[0] - card.from[0]) + 'px,' + Math.round(s[1] - card.from[1]) + 'px)';
+    if (move !== card.moved) { card.style.transform = move; card.moved = move; }
+    const gone = s[0] < 0 || s[1] < 0 || s[0] > vw || s[1] > vh;
+    if (gone !== !!card.gone) { card.gone = gone; card.style.visibility = gone ? 'hidden' : ''; }
   }
 
   // the name and worth of what's pointed at, by the pointer
@@ -8734,6 +8746,7 @@
       layTiles();
       refreshTiles();
       layersEl.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')' + (turn ? ' rotate(' + -turn + 'deg)' : '');
+      keepSpawnCard();
       // While it zooms, the pictures as drawn are only stretched (smooth, a little soft); a moment after it stops,
       // drawn again sharp at the size it settled on. (Drawn again at every step of a zoom, the browser stuttered.)
       // That moment is long enough for a zoom stopped and started again (a wheel turned in bursts) to go on as one;
@@ -8886,7 +8899,7 @@
         const far = Math.hypot(sx - t.x, sy - t.y);
         if (t.full && far <= t.r + 4 + slack && far < best) { best = far; near = t; }
       }
-      if (near) { openSpawnCard(near.full(), sx, sy); return; }
+      if (near) { openSpawnCard(near.full(), sx, sy, toMap(near.x, near.y)); return; }
       if (hadCard) return;
     }
     if (mark && mark.c === 'Main Player') setFollow(true);
@@ -11781,6 +11794,28 @@
       hpSideShow();
     };
     $('hpTop').appendChild(hpMenu);
+    // On a phone the raid's head over the map takes a lot of it: ▴ at the end of the map's tools puts it away, up off the
+    // screen, leaving a tab at the top with the raid's name; pressed, the head comes back down (body.hpFolded)
+    const hpFold = mk('button', '', '▴');
+    hpFold.id = 'hpFold';
+    hpFold.type = 'button';
+    hpFold.title = T('Put the bar away');
+    const hpPull = mk('button', '', '');
+    hpPull.id = 'hpPull';
+    hpPull.type = 'button';
+    hpPull.title = T('Bring the bar back');
+    document.body.appendChild(hpPull);
+    const hpFolded = on => {
+      document.body.classList.toggle('hpFolded', on);
+      if (prefs.hpFolded !== on) { prefs.hpFolded = on; save(); }
+      hpPull.textContent = '▾ ' + ($('hpTitle').textContent || T('Menu'));
+      // (what's over the map moves up into the room, or down out of the way, once the head has slid)
+      setTimeout(() => hpMeasure(), 300);
+    };
+    hpFold.onclick = () => hpFolded(true);
+    hpPull.onclick = () => hpFolded(false);
+    $('hpMapBar').appendChild(hpFold);
+    document.body.classList.toggle('hpFolded', !!prefs.hpFolded);
     document.documentElement.classList.add('oneBar');
     $('sideHead').querySelector('b').textContent = T('Legend');
     hpLink($('histRaids'), '', 'list');
@@ -11792,7 +11827,9 @@
     // what's laid over the map keeps clear of the head and the map's bar over it (--hp-under), and the kill feed of the
     // timeline under it (--bar-over), however tall either is: measured whenever one changes size
     const measureHp = () => {
-      const st = document.body.style, head = hpPage.hidden ? 0 : hpPage.getBoundingClientRect().bottom;
+      // (the head put away on a phone: only the tab it leaves at the top, see hpFold)
+      const folded = phone.matches && document.body.classList.contains('hpFolded') && document.body.classList.contains('hpMap');
+      const st = document.body.style, head = hpPage.hidden ? 0 : folded ? $('hpPull').getBoundingClientRect().bottom : Math.max(0, hpPage.getBoundingClientRect().bottom);
       const bar = $('replayBar'), over = bar.hidden ? 0 : window.innerHeight - bar.getBoundingClientRect().top;
       st.setProperty('--hp-under', Math.round(head) + 'px');
       st.setProperty('--bar-over', Math.round(over) + 'px');
@@ -11802,6 +11839,29 @@
     if (window.ResizeObserver) { const watchSize = new ResizeObserver(measureHp); watchSize.observe(hpPage); watchSize.observe($('hpMapBar')); watchSize.observe($('replayBar')); }
     window.addEventListener('resize', measureHp);
     hpMeasure = measureHp;
+    // On a phone a table is a list of cards, one a row, each line named by its column (table.board.cards in
+    // livemap.css), so nothing has to be scrolled sideways: each cell keeps the name of its column for that
+    let cardsDue = false;
+    const nameCells = () => {
+      cardsDue = false;
+      for (const table of $('hpBody').querySelectorAll('table.board')) {
+        const head = table.tHead && table.tHead.rows[0];
+        if (!head) continue;
+        const names = [...head.cells].map(c => c.textContent.replace(/[▴▾▲▼]/g, '').trim());
+        for (const body of table.tBodies) {
+          for (const row of body.rows) {
+            let i = 0;
+            for (const cell of row.cells) {
+              const name = cell.colSpan > 1 ? '' : names[i] || '';
+              if (cell.dataset.l !== name) cell.dataset.l = name;
+              i += cell.colSpan || 1;
+            }
+          }
+        }
+        table.classList.add('cards');
+      }
+    };
+    new MutationObserver(() => { if (!cardsDue) { cardsDue = true; requestAnimationFrame(nameCells); } }).observe($('hpBody'), { childList: true, subtree: true });
     // Behaviour: a sort picked out goes back to all of them on a press anywhere but the sorts and the bars
     document.addEventListener('pointerdown', e => {
       if (hp.tab !== 'behaviour' || !rvBehFocus || !(e.target instanceof Element) || e.target.closest('.behShare, .behPlot')) return;
@@ -11850,6 +11910,7 @@
     if (hp.id && a) {
       // which raid (the map, big) and how it went: the outcome as a tag, then when, how long and whose
       $('hpTitle').textContent = placeName(a.loc);
+      if ($('hpPull')) $('hpPull').textContent = '▾ ' + placeName(a.loc);
       const sub = $('hpSub'), out = outcomeOf(a);
       sub.textContent = '';
       const tag = mk('span', 'outTag ' + out.cls, out.text);

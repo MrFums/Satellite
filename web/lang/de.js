@@ -1257,6 +1257,8 @@ fumsLang({
 "{name} (lower)": "{name} (unten)",
 "Ground floor": "Erdgeschoss",
 "Parking": "Parkdeck",
+"Put the bar away": "Leiste wegklappen",
+"Bring the bar back": "Leiste zurückholen",
 "{name} {n}": "{name} {n}",
 "{n} floor": "Etage {n}",
 "{name} (upper)": "{name} (oben)",

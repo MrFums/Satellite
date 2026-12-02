@@ -4,6 +4,9 @@
 
 - On a phone, History is the last of the buttons down the map's right edge, and takes you to the raid history.
 - On a phone, the buttons down the map's right edge say what they are under their icons: Map, Whole map, Buildings, Full screen, History.
+- Raid history on a phone: every table is a list of cards, one a row, each line named by its column, so nothing is scrolled sideways. A raid's card has the map and how it went on top, then whose, when, how long, the kills and View and Map.
+- Raid history's map on a phone: ▴ at the end of the map's tools puts the raid's head away, up off the screen, so the map has the room. A tab with the raid's name stays at the top; pressed, the head comes back down.
+- A loot spawn's or container's card stays beside it as the map is dragged or zoomed, and is out of sight while that's off the screen. It stayed where it opened on the screen.
 - The markers keep to the map while it's dragged or zoomed in Performance mode: between drawings they move and size with it, where they slid about.
 - Interchange's mall: the floor at the car park is Parking, the shop floors over it 1st floor and 2nd floor; the levels under it (Interchange backport) are Underground.
 - A loot spawn or a container pressed: everything it can spawn or hold, in a card that stays open, in columns side by side. Press Item, Chance or Flea at the top of a column to sort by it; press again for the other way. Escape or a press anywhere else shuts it.

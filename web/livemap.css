@@ -2164,9 +2164,31 @@ html.hist body.hpMap #squadPane { margin-top: 58px; }
   #replaySpeeds button { min-width: 30px; padding: 0 4px; }
   #replayModes { margin: 0 2px; padding-left: 4px; gap: 2px; }
   #replayModes button { padding: 0 5px; font-size: 11px; }
-  /* the raids on a phone: Type, Kills and Action left out (a raid is pressed to open it) */
-  table.board.raids th:nth-child(2), table.board.raids td:nth-child(2), table.board.raids th:nth-child(7), table.board.raids td:nth-child(7),
-  table.board.raids th:nth-child(8), table.board.raids td:nth-child(8) { display: none; }
+  /* every table a list of cards, nothing scrolled sideways: a row each, its first cell on top, then each cell on a line
+     of its own with its column's name on the left (see nameCells in livemap.js) */
+  #hp table.board.cards, #hp table.board.cards tbody { display: block; }
+  #hp table.board.cards thead { display: none; }
+  #hp table.board.cards tr { display: block; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+  #hp table.board.cards td:empty { display: none; }
+  #hp table.board.cards td { display: flow-root; padding: 2px 4px; border: 0; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+  #hp table.board.cards td::before { content: attr(data-l); float: left; margin-right: 12px; color: var(--dim); font-size: 11px; text-align: left; }
+  #hp table.board.cards td:first-child, #hp table.board.cards td[data-l=""] { text-align: left; }
+  #hp table.board.cards td:first-child::before, #hp table.board.cards td[data-l=""]::before { content: none; }
+  /* the raids: the map and how it went on top, then whose and which side, when and how long, the kills and the way in */
+  #hp table.board.raids.cards tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "map out" "who type" "date time" "kills acts";
+    align-items: center; gap: 3px 12px; padding: 10px 4px; }
+  #hp table.board.raids.cards td { padding: 0; text-align: left; background: transparent; }
+  #hp table.board.raids.cards tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.022); }
+  #hp table.board.raids.cards td::before { content: none; }
+  #hp table.board.raids.cards td:nth-child(1) { grid-area: who; color: var(--text); white-space: normal; }
+  #hp table.board.raids.cards td:nth-child(2) { grid-area: type; text-align: right; color: var(--dim); }
+  #hp table.board.raids.cards td:nth-child(3) { grid-area: map; color: var(--bright); font-size: 14px; font-weight: 600; }
+  #hp table.board.raids.cards td:nth-child(4) { grid-area: out; text-align: right; }
+  #hp table.board.raids.cards td:nth-child(5) { grid-area: time; text-align: right; }
+  #hp table.board.raids.cards td:nth-child(6) { grid-area: date; color: var(--dim); }
+  #hp table.board.raids.cards td:nth-child(7) { grid-area: kills; }
+  #hp table.board.raids.cards td:nth-child(8) { grid-area: acts; text-align: right; }
+  #hp table.board.raids.cards td:nth-child(5)::before, #hp table.board.raids.cards td:nth-child(7)::before { content: attr(data-l); float: none; margin-right: 6px; }
   #hpPanels, #hpLegendBtn { display: inline-flex !important; }
   /* the Raid list and the map's key, over the map from Legend */
   html.hist body.hpMap.hpLegend #side { display: flex !important; top: auto; left: 4px; right: 4px; bottom: 4px; width: auto; max-height: 58vh; z-index: 5; }
@@ -2274,7 +2296,19 @@ html.oneBar #hp a.btn.close { padding: 0 10px; }
   html.oneBar #hpTop #langBox { margin-left: auto; }
   html.oneBar body.hpMap #hpMapBar { position: static; justify-content: flex-start; pointer-events: auto; padding-bottom: 8px; }
   html.oneBar body.hpMap #hpMapBar > * { box-shadow: none; }
+  /* the head put away (▴, see hpFold): slid up off the screen, a tab with the raid's name left at the top to pull it
+     back down */
+  html.hist body.hpMap #hpFold { display: inline-flex; margin-left: auto; font-size: 15px; }
+  html.hist body.hpMap #hp { transition: transform 0.25s ease; }
+  html.hist body.hpMap.hpFolded #hp { transform: translateY(calc(-100% - 16px)); }
+  html.hist body.hpMap.hpFolded #hpPull { display: flex; }
+  #hpPull { position: fixed; z-index: 6; top: 0; left: 50%; transform: translateX(-50%); align-items: center; max-width: 70vw; height: auto;
+    padding: calc(env(safe-area-inset-top) + 7px) 16px 7px; border: 1px solid var(--line-strong); border-top: 0; border-radius: 0 0 14px 14px;
+    background: var(--panel); color: var(--bright); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
 }
+#hpFold, #hpPull { display: none; }
+@media (prefers-reduced-motion: reduce) { html.hist body.hpMap #hp { transition: none; } }
 html.oneBar #hpHead.noRaid #hpBack, html.oneBar #hpHead.noRaid #hpTitleBox, html.oneBar #hpHead.noRaid #hpTabs, html.oneBar #hpHead.noRaid #hpExport,
 html.oneBar #hpHead.noRaid #hpDelete, html.oneBar #hpHead.noRaid #hpMapBar { display: none !important; }
 /* the history map's corner readout (scale, where the pointer and the player are, the credit) sits under the Raid list

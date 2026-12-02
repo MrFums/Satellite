@@ -1245,6 +1245,8 @@ fumsLang({
 "{name} (lower)": "{name}（下层）",
 "Ground floor": "1 层",
 "Parking": "停车场",
+"Put the bar away": "收起栏",
+"Bring the bar back": "展开栏",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n} 层",
 "{name} (upper)": "{name}（上层）",
