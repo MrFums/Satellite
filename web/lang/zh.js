@@ -1244,6 +1244,7 @@ fumsLang({
 "Deck {n}": "第 {n} 层甲板",
 "{name} (lower)": "{name}（下层）",
 "Ground floor": "1 层",
+"Parking": "停车场",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n} 层",
 "{name} (upper)": "{name}（上层）",
@@ -1649,5 +1650,10 @@ fumsLang({
 "COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET 只在人机交战时做决定：到此刻为止它没有为这个人机做任何决定。",
 "Its first decision, at {t}": "它的第一个决定，在 {t}",
 "Flagged by PBT: point at it for why": "被 PBT 标记：指向它可查看原因",
-"A brief action, as it happens: a peek, a jump, a feint": "当下的短暂动作：探头、跳跃、佯攻"
+"A brief action, as it happens: a peek, a jump, a feint": "当下的短暂动作：探头、跳跃、佯攻",
+"Chance": "几率",
+"Flea": "跳蚤市场",
+"Press to sort": "点击排序",
+"{n} things": "{n} 件",
+"…and {n} less likely things ({p} together)": "…另有{n}件可能性更低的物品（合计{p}）"
 });

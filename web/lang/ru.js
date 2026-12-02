@@ -1264,6 +1264,7 @@ fumsLang({
 "Deck {n}": "Палуба {n}",
 "{name} (lower)": "{name} (нижний)",
 "Ground floor": "Первый этаж",
+"Parking": "Парковка",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n}-й этаж",
 "{name} (upper)": "{name} (верхний)",
@@ -1669,5 +1670,15 @@ fumsLang({
 "COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET принимает решения, только когда бот в бою: к этому моменту решений для него нет.",
 "Its first decision, at {t}": "Его первое решение, в {t}",
 "Flagged by PBT: point at it for why": "Отмечен PBT: наведите, чтобы узнать почему",
-"A brief action, as it happens: a peek, a jump, a feint": "Короткое действие в момент, когда оно происходит: выглядывание, прыжок, финт"
+"A brief action, as it happens: a peek, a jump, a feint": "Короткое действие в момент, когда оно происходит: выглядывание, прыжок, финт",
+"Chance": "Шанс",
+"Flea": "Барахолка",
+"Press to sort": "Нажмите для сортировки",
+"{n} things": "{n} предм.",
+"…and {n} less likely things ({p} together)": {
+"one": "…и ещё {n} менее вероятная вещь (вместе {p})",
+"few": "…и ещё {n} менее вероятные вещи (вместе {p})",
+"many": "…и ещё {n} менее вероятных вещей (вместе {p})",
+"other": "…и ещё {n} менее вероятной вещи (вместе {p})"
+}
 });

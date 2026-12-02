@@ -1256,6 +1256,7 @@ fumsLang({
 "Deck {n}": "Pont {n}",
 "{name} (lower)": "{name} (bas)",
 "Ground floor": "Rez-de-chaussée",
+"Parking": "Parking",
 "{name} {n}": "{name} {n}",
 "{n} floor": "Étage {n}",
 "{name} (upper)": "{name} (haut)",
@@ -1661,5 +1662,13 @@ fumsLang({
 "COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET ne décide qu'une fois qu'un bot combat : il n'a pris aucune décision pour celui-ci à ce moment.",
 "Its first decision, at {t}": "Sa première décision, à {t}",
 "Flagged by PBT: point at it for why": "Signalé par PBT : pointez-le pour savoir pourquoi",
-"A brief action, as it happens: a peek, a jump, a feint": "Une action brève, au moment où elle a lieu : un coup d'œil, un saut, une feinte"
+"A brief action, as it happens: a peek, a jump, a feint": "Une action brève, au moment où elle a lieu : un coup d'œil, un saut, une feinte",
+"Chance": "Chance",
+"Flea": "Marché aux puces",
+"Press to sort": "Appuyer pour trier",
+"{n} things": "{n} objets",
+"…and {n} less likely things ({p} together)": {
+"one": "…et {n} objet moins probable ({p} en tout)",
+"other": "…et {n} objets moins probables ({p} en tout)"
+}
 });

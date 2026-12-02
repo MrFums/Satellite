@@ -1244,6 +1244,7 @@ fumsLang({
 "Deck {n}": "갑판 {n}",
 "{name} (lower)": "{name} (아래)",
 "Ground floor": "1층",
+"Parking": "주차장",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n}층",
 "{name} (upper)": "{name} (위)",
@@ -1649,5 +1650,10 @@ fumsLang({
 "COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET은 봇이 전투에 들어가야 판단합니다: 이 시점까지 이 봇에 대한 판단은 없습니다.",
 "Its first decision, at {t}": "첫 판단: {t}",
 "Flagged by PBT: point at it for why": "PBT가 표시한 봇: 가리키면 이유가 보입니다",
-"A brief action, as it happens: a peek, a jump, a feint": "그 순간의 짧은 행동: 엿보기, 점프, 페인트"
+"A brief action, as it happens: a peek, a jump, a feint": "그 순간의 짧은 행동: 엿보기, 점프, 페인트",
+"Chance": "확률",
+"Flea": "플리마켓",
+"Press to sort": "눌러서 정렬",
+"{n} things": "{n}개",
+"…and {n} less likely things ({p} together)": "…가능성이 낮은 것 {n}개 더 (합쳐서 {p})"
 });

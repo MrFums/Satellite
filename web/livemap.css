@@ -2505,3 +2505,36 @@ table.whyOptions tr.no td { color: var(--dim); }
 .cometDebugRow summary { cursor: pointer; overflow-wrap: anywhere; }
 .cometDebugRow .whyLine { overflow-wrap: anywhere; }
 .cometFields { margin: 4px 0 4px 7px; padding-left: 5px; border-left: 1px solid var(--line); }
+
+/* a spawn point's or a container's whole list, kept open when it's pressed: columns side by side, sorted by pressing
+   a heading */
+.spawnCard {
+  position: fixed;
+  z-index: 8;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+.spawnCard .tipHead strong { flex: 1 1 auto; }
+.spawnCard .scClose { flex: none; margin-left: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-small); background: none; color: var(--dim); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.spawnCard .scClose:hover { color: var(--bright); background: rgba(255, 255, 255, 0.08); }
+.scCols { display: flex; align-items: flex-start; gap: 0; overflow: auto; padding: 2px 0 4px; }
+.scTable { border-collapse: collapse; flex: none; }
+.scTable + .scTable { border-left: 1px solid var(--line); }
+.scTable th { padding: 4px 8px 3px; color: var(--accent); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; white-space: nowrap; cursor: pointer; user-select: none; }
+.scTable th:hover { color: var(--bright); }
+.scTable td { padding: 1.5px 8px; white-space: nowrap; }
+.scTable tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.03); }
+.scTable .name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.scTable .num { text-align: right; font-variant-numeric: tabular-nums; }
+.scTable .chance { color: var(--dim); }
+.spawnCard > .tipNote { border-top: 1px solid var(--line); }

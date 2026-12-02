@@ -1,51 +1,109 @@
 using System.Text.Json.Nodes;
+using SPTarkov.Server.Core.Models.Common;
+using SPTarkov.Server.Core.Models.Eft.Common;
+using SPTarkov.Server.Core.Models.Spt.Config;
 
 namespace Satellite.Server;
 
 // Where loot can spawn on a location and what, from the server's own loot tables (the ones it rolls each raid from,
-// with whatever a loot mod changed in them at start-up), so the page can show them without a raid.
+// with whatever a loot mod changed in them at start-up), so the page can show them without a raid. Worked out as
+// SPT's LocationLootGenerator rolls a raid: its draws, its container groups, its blacklist, its events.
 //
 //   /satellite/api/spawns?loc=<map>
-//   {"loc", "loose":[[east,north,height,chance,[[tpl,share],..]],..],     each loose loot spawn point: how likely it is
+//   {"loc", "loose":[[east,north,height,chance,[[tpl,share],..],[n,share]?],..],
+//                                                                          each loose loot spawn point: how likely it is
 //                                                                          to spawn anything, and of what it spawns, how
-//                                                                          likely each item is (shares add up to 1)
+//                                                                          likely each item is (shares add up to 1); the
+//                                                                          likeliest 40 and every rare one, and when that
+//                                                                          leaves some out, how many and their shares
+//                                                                          together
 //    "boxes":{containerTpl:[[tpl,chance],..]},                             each kind of container: how likely each item
-//                                                                          is to be in one (at least one of it)
+//                                                                          is to be in one (at least one of it), all of
+//                                                                          them
 //    "boxChance":{containerId:chance},                                     how likely each container is to be there
+//    "boxForced":{containerId:[tpl,..]},                                   what's always put in a container when it's
+//                                                                          there (quest items)
 //    "names":{tpl:{..}}}                                                   as for api/places
 public partial class LiveMapRoute
 {
-    // what a loose spawn point lists, at most, and a container kind
+    // what a loose spawn point lists, at most (and every rare one past that)
     private const int MostAtPoint = 40;
-    private const int MostInBox = 60;
     // worth (roubles) that makes an item rare enough to list at a point however unlikely it is there
     private const double RareWorth = 40000;
+    // the raids rolled to work out the chances of the containers in no group (see BoxChances)
+    private const int UngroupedRuns = 4000;
 
     private readonly Lock _spawnsLock = new();
     // made once for each location, and kept packed too: it runs to megabytes
     private readonly Dictionary<string, (Answer Answer, int Flea)> _spawns = new(StringComparer.Ordinal);
 
-    // the items of the game's events that aren't on now, as SPT's own loot leaves them out (SeasonalEventService); none
-    // when it can't be asked
-    private HashSet<string> InactiveEventItems()
+    // What SPT's seasonal events do to loot now (SeasonalEventService). OffItems: the items of the events that aren't
+    // on, which SPT's loot leaves out, but only while no event at all is on (then it leaves none out). Christmas:
+    // whether it's on (while it isn't, its containers and spawn points are left out). When the service can't be asked:
+    // nothing left out.
+    private sealed record Season(HashSet<string> OffItems, bool Christmas);
+
+    private Season SeasonNow()
     {
+        var off = new HashSet<string>(StringComparer.Ordinal);
+        var christmas = true;
         try
         {
             // found by its name: SPT's own service, wherever a version keeps it
             var type = typeof(SPTarkov.Server.Core.Services.Locales.LocaleService).Assembly.GetTypes()
                 .FirstOrDefault(t => t.Name == "SeasonalEventService");
             var seasonal = type != null ? services.GetService(type) : null;
-            if (seasonal?.GetType().GetMethod("GetInactiveSeasonalEventItems", Type.EmptyTypes)?.Invoke(seasonal, null) is System.Collections.IEnumerable items)
+            if (seasonal != null)
             {
-                return new HashSet<string>(items.Cast<object>().Select(t => t.ToString() ?? ""), StringComparer.Ordinal);
+                bool? Ask(string name) => seasonal.GetType().GetMethod(name, Type.EmptyTypes)?.Invoke(seasonal, null) as bool?;
+                christmas = Ask("ChristmasEventEnabled") ?? true;
+                if (Ask("SeasonalEventEnabled") != true
+                    && seasonal.GetType().GetMethod("GetInactiveSeasonalEventItems", Type.EmptyTypes)?.Invoke(seasonal, null) is System.Collections.IEnumerable items)
+                {
+                    off.UnionWith(items.Cast<object>().Select(t => t.ToString() ?? ""));
+                }
             }
         }
         catch (Exception ex)
         {
-            logger.Warning($"[Satellite] Couldn't tell which event items are out of season; they're shown with the rest: {ex.Message}");
+            logger.Warning($"[Satellite] Couldn't tell which events are on; loot of every event is shown: {ex.Message}");
         }
 
-        return new HashSet<string>(StringComparer.Ordinal);
+        return new Season(off, christmas);
+    }
+
+    // SPT's own blacklist of loot (configs/item.json "lootableItemBlacklist", with what mods added to it): never spawned
+    // in a raid. (Its "blacklist" isn't asked: SPT's map loot doesn't, and those do spawn.) Nothing when it can't be
+    // asked.
+    private Func<MongoId, bool> LootBlacklist()
+    {
+        try
+        {
+            if (services.GetService(typeof(SPTarkov.Server.Core.Services.Items.ItemFilterService)) is SPTarkov.Server.Core.Services.Items.ItemFilterService filter)
+            {
+                return filter.IsLootableItemBlacklisted;
+            }
+
+            logger.Warning("[Satellite] SPT's loot blacklist wasn't found; blacklisted items are shown with the rest");
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"[Satellite] Couldn't read the loot blacklist; blacklisted items are shown with the rest: {ex.Message}");
+        }
+
+        return _ => false;
+    }
+
+    private T? Service<T>() where T : class
+    {
+        try
+        {
+            return services.GetService(typeof(T)) as T;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private Answer SpawnsFor(string location)
@@ -97,6 +155,12 @@ public partial class LiveMapRoute
             return new JsonObject { ["loc"] = location, ["none"] = true }.ToJsonString();
         }
 
+        var config = Service<LocationConfig>();
+        var season = SeasonNow();
+        var blacklisted = LootBlacklist();
+        // an item SPT won't spawn: blacklisted, or an event's that isn't on
+        bool Gone(MongoId tpl) => blacklisted(tpl) || season.OffItems.Contains(tpl.ToString());
+
         var named = new HashSet<string>(StringComparer.Ordinal);
         var loose = new JsonArray();
         // an item searched for even when it's unlikely at a point: a key, a valuable, an intel item, or worth a lot
@@ -113,19 +177,23 @@ public partial class LiveMapRoute
 
             return yes;
         }
-        // the items of the game's events that aren't on now (Halloween's pumpkins in November): SPT takes them out of a
-        // point before it spawns anything there, and a point left with nothing spawns nothing
-        var offSeason = InactiveEventItems();
+
         var looseLoot = found.LooseLoot?.Value;
         // each point drawn as it is, its number (a weight, 1: always), whether it's forced, its id and its place, to work
         // its chance out after (the server goes by both: see below)
         var drawn = new List<(JsonArray Entry, double Weight, bool Forced, string Id, string Place)>();
         if (looseLoot != null)
         {
-            // forced: the map's forced points, and the points marked to spawn always (the server takes both out of the draw)
-            var points = (looseLoot.Spawnpoints ?? []).Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 0d,
-                    Forced: s.Template?.IsAlwaysSpawn == true, s.LocationId))
-                .Concat((looseLoot.SpawnpointsForced ?? []).Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 1d, Forced: true, s.LocationId)));
+            // the points this location's entry in configs/location.json "looseLootBlacklist" takes out of the draw
+            var leftOut = MapEntry(config?.LooseLootBlacklist, id) ?? [];
+            // forced: the map's forced points, and the points marked to spawn always (the server takes both out of the
+            // draw). Christmas's points only while it's on.
+            bool Christmassy(Spawnpoint s) => !season.Christmas && s.Template?.Id?.StartsWith("christmas", StringComparison.OrdinalIgnoreCase) == true;
+            var points = (looseLoot.Spawnpoints ?? []).Where(s => !Christmassy(s))
+                .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 0d, Forced: s.Template?.IsAlwaysSpawn == true, s.LocationId))
+                .Where(s => s.Forced || !leftOut.Contains(s.Template?.Id ?? ""))
+                .Concat((looseLoot.SpawnpointsForced ?? []).Where(s => !Christmassy(s))
+                    .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 1d, Forced: true, s.LocationId)));
             foreach (var (template, distribution, chance, isForced, place) in points)
             {
                 if (template?.Position == null || template.Items == null)
@@ -133,59 +201,59 @@ public partial class LiveMapRoute
                     continue;
                 }
 
-                // each item the point can spawn is one of its template's items, by its id; the distribution weighs them
-                var tplOf = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var item in template.Items)
+                var shares = new Dictionary<string, double>(StringComparer.Ordinal);
+                if (isForced)
                 {
-                    // (the distribution names each item by its "composedKey"; older tables by its id)
-                    tplOf[item.Id.ToString()] = item.Template.ToString();
-                    if (!string.IsNullOrEmpty(item.ComposedKey))
+                    // a forced point puts its first item down, whatever its distribution says (GetForcedDynamicLoot);
+                    // nothing when that's an event's item out of season
+                    var first = template.Items.FirstOrDefault();
+                    if (first != null && !season.OffItems.Contains(first.Template.ToString()))
                     {
-                        tplOf[item.ComposedKey] = item.Template.ToString();
+                        shares[first.Template.ToString()] = 1;
+                    }
+                }
+                else
+                {
+                    // each item the point can spawn is one of its template's items, by its "composedKey" (older tables
+                    // by its id); the distribution weighs them. The ones SPT won't spawn are left out first, and the
+                    // rest weighed among themselves.
+                    var tplOf = new Dictionary<string, MongoId>(StringComparer.Ordinal);
+                    foreach (var item in template.Items)
+                    {
+                        if (Gone(item.Template))
+                        {
+                            continue;
+                        }
+
+                        tplOf[item.Id.ToString()] = item.Template;
+                        if (!string.IsNullOrEmpty(item.ComposedKey))
+                        {
+                            tplOf[item.ComposedKey] = item.Template;
+                        }
+                    }
+
+                    var weights = (distribution ?? []).Select(d => (Key: d.ComposedKey?.Key ?? "", Weight: Convert.ToDouble(d.RelativeProbability)))
+                        .Where(d => d.Weight > 0 && tplOf.ContainsKey(d.Key)).ToList();
+                    var total = weights.Sum(d => d.Weight);
+                    foreach (var (key, weight) in weights)
+                    {
+                        var tpl = tplOf[key].ToString();
+                        shares[tpl] = shares.GetValueOrDefault(tpl) + weight / total;
                     }
                 }
 
-                var shares = new Dictionary<string, double>(StringComparer.Ordinal);
-                var weights = (distribution ?? []).Select(d => (Key: d.ComposedKey?.Key ?? "", Weight: Convert.ToDouble(d.RelativeProbability)))
-                    .Where(d => d.Weight > 0 && tplOf.ContainsKey(d.Key)).ToList();
-                var total = weights.Sum(d => d.Weight);
-                foreach (var (key, weight) in weights)
-                {
-                    var tpl = tplOf[key];
-                    shares[tpl] = shares.GetValueOrDefault(tpl) + weight / total;
-                }
-
-                // a point with no distribution (one that always spawns its one thing): its root item
                 if (shares.Count == 0)
                 {
-                    var root = template.Items.FirstOrDefault(i => i.ParentId == null || i.ParentId.ToString() == "");
-                    if (root == null)
-                    {
-                        continue;
-                    }
-
-                    shares[root.Template.ToString()] = 1;
-                }
-
-                // an event's items out of season: gone from the point, the rest weighed among themselves
-                if (offSeason.Count > 0 && shares.Keys.Any(offSeason.Contains))
-                {
-                    var inSeason = shares.Where(s => !offSeason.Contains(s.Key)).ToList();
-                    var sum = inSeason.Sum(s => s.Value);
-                    if (sum <= 0)
-                    {
-                        // nothing left to spawn here: still drawn by the server, so it's counted below, but not shown
-                        drawn.Add((new JsonArray(0, 0, 0, 0.0, new JsonArray()), Math.Max(0, chance), isForced, template.Id ?? "", place ?? template.Id ?? ""));
-                        continue;
-                    }
-
-                    shares = inSeason.ToDictionary(s => s.Key, s => s.Value / sum, StringComparer.Ordinal);
+                    // nothing it can spawn: still drawn by the server, so it's counted below, but not shown
+                    drawn.Add((new JsonArray(0, 0, 0, 0.0, new JsonArray()), Math.Max(0, chance), isForced, template.Id ?? "", place ?? template.Id ?? ""));
+                    continue;
                 }
 
                 var list = new JsonArray();
                 // the likeliest, and every rare one however unlikely (so a search finds a key where it can be)
                 var ranked = shares.OrderByDescending(s => s.Value).ToList();
-                foreach (var (tpl, share) in ranked.Take(MostAtPoint).Concat(ranked.Skip(MostAtPoint).Where(s => Rare(s.Key))))
+                var listed = ranked.Take(MostAtPoint).Concat(ranked.Skip(MostAtPoint).Where(s => Rare(s.Key))).ToList();
+                foreach (var (tpl, share) in listed)
                 {
                     named.Add(tpl);
                     list.Add(new JsonArray(tpl, Math.Round(share, 4)));
@@ -194,6 +262,12 @@ public partial class LiveMapRoute
                 var at = template.Position.Value;
                 var entry = new JsonArray(Math.Round(Convert.ToDouble(at.X), 2), Math.Round(Convert.ToDouble(at.Z), 2),
                     Math.Round(Convert.ToDouble(at.Y), 2), 0.0, list);
+                // the ones left out: how many, and their shares together (so a list that isn't whole says so)
+                if (listed.Count < ranked.Count)
+                {
+                    entry.Add(new JsonArray(ranked.Count - listed.Count, Math.Round(1 - listed.Sum(s => s.Value), 4)));
+                }
+
                 loose.Add(entry);
                 drawn.Add((entry, Math.Max(0, chance), isForced, template.Id ?? "", place ?? template.Id ?? ""));
             }
@@ -201,7 +275,7 @@ public partial class LiveMapRoute
             // How the server fills a raid: so many points (its count, times the map's loose loot multiplier), the ones
             // at 1 first, the rest drawn by their numbers without one twice. A point's chance of being among them, drawn
             // so: 1 - e^(-weight x t), with t such that the chances add up to the points drawn.
-            var multiplier = LooseMultiplier(id);
+            var multiplier = MapMultiplier(config?.LooseLootMultiplier, "looseLootMultiplier", id);
 
             var wanted = multiplier * Convert.ToDouble(looseLoot.SpawnpointCount?.Mean ?? 0);
             var sure = drawn.Count(d => !d.Forced && d.Weight >= 1);
@@ -285,13 +359,16 @@ public partial class LiveMapRoute
         var staticLoot = found.StaticLoot?.Value;
         if (staticLoot != null)
         {
+            // the map's static loot multiplier times each count drawn, rounded as SPT rounds it
+            var times = MapMultiplier(config?.StaticLootMultiplier, "staticLootMultiplier", id);
+            var duplicates = config?.AllowDuplicateItemsInStaticContainers ?? true;
             foreach (var (container, details) in staticLoot)
             {
-                var counts = (details.ItemCountDistribution ?? []).Select(c => (Count: Convert.ToDouble(c.Count), Weight: Convert.ToDouble(c.RelativeProbability)))
+                var counts = (details.ItemCountDistribution ?? []).Select(c => (Count: Math.Round(times * Convert.ToDouble(c.Count)), Weight: Convert.ToDouble(c.RelativeProbability)))
                     .Where(c => c.Weight > 0).ToList();
                 var countTotal = counts.Sum(c => c.Weight);
-                var items = (details.ItemDistribution ?? []).Select(i => (Tpl: i.Tpl.ToString(), Weight: Convert.ToDouble(i.RelativeProbability)))
-                    .Where(i => i.Weight > 0 && !offSeason.Contains(i.Tpl)).ToList();
+                var pool = (details.ItemDistribution ?? []).Where(i => !Gone(i.Tpl)).ToList();
+                var items = pool.Select(i => (Tpl: i.Tpl.ToString(), Weight: Convert.ToDouble(i.RelativeProbability))).Where(i => i.Weight > 0).ToList();
                 var itemTotal = items.Sum(i => i.Weight);
                 if (countTotal <= 0 || itemTotal <= 0)
                 {
@@ -299,12 +376,14 @@ public partial class LiveMapRoute
                 }
 
                 var list = new JsonArray();
-                foreach (var (tpl, weight) in items.GroupBy(i => i.Tpl).Select(g => (g.Key, g.Sum(i => i.Weight)))
-                             .OrderByDescending(i => i.Item2).Take(MostInBox))
+                foreach (var (tpl, weight) in items.GroupBy(i => i.Tpl).Select(g => (g.Key, g.Sum(i => i.Weight))).OrderByDescending(i => i.Item2))
                 {
-                    // at least one of it among the draws, over how many draws there are
+                    // At least one of it among the draws, over how many draws there are. SPT draws with replacement.
+                    // With duplicates switched off it draws without replacement: that's taken as with, a little low
+                    // for the likeliest.
                     var share = weight / itemTotal;
-                    var atLeastOne = counts.Sum(c => c.Weight / countTotal * (1 - Math.Pow(1 - share, c.Count)));
+                    var atLeastOne = counts.Sum(c => c.Weight / countTotal
+                        * (c.Count <= 0 ? 0 : 1 - Math.Pow(1 - share, c.Count)));
                     named.Add(tpl);
                     list.Add(new JsonArray(tpl, Math.Round(atLeastOne, 4)));
                 }
@@ -313,60 +392,228 @@ public partial class LiveMapRoute
             }
         }
 
-        var boxChance = new JsonObject();
-        var containers = found.StaticContainers?.Value;
-        foreach (var container in containers?.StaticContainers ?? [])
+        // what's always put in a container when it's there (StaticForced: quest items), each container by its id
+        var boxForced = new JsonObject();
+        foreach (var forced in found.StaticContainers?.Value?.StaticForced ?? [])
         {
-            var boxId = container.Template?.Id;
-            if (!string.IsNullOrEmpty(boxId))
+            if (string.IsNullOrEmpty(forced.ContainerId))
             {
-                boxChance[boxId] = Math.Round(Math.Clamp(Convert.ToDouble(container.Probability), 0, 1), 3);
+                continue;
+            }
+
+            if (boxForced[forced.ContainerId] is not JsonArray list)
+            {
+                boxForced[forced.ContainerId] = list = new JsonArray();
+            }
+
+            var tpl = forced.ItemTpl.ToString();
+            if (!list.Any(n => n?.GetValue<string>() == tpl))
+            {
+                named.Add(tpl);
+                list.Add(tpl);
             }
         }
 
         return new JsonObject
         {
-            ["loc"] = location, ["loose"] = loose, ["boxes"] = boxes, ["boxChance"] = boxChance, ["names"] = Names(named)
+            ["loc"] = location, ["loose"] = loose, ["boxes"] = boxes, ["boxChance"] = BoxChances(found, id, config, season),
+            ["boxForced"] = boxForced, ["names"] = Names(named)
         }.ToJsonString();
     }
 
-    // The map's loose loot multiplier (configs/location.json, "looseLootMultiplier"): the server's own copy when it
-    // hands it out, else the file; 1 when neither has one
-    private double LooseMultiplier(string id)
+    // How likely each container is to be there in a raid, as SPT picks them (LocationLootGenerator
+    // .GenerateStaticContainers):
+    // - always there: chance 1, marked to spawn always, or a kind configs/location.json says never to randomise;
+    // - every other one too, when container randomisation is off or the map isn't in its "maps";
+    // - else by its group (statics.json): the group's count is drawn evenly from its min to its max (times the
+    //   config's multipliers), and that many containers are drawn from it by their chances, with replacement (one
+    //   drawn twice is there once). So 1 - (1 - p/sum)^count, over each count; all of them when the count is over
+    //   the group's size. One not in statics.json is never there; nor one over 1;
+    // - in no group: each is rolled on its own chance first (as a whole percent of 99), then as many as passed are
+    //   drawn from those by their chances, with replacement, so some that passed aren't there after all. That depends
+    //   on which others passed: rolled here UngroupedRuns times (the same rolls every time);
+    // - Christmas's containers, while it isn't on: never.
+    private JsonObject BoxChances(Location found, string id, LocationConfig? config, Season season)
     {
-        try
+        var chance = new Dictionary<string, double>(StringComparer.Ordinal);
+        var settings = config?.ContainerRandomisationSettings;
+        var keepKinds = settings?.ContainerTypesToNotRandomise;
+        var randomised = settings == null || (settings.Enabled && settings.Maps.Keys.Any(k => string.Equals(k, id, StringComparison.OrdinalIgnoreCase)));
+        var christmasIds = season.Christmas ? null : Service<SeasonalEventConfig>()?.ChristmasContainerIds;
+        var statics = found.Statics;
+        var groups = new Dictionary<string, List<(string Id, double P)>>(StringComparer.Ordinal);
+        foreach (var container in found.StaticContainers?.Value?.StaticContainers ?? [])
         {
-            if (services.GetService(typeof(SPTarkov.Server.Core.Models.Spt.Config.LocationConfig)) is SPTarkov.Server.Core.Models.Spt.Config.LocationConfig config)
+            var boxId = container.Template?.Id;
+            if (string.IsNullOrEmpty(boxId) || chance.ContainsKey(boxId))
             {
-                foreach (var (name, times) in config.LooseLootMultiplier)
+                continue;
+            }
+
+            if (christmasIds?.Contains(boxId) == true)
+            {
+                chance[boxId] = 0;
+                continue;
+            }
+
+            var kind = container.Template!.Items?.FirstOrDefault();
+            if (container.Probability == 1f || container.Template.IsAlwaysSpawn == true || (kind != null && keepKinds?.Contains(kind.Template) == true))
+            {
+                chance[boxId] = 1;
+                continue;
+            }
+
+            if (!randomised)
+            {
+                chance[boxId] = 1;
+                continue;
+            }
+
+            chance[boxId] = 0;
+            if (statics?.Containers == null || !statics.Containers.TryGetValue(boxId, out var data) || container.Probability is not { } p || p >= 1f)
+            {
+                continue;
+            }
+
+            var groupId = data.GroupId ?? "";
+            if (!groups.TryGetValue(groupId, out var members))
+            {
+                groups[groupId] = members = [];
+            }
+
+            if (!members.Any(m => m.Id == boxId))
+            {
+                members.Add((boxId, p));
+            }
+        }
+
+        double lowTimes = settings?.ContainerGroupMinSizeMultiplier ?? 1, highTimes = settings?.ContainerGroupMaxSizeMultiplier ?? 1;
+        foreach (var (groupId, members) in groups)
+        {
+            if (groupId == "")
+            {
+                Ungrouped(members, chance);
+                continue;
+            }
+
+            // a group statics.json doesn't size draws none
+            if (statics?.ContainersGroups == null || !statics.ContainersGroups.TryGetValue(groupId, out var size))
+            {
+                continue;
+            }
+
+            int low = (int)Math.Round((size.MinContainers ?? 0) * lowTimes), high = (int)Math.Round((size.MaxContainers ?? 0) * highTimes);
+            int[] counts = high <= low ? [low] : Enumerable.Range(low, high - low + 1).ToArray();
+            var sum = members.Sum(m => m.P);
+            foreach (var (boxId, p) in members)
+            {
+                chance[boxId] = counts.Average(n => n <= 0 ? 0 : n > members.Count ? 1 : sum > 0 ? 1 - Math.Pow(1 - p / sum, n) : 0);
+            }
+        }
+
+        var answer = new JsonObject();
+        foreach (var (boxId, there) in chance)
+        {
+            answer[boxId] = Math.Round(Math.Clamp(there, 0, 1), 3);
+        }
+
+        return answer;
+    }
+
+    // The containers in no group: each rolled on its chance (SPT's GetChance100: a whole number from 1 to 99 at most
+    // the chance in percent), then as many drawn from those that passed as passed, by their chances, with replacement.
+    // Each run rolls them all, and gives each container the chance it's drawn if it passed (with the others as they
+    // fell), so the runs only have to settle the others.
+    private static void Ungrouped(List<(string Id, double P)> members, Dictionary<string, double> chance)
+    {
+        var count = members.Count;
+        var passes = members.Select(m => Math.Min(99, Math.Floor(Math.Clamp(m.P * 100, 0, 100))) / 99).ToArray();
+        var drawnIfPassed = new double[count];
+        var passed = new bool[count];
+        var random = new Random(5_000);
+        for (var run = 0; run < UngroupedRuns; run++)
+        {
+            double sum = 0;
+            var how = 0;
+            for (var i = 0; i < count; i++)
+            {
+                passed[i] = random.NextDouble() < passes[i];
+                if (passed[i])
                 {
-                    if (string.Equals(name, id, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return Convert.ToDouble(times);
-                    }
+                    sum += members[i].P;
+                    how++;
                 }
             }
 
-            var file = Path.Combine(AppContext.BaseDirectory, "SPT_Data", "configs", "location.json");
-            if (!File.Exists(file))
+            for (var i = 0; i < count; i++)
             {
-                file = Path.Combine(Directory.GetCurrentDirectory(), "SPT_Data", "configs", "location.json");
+                var p = members[i].P;
+                double total = passed[i] ? sum : sum + p;
+                var draws = passed[i] ? how : how + 1;
+                drawnIfPassed[i] += total > 0 ? 1 - Math.Pow(1 - p / total, draws) : 0;
+            }
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            chance[members[i].Id] = passes[i] * drawnIfPassed[i] / UngroupedRuns;
+        }
+    }
+
+    // a map's entry in one of configs/location.json's per-map lists (any case, as SPT is given the map's name in the
+    // raid's own case)
+    private static T? MapEntry<T>(Dictionary<string, T>? list, string id) where T : class
+    {
+        foreach (var (name, value) in list ?? [])
+        {
+            if (string.Equals(name, id, StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    // A map's loose or static loot multiplier (configs/location.json "looseLootMultiplier", "staticLootMultiplier"): the
+    // server's own copy when it hands it out, else the file; its "default" when the map has none, as SPT does; 1 when
+    // neither has one
+    private double MapMultiplier(Dictionary<string, double>? fromServer, string key, string id)
+    {
+        try
+        {
+            var list = fromServer;
+            if (list == null)
+            {
+                var file = Path.Combine(AppContext.BaseDirectory, "SPT_Data", "configs", "location.json");
+                if (!File.Exists(file))
+                {
+                    file = Path.Combine(Directory.GetCurrentDirectory(), "SPT_Data", "configs", "location.json");
+                }
+
+                if (File.Exists(file) && JsonNode.Parse(File.ReadAllText(file))?[key] is JsonObject read)
+                {
+                    list = read.Where(p => p.Value != null).ToDictionary(p => p.Key, p => p.Value!.GetValue<double>());
+                }
             }
 
-            if (File.Exists(file) && JsonNode.Parse(File.ReadAllText(file))?["looseLootMultiplier"] is JsonObject list)
+            if (list != null)
             {
-                foreach (var (name, times) in list)
+                foreach (var name in new[] { id, "default" })
                 {
-                    if (string.Equals(name, id, StringComparison.OrdinalIgnoreCase) && times != null)
+                    foreach (var (each, times) in list)
                     {
-                        return times.GetValue<double>();
+                        if (string.Equals(each, name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return times;
+                        }
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            logger.Warning($"[Satellite] Couldn't read the loose loot multiplier of {id}: {ex.Message}");
+            logger.Warning($"[Satellite] Couldn't read the {key} of {id}: {ex.Message}");
         }
 
         return 1;

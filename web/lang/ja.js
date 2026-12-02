@@ -1244,6 +1244,7 @@ fumsLang({
 "Deck {n}": "デッキ {n}",
 "{name} (lower)": "{name}（下）",
 "Ground floor": "1階",
+"Parking": "駐車場",
 "{name} {n}": "{name} {n}",
 "{n} floor": "{n}階",
 "{name} (upper)": "{name}（上）",
@@ -1649,5 +1650,10 @@ fumsLang({
 "COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET はボットが戦闘に入ってから判断します：この時点までにこのボットの判断はありません。",
 "Its first decision, at {t}": "最初の判断：{t}",
 "Flagged by PBT: point at it for why": "PBT がマークしたボット：ポインターを合わせると理由を表示",
-"A brief action, as it happens: a peek, a jump, a feint": "その瞬間の短い行動：覗き、ジャンプ、フェイント"
+"A brief action, as it happens: a peek, a jump, a feint": "その瞬間の短い行動：覗き、ジャンプ、フェイント",
+"Chance": "確率",
+"Flea": "フリマ",
+"Press to sort": "押して並べ替え",
+"{n} things": "{n} 個",
+"…and {n} less likely things ({p} together)": "…ほか可能性の低いもの{n}件（合わせて{p}）"
 });

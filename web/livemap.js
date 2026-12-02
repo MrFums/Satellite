@@ -1486,7 +1486,21 @@
     return h;
   }
   // What's underground is called on each map (the rest: Basement); the floors above go by storeys of about 3.4 m.
-  const FLOOR_UNDER = { factory4_day: 'Tunnels', factory4_night: 'Tunnels', RezervBase: 'Bunker', Interchange: 'Parking', Woods: 'Bunker', Sandbox: 'Underground', Sandbox_high: 'Underground' };
+  const FLOOR_UNDER = { factory4_day: 'Tunnels', factory4_night: 'Tunnels', RezervBase: 'Bunker', Interchange: 'Underground', Woods: 'Bunker', Sandbox: 'Underground', Sandbox_high: 'Underground' };
+  // A map's biggest building whose floor at the ground is a car park, the floors over it numbered from the one above
+  // (Interchange's mall: Parking, 1st floor, 2nd floor)
+  const FLOOR_PARKING = new Set(['Interchange']);
+  function biggestBuilding() {
+    const bs = map && map.floors && map.floors.buildings;
+    if (!bs) return -1;
+    if (map._biggest !== undefined) return map._biggest;
+    let best = -1, most = 0;
+    bs.forEach((b, i) => {
+      const a = (b && b.parts || []).reduce((s, p) => s + (+p.a || 0), 0);
+      if (a > most) { most = a; best = i; }
+    });
+    return (map._biggest = best);
+  }
   const STOREY = 3.4;
   // maps played underground, all of them (named from the level the spawn points are on), and a ship's (decks)
   const FLOOR_BELOW = new Set(['laboratory', 'Labyrinth', 'Terminal']);
@@ -1582,7 +1596,9 @@
       under = kh;
       if (k === n) break;
     }
-    const name = storey === 1 ? T('Ground floor') : T('{n} floor', { n: ordinal(storey) });
+    const parking = FLOOR_PARKING.has(loc) && place - BUILDING === biggestBuilding();
+    const name = parking ? (storey === 1 ? T('Parking') : T('{n} floor', { n: ordinal(storey - 1) }))
+      : storey === 1 ? T('Ground floor') : T('{n} floor', { n: ordinal(storey) });
     return split ? T('{name} (upper)', { name }) : name;
   }
   // The floors of a place worth stepping to, lowest first. Of a building, the ones that look different: not a scrap
@@ -2329,7 +2345,9 @@
     const points = list(raw.loose).filter(p => Array.isArray(p) && p.length >= 5 && [p[0], p[1], p[2], p[3]].every(Number.isFinite) && Array.isArray(p[4]))
       // (a point at 0 never spawns: one the server can't reach, as a second point under another's id)
       .filter(p => !(p[3] <= 0) && inside(p[0], p[1]))
-      .map(p => ({ x: p[0], y: p[1], z: p[2], chance: p[3], items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])) }));
+      .map(p => ({ x: p[0], y: p[1], z: p[2], chance: p[3], items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])),
+        // (the server lists a point's likeliest 40 and every rare one: what that leaves out, how many and their shares together)
+        more: Array.isArray(p[5]) && p[5][0] > 0 ? { n: +p[5][0] || 0, share: +p[5][1] || 0 } : null }));
     // each point's kind: the kind of loot that's at least half of what it spawns, else "mixed"; and of each kind, how
     // many points and what they spawn most (each item's shares added up)
     const kinds = new Map();
@@ -2350,7 +2368,7 @@
       k.count++;
       for (const i of pt.items) k.items.set(i[0], (k.items.get(i[0]) || 0) + (+i[1] || 0));
     }
-    return { loc: raw.loc, names, points, kinds, boxes: raw.boxes || {}, boxChance: raw.boxChance || {} };
+    return { loc: raw.loc, names, points, kinds, boxes: raw.boxes || {}, boxChance: raw.boxChance || {}, boxForced: raw.boxForced || {} };
   }
   // A loot spawn point's kind, by what it mostly spawns (the kinds of loot, see LOOT_KINDS): a name, and what it is
   const SPAWN_KINDS = {
@@ -3275,7 +3293,9 @@
         const items = loot && peeking() ? loot.inside[b.id] || [] : null;
         // not known what's in it now (no raid here, or it's not shown): what one can hold, from the loot tables
         const table = !items && lootTable && sameMap(lootTable.loc, map.loc) && !isHidden('Layer lootSpawns') ? lootTable : null;
-        const canHits = looking && table ? canHold(table, b.tpl) : [];
+        const canHits = looking && table ? canHold(table, b.tpl).concat((table.boxForced[b.id] || [])
+          .filter(t => kindOn(table.names, t) && (hits((table.names[t] || {}).n) || hits((table.names[t] || {}).s)) && !(table.boxes[b.tpl] || []).some(i => i[0] === t))
+          .map(t => (table.names[t] || {}).n || t)) : [];
         const counted = items ? items.filter(i => kindOn(names, i[0])) : null;
         const total = counted ? counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0) : 0;
         const forQuest = !!items && items.some(i => wantedFor(i[0]));
@@ -3313,8 +3333,8 @@
           if (items && !items.length) lines.push(T('Empty'));
           else if (items && items.length > counted.length) lines.push(notShown(items.length - counted.length));
           if (b.key) lines.push(T('Key:') + ' ' + nameOf(b.key));
-          if (table && table.boxes[b.tpl]) {
-            const tn = table.names, all = table.boxes[b.tpl], can = all.filter(i => kindOn(tn, i[0]))
+          if (table && (table.boxes[b.tpl] || table.boxForced[b.id])) {
+            const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]))
               .sort((a, c) => ((tn[c[0]] || {}).p || 0) - ((tn[a[0]] || {}).p || 0));
             const there = table.boxChance[b.id];
             if (there !== undefined && there < 1) lines.push(T('There in {p} of raids', { p: percent(there) }));
@@ -3326,7 +3346,14 @@
           }
           return lines;
         };
-        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), tip: { title: nameOf(b.tpl) + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); } } });
+        // pressed: everything it can hold, in a card that stays (see openSpawnCard)
+        const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? () => {
+          const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]));
+          const there = table.boxChance[b.id];
+          return { title: nameOf(b.tpl), sub: there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : '',
+            rows: can.map(i => spawnRow(tn, i)), hidden: all.length - can.length };
+        } : null;
+        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, tip: { title: nameOf(b.tpl) + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); } } });
       }
 
       // Where loose loot can spawn: a hollow ring each, in the colour of the dearest thing it can spawn of the kinds
@@ -3373,12 +3400,20 @@
           // what the box by the pointer says of it: worked out only when it's pointed at (there are thousands of
           // these, drawn again every frame in a raid)
           thingsDrawn.push({
-            x: s[0], y: s[1], r: pictured ? mark * 0.55 : r * 1.3, tip: {
+            x: s[0], y: s[1], r: pictured ? mark * 0.55 : r * 1.3,
+            // pressed: everything it can spawn, in a card that stays (see openSpawnCard)
+            full: () => ({
+              title: T('{kind} spawn', { kind: spawnKindName(pt.kind) }), sub: T('spawns in {p} of raids', { p: percent(pt.chance) }),
+              rows: (texts => can.map(i => spawnRow(tn, i, texts)))(shareTexts(pt.items)), hidden: pt.items.length - can.length, more: pt.more
+            }),
+            tip: {
               get title() { return T('{kind} spawn', { kind: spawnKindName(pt.kind) }) + ' · ' + T('spawns in {p} of raids', { p: percent(pt.chance) }); },
               get lines() {
-                const lines = can.slice(0, 12).map(i => ((tn[i[0]] || {}).s || (tn[i[0]] || {}).n || i[0]) + ' · ' + percent(i[1]) + ' · ' + canWorth(tn, i[0]));
+                const texts = shareTexts(pt.items);
+                const lines = can.slice(0, 12).map(i => ((tn[i[0]] || {}).s || (tn[i[0]] || {}).n || i[0]) + ' · ' + (texts.get(i) || percent(i[1])) + ' · ' + canWorth(tn, i[0]));
                 if (can.length > 12) lines.push(T('…and {n} more', { n: can.length - 12 }));
                 if (can.length < pt.items.length) lines.push(notShown(pt.items.length - can.length));
+                if (pt.more) lines.push(lessLikely(pt.more));
                 return [wanted ? T('For {quest}', { quest: wanted[0].name }) : ''].concat([T('If it spawns, one of:')], lines);
               }
             }
@@ -3585,6 +3620,112 @@
     }
     ctx.restore();
     tell();
+  }
+
+  // A spawn point's or a container's whole list, kept open when it's pressed (the box by the pointer shows only the
+  // first dozen): a column of rows each, more columns to the right when there are many, sorted by pressing a
+  // column's heading (chance or flea price, dearest or likeliest first; pressed again, the other way).
+  // what a container can hold, as [tpl, chance] lists: what's always put in that one (quest items), then what its kind
+  // can hold (less what's always in it)
+  function boxPool(table, b) {
+    const sure = table.boxForced[b.id] || [], kind = table.boxes[b.tpl] || [];
+    return sure.length ? sure.map(t => [t, 1]).concat(kind.filter(i => !sure.includes(i[0]))) : kind;
+  }
+  // a loose spawn point's list cut short by the server: how many it leaves out, and how likely they are together
+  function lessLikely(more) {
+    return TP(more.n, '…and {n} less likely thing ({p} together)', '…and {n} less likely things ({p} together)', { p: percent(more.share) });
+  }
+  // [tpl, chance] from the loot table: the row the card shows
+  function spawnRow(tn, i, texts) {
+    const t = tn[i[0]] || {};
+    return { n: t.s || t.n || i[0], c: i[1], w: t.p || 0, each: t.g === 'money', cs: texts && texts.get(i) };
+  }
+  // the shares of one draw ([tpl, share], "if it spawns, one of"), shown so they add up as the shares do (100%):
+  // each rounded as percent() would (whole from 10%, a tenth below), then the tenths that rounding lost or gained
+  // given back a step at a time, to the share rounding moved furthest the other way (40.97, 35.78, 13.42 and 9.84
+  // show as 41, 36, 13 and 10, not 41, 36, 13 and 9.8). Equal shares are never shown unequal: where whole numbers
+  // would split them (8 at 12.5% as 12 and 13), all are shown to a tenth (12.5%). A Map from each entry to its text.
+  function shareTexts(list, fine) {
+    const rows = list.map(i => {
+      const v = i[1] * 1000, s = !fine && i[1] >= 0.1 ? 10 : 1;
+      return { i, v, s, r: Math.round(v / s) * s };
+    });
+    let diff = Math.round(list.reduce((a, i) => a + i[1], 0) * 1000) - rows.reduce((a, x) => a + x.r, 0);
+    for (let guard = 0; diff !== 0 && guard < 1000; guard++) {
+      const up = diff > 0;
+      const pick = rows.filter(x => x.s <= Math.abs(diff) && (up || x.r >= x.s))
+        .sort((a, b) => up ? (a.r - a.v) - (b.r - b.v) : (b.r - b.v) - (a.r - a.v))[0];
+      if (!pick) break;
+      pick.r += up ? pick.s : -pick.s;
+      diff += up ? -pick.s : pick.s;
+    }
+    if (!fine && rows.some(x => rows.some(y => y !== x && Math.abs(y.v - x.v) < 1e-6 && y.r !== x.r))) return shareTexts(list, true);
+    const out = new Map();
+    for (const x of rows) out.set(x.i, x.r >= 1000 ? '100%' : x.r >= 100 && x.r % 10 === 0 ? x.r / 10 + '%' : x.r >= 1 ? (x.r / 10).toFixed(1) + '%' : '<0.1%');
+    return out;
+  }
+  let spawnCard = null, spawnSort = { by: 'c', down: true };
+  function closeSpawnCard() {
+    if (!spawnCard) return false;
+    spawnCard.remove();
+    spawnCard = null;
+    return true;
+  }
+  function openSpawnCard(what, sx, sy) {
+    closeSpawnCard();
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const card = spawnCard = el('div', 'spawnCard');
+    card.addEventListener('pointerdown', e => e.stopPropagation());
+    card.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
+    const head = card.appendChild(el('div', 'tipHead'));
+    head.appendChild(el('strong', '', what.title));
+    if (what.sub) head.appendChild(el('span', 'more', what.sub));
+    const shut = head.appendChild(el('button', 'scClose', '×'));
+    shut.type = 'button';
+    shut.title = T('Close');
+    shut.addEventListener('click', closeSpawnCard);
+    const body = card.appendChild(el('div', 'scCols'));
+    const foot = card.appendChild(el('div', 'tipNote'));
+    const fill = () => {
+      body.textContent = '';
+      const { by, down } = spawnSort;
+      const rows = what.rows.slice().sort((a, b) => {
+        const d = by === 'n' ? a.n.localeCompare(b.n) : (a[by] - b[by]) || a.n.localeCompare(b.n);
+        return down ? -d : d;
+      });
+      // as many rows a column as fit the screen (at most 20), so a long list goes across, not down
+      const per = Math.max(6, Math.min(20, Math.floor((window.innerHeight - 170) / 21)));
+      for (let at = 0; at < rows.length; at += per) {
+        const table = body.appendChild(el('table', 'scTable'));
+        const top = table.appendChild(el('thead')).appendChild(el('tr'));
+        for (const [key, name] of [['n', T('Item')], ['c', T('Chance')], ['w', T('Flea')]]) {
+          const th = top.appendChild(el('th', key === 'n' ? '' : 'num', name + (by === key ? (down ? ' ▾' : ' ▴') : '')));
+          th.title = T('Press to sort');
+          th.addEventListener('click', () => {
+            spawnSort = by === key ? { by, down: !down } : { by: key, down: key !== 'n' };
+            fill();
+          });
+        }
+        const list = table.appendChild(el('tbody'));
+        for (const r of rows.slice(at, at + per)) {
+          const tr = list.appendChild(el('tr'));
+          tr.appendChild(el('td', 'name', r.n)).title = r.n;
+          tr.appendChild(el('td', 'num chance', r.cs || percent(r.c)));
+          const w = tr.appendChild(el('td', 'num worth', r.w ? roubles(r.w) + (r.each ? ' ' + T('each') : '') : '—'));
+          if (r.w) w.style.color = worthCol(r.w);
+        }
+      }
+      foot.textContent = [TP(what.rows.length, '{n} thing', '{n} things'), what.hidden > 0 ? notShown(what.hidden) : '', what.more ? lessLikely(what.more) : ''].filter(Boolean).join(' · ');
+      if (!what.rows.length) body.appendChild(el('div', 'tipNote', T('Empty')));
+    };
+    fill();
+    document.body.appendChild(card);
+    // beside where it was pressed, kept on the screen
+    const box = card.getBoundingClientRect();
+    const left = sx + 16 + box.width <= window.innerWidth - 8 ? sx + 16 : Math.max(8, sx - 16 - box.width);
+    card.style.left = Math.min(left, Math.max(8, window.innerWidth - 8 - box.width)) + 'px';
+    card.style.top = Math.max(8, Math.min(sy - 20, window.innerHeight - 8 - box.height)) + 'px';
+    $('tip').hidden = true;
   }
 
   // the name and worth of what's pointed at, by the pointer
@@ -7792,7 +7933,7 @@
       for (const b of shownPlaces.boxes) {
         if (boxHidden(b) || (loot && lootReal() && loot.have && !loot.have.has(b.id))) continue;
         const there = table.boxChance[b.id] === undefined ? 1 : table.boxChance[b.id];
-        for (const i of table.boxes[b.tpl] || []) add(tn, i[0], 1, b.p, there * (+i[1] || 0));
+        for (const i of boxPool(table, b)) add(tn, i[0], 1, b.p, there * (+i[1] || 0));
       }
     }
     return found;
@@ -8715,6 +8856,17 @@
       const d = drawn[i];
       if (Math.abs(sx - d.x) <= d.w / 2 + slack && Math.abs(sy - d.y) <= d.h / 2 + slack) mark = d.m;
     }
+    // a spawn point or a container pressed: its whole list, kept open; anywhere else shuts the one open
+    const hadCard = closeSpawnCard();
+    if (!mark) {
+      let near = null, best = Infinity;
+      for (const t of thingsDrawn) {
+        const far = Math.hypot(sx - t.x, sy - t.y);
+        if (t.full && far <= t.r + 4 + slack && far < best) { best = far; near = t; }
+      }
+      if (near) { openSpawnCard(near.full(), sx, sy); return; }
+      if (hadCard) return;
+    }
     if (mark && mark.c === 'Main Player') setFollow(true);
     else if (mark && ROSTER.includes(mark.c)) chase(mark.id);
     else if (floorTo(sx, sy)) dirty = true;
@@ -8847,7 +8999,7 @@
       case 'b': case 'B': if (!e.repeat) revealDown(); break;
       case ']': case 'PageUp': stepFloor(1); break;
       case '[': case 'PageDown': stepFloor(-1); break;
-      case 'Escape': if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
+      case 'Escape': if (closeSpawnCard()) break; if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
       default: return;
     }
     e.preventDefault();
