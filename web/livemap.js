@@ -11546,6 +11546,7 @@
   // which letter an ORBIT squad's objective is drawn with: K kills, L loot, Q quest, E extract camp, A airdrop, and a
   // rush by where it's to: S spawns, B a boss, R a marked room, N a sniper's overwatch, C one of its own
   function orbitLetter(o) {
+    if (isFullLootSweep(o)) return 'F';
     if (o.AirdropStage) return 'A';
     const op = String(o.OperationName || ''), type = String(o.Type || '');
     if (type === 'Rush' || /Rush|Overwatch/i.test(op)) return /Spawn/i.test(op) ? 'S' : /Boss/i.test(op) ? 'B' : /Marked|Room/i.test(op) ? 'R' : /Sniper|Overwatch/i.test(op) ? 'N' : 'C';
@@ -13015,6 +13016,7 @@
   // in groups. Each is the menu's own control, mirrored: changed through it, so both pages keep the same, with its
   // name and its explanation as the menu has them. Made once; brought up to date each time it's shown.
   const SIDE_SETTINGS = [
+    ['cometActions', T('COMET actions'), []],
     ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optSpreadNames', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
     ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optSightIcons', 'optShareIcons', 'optVoiceIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
     ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
@@ -13132,9 +13134,10 @@
       for (const [key, title, ids] of SIDE_SETTINGS) {
         const group = mk('details', 'setGroup');
         group.dataset.k = key;
-        group.open = prefs.hpOpen['set:' + key] !== false;
+        group.open = prefs.hpOpen['set:' + key] ?? (key !== 'cometActions');
         group.ontoggle = () => { prefs.hpOpen['set:' + key] = group.open; save(); };
         group.appendChild(mk('summary', '', title));
+        if (key === 'cometActions') addCometActionSettings(group);
         for (const id of ids) {
           const row = sideTwin(id);
           if (row) group.appendChild(row);
@@ -13348,7 +13351,7 @@
       row.appendChild(chain);
       box.appendChild(row);
     }
-    box.appendChild(mk('p', 'winNote', 'K ' + T('Kills') + ' · L ' + T('Loot') + ' · Q ' + T('Quest') + ' · E ' + T('Extract camp') + ' · A ' + T('Airdrop')
+    box.appendChild(mk('p', 'winNote', 'K ' + T('Kills') + ' · L ' + T('Loot') + ' · F ' + T('Full loot sweep') + ' · Q ' + T('Quest') + ' · E ' + T('Extract camp') + ' · A ' + T('Airdrop')
       + ' · S ' + T('Spawn rush') + ' · B ' + T('Boss rush') + ' · R ' + T('Marked room rush') + ' · N ' + T('Sniper overwatch') + ' · C ' + T('Custom rush')));
   }
 
@@ -13454,7 +13457,15 @@
     }
     return brain.text;
   }
-  const orbitGoalName = o => o.Type === 'LootValue' ? T('Loot value') : o.Type === 'Kills' ? (o.KillAmbush ? T('Kill ambush') : T('Looking for kills')) : spaced(String(o.OperationName || o.QuestTitle || o.Type || ''));
+  function isFullLootSweep(o) {
+    return o.Type === 'LootValue' && o.FullLootSweep === true;
+  }
+  function orbitGoalName(o) {
+    if (isFullLootSweep(o)) return T('Full loot sweep');
+    if (o.Type === 'LootValue') return T('Loot value');
+    if (o.Type === 'Kills') return o.KillAmbush ? T('Kill ambush') : T('Looking for kills');
+    return spaced(String(o.OperationName || o.QuestTitle || o.Type || ''));
+  }
   // A hunt timer belongs to the squad. Several main objectives can be pending at the same time.
   let huntSnapshot;
   const huntsByMember = new Map();
@@ -13501,6 +13512,40 @@
   }
   // A proposal, a requested animation or crossing time while scrubbing is never evidence of execution.
   const GESTURE_LABELS = new Map([
+    ['LetEnemyPass', T('Letting enemy pass')], ['BreakContact', T('Breaking contact')],
+    ['ApproachedDoorInCover', T('Approaching the door from cover')],
+    ['ReachedDoorStack', T('In position beside the door')],
+    ['FakeStim', T('Fake stim')],
+    ['CheckingRoom', T('Preparing to check a room')],
+    ['PreparingRoomEntry', T('Preparing a room entry')],
+    ['EnteredRoomToSearch', T('Entered room to search')],
+    ['EnteredRoomAsPlanned', T('Made a prepared entry')],
+    ['KeptDoorAngle', T('Kept current doorway angle')],
+    ['ChoseNewDoorAngle', T('Chose a new doorway angle')],
+    ['InterruptedDoorPlan', T('Door plan interrupted')],
+    ['ResumedDoorPlan', T('Resumed door plan')],
+    ['CancelledDoorPreparation', T('Cancelled door preparation on contact')],
+    ['RetreatedFromDoorThreat', T('Fell back from doorway threat')],
+    ['HeldAgainstDoorThreat', T('Held position after doorway threat')],
+    ['KickedDoorOpen', T('Kicked the door open')],
+    ['CrossedBreachedDoor', T('Passed through the breached door')],
+    ['ChasedAroundCorner', T('Chasing around the corner')],
+    ['SteppedToWidenAngle', T('Stepped out for a wider angle')],
+    ['MovedHeadInCombat', T('Moved head in combat')],
+    ['PausedToFire', T('Stopped to take a shot')],
+    ['StartedQuietApproach', T('Started a quiet approach')],
+    ['FacedThreatToCover', T('Facing the threat on the way to cover')],
+    ['LoweredSightsMoving', T('Lowered sights while moving')],
+    ['ChoseOutdoorCover', T('Chose new outdoor cover')],
+    ['FinishedCoverHold', T('Finished holding new cover')],
+    ['SearchedAfterSilence', T('Started searching after silence')],
+    ['EndedEmptySearch', T('Abandoned an empty search')],
+    ['WaitedForFriendlyFireLane', T("Waited for an ally's line of fire to clear")],
+    ['SteppedClearOfFriendlyFire', T("Moved out of an ally's line of fire")],
+    ['WithheldFriendlyShot', T('Held fire to protect a teammate')],
+    ['StayedBackFromAssault', T('Stayed back from the squad assault')],
+    ['EngagedFromFlank', T('Engaged from the flank')],
+    ['FiredFromCrossfireAngle', T('Fired from the crossfire angle')],
     ['CornerPeek', T('Corner peek')], ['Prefire', T('Prefire')], ['Zigzag', T('Zigzag')],
     ['TacticalJump', T('Tactical jump')], ['DoorwayJump', T('Doorway jump')], ['CoverFeint', T('Cover feint')],
     ['FakeReload', T('Fake reload')], ['DoorwayPeek', T('Doorway peek')], ['FakeGrenade', T('Fake grenade')],
@@ -13514,6 +13559,15 @@
     ['SprintedPastDoor', T('Sprinted past doorway')], ['ThrewIntoRoom', T('Threw grenade into room')],
     ['ScatteredFromGrenade', T('Split from squad · grenade')], ['FledGrenade', T('Fled grenade')], ['DroppedProneGrenade', T('Went prone · grenade')],
     ['SwitchedDevicesOff', T('Switched tactical devices off')]
+  ]);
+  const AVOIDANCE_REASONS = new Map([
+    ['extracting', T('Extracting')], ['valuable-cargo', T('Valuable loot')],
+    ['wounded', T('Wounded')], ['unaware-scav', T('Unaware scav')],
+    ['last-squadmate-down', T('Last squadmate down')],
+    ['squadmate-down', T('Squadmate down')],
+    ['outnumbered', T('Outnumbered')],
+    ['low-usable-ammo', T('Low on ammo')],
+    ['no-suitable-meds', T('No suitable meds')]
   ]);
   const GESTURE_MS = 3000, reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function indexMapSignals(events, lead) {
@@ -13575,15 +13629,26 @@
     }
     return 0;
   }
+  const MAGAZINE_LABELS = new Map([
+    ['DroppedMagazine', T('Dropped magazine')], ['RecoveredMagazine', T('Recovered magazine')]
+  ]);
   function indexGestures(events, lead, hasGestures) {
     const tracks = new Map(), seen = new Set(), mags = new Set();
     for (const e of events) {
       if (!e.p || !e.d || seen.has(e.n)) continue;
-      let name;
-      if (e.k === 'comet.gesture') name = GESTURE_LABELS.get(e.d.action);
+      let action = e.d.action, name;
+      if (e.k === 'comet.gesture') {
+        name = GESTURE_LABELS.get(e.d.action);
+        if (e.d.action === 'LetEnemyPass' || e.d.action === 'BreakContact') {
+          if (action === 'BreakContact' && e.d.reason === 'withdrawal-resumed') continue;
+          const reason = AVOIDANCE_REASONS.get(e.d.reason);
+          if (reason) name += ' · ' + reason;
+        }
+      }
+      else if (e.k === 'comet.activity' && e.d.active === true) name = DOOR_ACTIVITY_LABELS.get(e.d.action);
       else if (hasGestures && e.k === 'comet.mag') {
-        if (e.d.st === 'queued') name = T('Dropped magazine');
-        if (e.d.st === 'completed') name = T('Recovered magazine');
+        action = e.d.st === 'queued' ? 'DroppedMagazine' : e.d.st === 'completed' ? 'RecoveredMagazine' : null;
+        name = MAGAZINE_LABELS.get(action);
         if (name && e.d.id) {
           const key = e.p + '/' + e.d.id;
           if (e.d.st === 'queued') {
@@ -13595,17 +13660,72 @@
       if (!name) continue;
       seen.add(e.n);
       if (!tracks.has(e.p)) tracks.set(e.p, []);
-      tracks.get(e.p).push({ t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), name,
+      tracks.get(e.p).push({ t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), action, name,
         jump: e.k === 'comet.gesture' && (e.d.action === 'TacticalJump' || e.d.action === 'DoorwayJump') });
     }
     for (const track of tracks.values()) track.sort((a, b) => a.t - b.t);
     return tracks;
   }
+  const DOOR_ACTIVITY_LABELS = new Map([
+    ['WatchingDoorExit', T('Watching the doorway exit')],
+    ['GuardingDoorRear', T("Guarding the entry team's rear")],
+    ['CoveringDoorEntry', T("Covering the team's entry")],
+    ['ReservedDoor', T('Door reserved for this bot')],
+  ]);
   const ACTIVITY_LABELS = new Map([
+    ...DOOR_ACTIVITY_LABELS,
     ['PerformingSurgery', T('Performing surgery')], ['UsingStim', T('Using a stim')], ['UsingFirstAid', T('Using first aid')],
     ['TreatingFracture', T('Treating a fracture')], ['TreatingHeavyBleed', T('Treating heavy bleeding')],
     ['TreatingLightBleed', T('Treating light bleeding')], ['FlashAffected', T('Blinded by flash')], ['InsideGas', T('Inside CS gas')]
   ]);
+  function cometActionEnabled(action) {
+    return prefs.hpCometActions?.[action] ?? (action !== 'LoweredSightsMoving' && action !== 'MovedHeadInCombat');
+  }
+
+  let visibleGestureTracks = new WeakMap();
+  function visibleGestures(track) {
+    if (!track?.length) return track;
+    let visible = visibleGestureTracks.get(track);
+    if (!visible) {
+      visible = track.filter(item => cometActionEnabled(item.action));
+      if (visible.length === track.length) visible = track;
+      visibleGestureTracks.set(track, visible);
+    }
+    return visible;
+  }
+
+  function setCometActionEnabled(action, enabled) {
+    (prefs.hpCometActions ??= {})[action] = enabled;
+    visibleGestureTracks = new WeakMap();
+    actionFrame = null;
+    dirty = true;
+    save();
+    if (replay) showReplay();
+  }
+
+  function addCometActionSettings(group) {
+    const filter = mk('input');
+    filter.type = 'search';
+    filter.placeholder = T('Filter by name…');
+    filter.setAttribute('aria-label', filter.placeholder);
+    group.appendChild(clearable(filter));
+    const actions = [...GESTURE_LABELS, ...ACTIVITY_LABELS, ...MAGAZINE_LABELS]
+      .sort((a, b) => a[1].localeCompare(b[1]));
+    for (const [action, label] of actions) {
+      const row = mk('label', 'row'), tick = mk('input');
+      tick.type = 'checkbox';
+      tick.checked = cometActionEnabled(action);
+      tick.onchange = () => setCometActionEnabled(action, tick.checked);
+      row.append(tick, mk('span', '', label));
+      group.appendChild(row);
+    }
+    filter.oninput = () => {
+      const query = filter.value.trim().toLocaleLowerCase();
+      for (const row of group.querySelectorAll('label.row'))
+        row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
+    };
+  }
+
   function indexActivities(events, lead) {
     const bots = new Map(), times = [], seen = new Set();
     for (const e of events) {
@@ -13627,6 +13747,7 @@
     if (!tracks) return '';
     let label = '';
     for (const [action, track] of tracks) {
+      if (!cometActionEnabled(action)) continue;
       const i = lastAt(track, r.at);
       // Require both recorded edges. An incomplete archive cannot establish how long this lasted.
       if (i >= 0 && track[i].on && track[i + 1]?.on === false) {
@@ -13637,15 +13758,16 @@
     return label;
   }
   function gestureTrack(r, pid, loadOld) {
-    if (r.hasGestures || r.gestures.size) return r.gestures.get(pid);
-    if (!loadOld) return r.legacyGestures?.get(pid);
-    // Older formats kept detailed evidence per bot. Reuse evidence already loaded, and load a followed bot on demand.
-    const got = whyLoad(r, pid);
-    if (got.state !== 'ok') return null;
-    if (r.legacyGestures?.has(pid)) return r.legacyGestures.get(pid);
-    const track = actionTrack(got.ev);
-    (r.legacyGestures ||= new Map()).set(pid, track);
-    return track;
+    if (r.hasGestures || r.gestures.size) return visibleGestures(r.gestures.get(pid));
+    // Older recordings only carry the detailed evidence for a followed bot.
+    let track = r.legacyGestures?.get(pid);
+    if (!track && loadOld) {
+      const got = whyLoad(r, pid);
+      if (got.state !== 'ok') return null;
+      track = actionTrack(got.ev);
+      (r.legacyGestures ||= new Map()).set(pid, track);
+    }
+    return visibleGestures(track);
   }
   function drawGestures(m, r, x, y, scale) {
     const track = gestureTrack(r, m.pid, chased === m.id);
@@ -13671,48 +13793,48 @@
     for (const { t, d } of events) {
       if (d.stage !== 'evaluated') continue;
       const f = d.feature;
-      const edge = (key, ok, identity, name) => {
+      const edge = (key, ok, identity, action) => {
         if (!ok) { previous.delete(key); return; }
         if (previous.has(key) && previous.get(key) === identity) return;
         previous.set(key, identity);
-        track.push({ t, name, jump: f === 'M12' || f === 'D02' });
+        track.push({ t, action, name: GESTURE_LABELS.get(action), jump: f === 'M12' || f === 'D02' });
       };
       if (f === 'M03' && d.cornerPeek) {
         const q = d.cornerPeek;
-        edge(f, q.openObserved && q.peeks > 0, q.episode + '/' + q.peeks, T('Corner peek'));
+        edge(f, q.openObserved && q.peeks > 0, q.episode + '/' + q.peeks, 'CornerPeek');
       } else if (f === 'M06' && d.cornerPrefire) {
         const q = d.cornerPrefire;
-        edge(f, q.actualShots > 0, q.episode, T('Prefire'));
+        edge(f, q.actualShots > 0, q.episode, 'Prefire');
       } else if (f === 'M11' && d.retreatWeave) {
         const q = d.retreatWeave;
         const turn = x => Math.abs(x) >= 5 && Math.abs(x) <= 85 ? Math.sign(x) : 0;
         const dir = turn(q.yaw);
         if (q.state !== 'evading' || !q.moveRequested || !(q.speed > 0) || !dir || dir !== turn(q.observedYaw)) continue;
         if (weave && t - weave.t <= 2000 && weave.context === q.context && weave.dir !== dir)
-          track.push({ t, name: T('Zigzag') });
+          track.push({ t, action: 'Zigzag', name: GESTURE_LABELS.get('Zigzag') });
         weave = { t, context: q.context, dir };
       } else if (f === 'M12' && d.tacticalJump) {
         const q = d.tacticalJump;
-        edge(f, q.takeoffObserved, q.attempt, q.sourceFeature === 'D02' ? T('Doorway jump') : T('Tactical jump'));
+        edge(f, q.takeoffObserved, q.attempt, q.sourceFeature === 'D02' ? 'DoorwayJump' : 'TacticalJump');
       } else if (f === 'M14' && d.coverFeint) {
         const q = d.coverFeint;
-        edge('mag', q.animationObserved && q.magazineAccepted, q.episode, T('Fake reload'));
-        edge(f, q.exposedObserved && q.movementObserved, q.episode, T('Cover feint'));
+        edge('mag', q.animationObserved && q.magazineAccepted, q.episode, 'FakeReload');
+        edge(f, q.exposedObserved && q.movementObserved, q.episode, 'CoverFeint');
       } else if (f === 'D02' && d.doorJumpPeek) {
         const q = d.doorJumpPeek;
-        edge(f, q.takeoffObserved, q.door + '/' + q.target, T('Doorway jump'));
+        edge(f, q.takeoffObserved, q.door + '/' + q.target, 'DoorwayJump');
       } else if (f === 'D04' && d.doorStepPeek) {
         const q = d.doorStepPeek;
-        edge(f, q.arrived && q.looking, q.door + '/' + q.peek, T('Doorway peek'));
+        edge(f, q.arrived && q.looking, q.door + '/' + q.peek, 'DoorwayPeek');
       } else if (f === 'D05' && d.doorFakeGrenade) {
         const q = d.doorFakeGrenade;
-        edge(f, q.state === 'completed' && q.handsObserved, q.opportunity, T('Fake grenade'));
+        edge(f, q.state === 'completed' && q.handsObserved, q.opportunity, 'FakeGrenade');
       } else if (f === 'D06' && d.doorFakeMedical) {
         const q = d.doorFakeMedical, med = q.medical;
-        edge(f, q.state === 'completed' && q.handsObserved && med && med.consumptionObserved === false && !med.medicalHandoff, q.opportunity, T('Fake heal'));
+        edge(f, q.state === 'completed' && q.handsObserved && med && med.consumptionObserved === false && !med.medicalHandoff, q.opportunity, 'FakeHeal');
       } else if ((f === 'D07' || f === 'D08') && d.doorRoomClear) {
         const q = d.doorRoomClear;
-        edge(f, q.thresholdCrossed && q.movementObserved, q.door + '/' + q.target, T('Entered room'));
+        edge(f, q.thresholdCrossed && q.movementObserved, q.door + '/' + q.target, 'EnteredRoom');
       }
     }
     actionTrackOf.set(events, track);
@@ -13789,8 +13911,8 @@
       const state = orbitGoalState(goal, squad);
       if (state !== 'active' && state !== 'paused') continue;
       const detail = orbitGoalDetail(goal, state, squad);
-      if (!detail) continue;
-      objectives.push(orbitGoalName(goal) + ' · ' + (state === 'paused' ? orbitStateNames.paused + ' · ' : '') + detail);
+      if (!detail && !isFullLootSweep(goal)) continue;
+      objectives.push([orbitGoalName(goal), state === 'paused' ? orbitStateNames.paused : '', detail].filter(Boolean).join(' · '));
     }
     const print = JSON.stringify([title, rows, objectives]);
     if (print !== actionPrint) {
@@ -14610,7 +14732,7 @@
     return [squad.SquadId, goal.X, goal.Z, goal.Y, goal.KillsRoamStartedAt].join('/');
   }
   function orbitGoalDetail(o, state, squad) {
-    if (o.Type === 'LootValue' && Number.isFinite(o.LootValueTotal)) return roubles(o.LootValueTotal);
+    if (o.Type === 'LootValue') return Number.isFinite(o.LootValueTotal) ? roubles(o.LootValueTotal) : '';
     if (state === 'done' || state === 'failed') return '';
     const at = replay ? replay.mainTimes.get(orbitMain?.n) : orbitReceivedAt;
     const age = at == null ? 0 : Math.max(0, ((replay ? replay.at : performance.now()) - at) / 1000);
@@ -14677,12 +14799,18 @@
       if (!here) continue;
       const goals = list(squad.MainObjectives).filter(o => o && Number.isFinite(o.X) && Number.isFinite(o.Z));
       goals.forEach(o => {
+        let rushPoints = list(o.RushPoints);
+        if (o.OperationId === 'Spawn' || o.OperationName === 'Spawn rush') {
+          // ORBIT reports every candidate and uses the first as the goal position until it selects one.
+          rushPoints = rushPoints.filter(p => p?.State === 'current');
+          if (!rushPoints.length) return;
+        }
         if (offFloor(o.X, o.Z, o.Y)) return;
         const s = toScreen(o.X, o.Z), r = (shown ? 10 : 8) * scale, state = orbitGoalState(o, squad);
         const what = orbitGoalName(o), status = orbitStateNames[state], detail = orbitGoalDetail(o, state, squad);
         ctx.globalAlpha = focus && !shown ? .38 : shown || state === 'active' ? 1 : .74;
         // the places the squad is to sweep (a rush), each a ring named over its top: what for, and by whom
-        for (const p of rush ? list(o.RushPoints) : []) {
+        for (const p of rush ? rushPoints : []) {
           if (!p || !Number.isFinite(p.X) || !Number.isFinite(p.Z)) continue;
           const at = toScreen(p.X, p.Z), rr = Math.max(4 * scale, (p.Radius || 0) * zoom);
           if (at[0] + rr < 0 || at[1] + rr < 0 || at[0] - rr > vw || at[1] - rr > vh) continue;

@@ -223,6 +223,8 @@ namespace Satellite.Client
         private const int MostLength = 32768;
         private static readonly System.Collections.Generic.Queue<string> Heard = new System.Collections.Generic.Queue<string>();
         private static readonly System.Collections.Generic.Dictionary<string, Squad> Squads = new System.Collections.Generic.Dictionary<string, Squad>();
+        // COMET gives the motive on selection and confirms SAIN took the action on acceptance.
+        private static readonly Dictionary<string, Newtonsoft.Json.Linq.JObject> AvoidanceSelections = new Dictionary<string, Newtonsoft.Json.Linq.JObject>();
         private static Action<string> _listener;
         private static bool _saidUnread;
         private static bool _saidHeard;
@@ -286,7 +288,13 @@ namespace Satellite.Client
                 action = stage >= 0 && (string.CompareOrdinal(json, stage + 9, "performed\"", 0, 10) == 0
                     || string.CompareOrdinal(json, stage + 9, "activity-", 0, 9) == 0);
             }
-            if (!action && json[at + 1] == 'S' && json[at + 2] == '1' && (json[at + 3] == '0' || json[at + 3] == '1') && json[at + 4] == '"')
+            if (string.CompareOrdinal(json, at, "\"A14\"", 0, 5) == 0)
+            {
+                // Only copy the event header, even if Extended attached a full configuration.
+                json = Cut(json, null);
+                if (json == null) return;
+            }
+            else if (!action && json[at + 1] == 'S' && json[at + 2] == '1' && (json[at + 3] == '0' || json[at + 3] == '1') && json[at + 4] == '"')
             {
                 json = Cut(json, json[at + 3] == '0' ? "squadGrenade" : "siege");
                 if (json == null)
@@ -336,7 +344,8 @@ namespace Satellite.Client
             Keep(cut, json, "profileId", whose);
             Keep(cut, json, "name", whose);
             Keep(cut, json, "decision", whose);
-            var from = json.IndexOf("\"" + part + "\":{", whose, StringComparison.Ordinal);
+            if (part == null) Keep(cut, json, "reason", 0);
+            var from = part == null ? -1 : json.IndexOf("\"" + part + "\":{", whose, StringComparison.Ordinal);
             var to = from < 0 ? -1 : json.IndexOf('}', from);
             if (to > from && to - from < 2048)
             {
@@ -434,6 +443,7 @@ namespace Satellite.Client
             }
 
             Squads.Clear();
+            AvoidanceSelections.Clear();
             MagStages.Clear();
         }
 
@@ -499,6 +509,38 @@ namespace Satellite.Client
             return value != null && value.Type == Newtonsoft.Json.Linq.JTokenType.Object ? value : null;
         }
 
+        private static void Avoidance(Newtonsoft.Json.Linq.JObject said, string profileId, string stage)
+        {
+            if (profileId.Length == 0) return;
+            if (stage == "released" || stage == "rejected")
+            {
+                AvoidanceSelections.Remove(profileId);
+                return;
+            }
+            var action = Word(said, "decision");
+            if ((action != "LetEnemyPass" && action != "BreakContact") || !Amount(said, "realtime", out var when)) return;
+            if (stage == "selected")
+            {
+                AvoidanceSelections[profileId] = said;
+                return;
+            }
+            if (stage != "accepted") return;
+
+            AvoidanceSelections.TryGetValue(profileId, out var selected);
+            AvoidanceSelections.Remove(profileId);
+            // SAIN accepts in the same decision frame. A late or missing selection should not supply a motive.
+            var reason = Word(selected, "decision") == action && Word(selected, "session") == Word(said, "session")
+                && Amount(selected, "realtime", out var chosen) && when >= chosen && when - chosen < 1f
+                ? Word(selected, "reason") : "";
+            Events.Add("comet.gesture", profileId, Word(said, "name"), when, to =>
+            {
+                to.Append("{\"action\":");
+                World.Text(to, action);
+                if (reason.Length != 0) { to.Append(",\"reason\":"); World.Text(to, reason); }
+                to.Append('}');
+            });
+        }
+
         private static void Read(string json)
         {
             Newtonsoft.Json.Linq.JObject said;
@@ -511,6 +553,11 @@ namespace Satellite.Client
             var profileId = Word(said, "profileId");
             var feature = Word(said, "feature");
             var stage = Word(said, "stage");
+            if (feature == "A14")
+            {
+                Avoidance(said, profileId, stage);
+                return;
+            }
             bool activity = stage == "activity-start" || stage == "activity-end";
             if ((stage == "performed" || activity) && profileId.Length > 0 && Amount(said, "realtime", out var performed))
             {
