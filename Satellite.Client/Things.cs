@@ -531,7 +531,7 @@ namespace Satellite.Client
                     to.Append(',');
                     World.Text(to, body.PlayerProfileID != null && World.Names.TryGetValue(body.PlayerProfileID, out var name) ? name : "");
                     to.Append(',');
-                    World.Text(to, body.Side.ToString());
+                    World.Text(to, body.PlayerProfileID != null && World.Sides.TryGetValue(body.PlayerProfileID, out var side) ? side : body.Side.ToString());
                     to.Append(',').Append(body.PlayerProfileID != null && World.KilledByPlayers.Contains(body.PlayerProfileID) ? '1' : '0');
                     to.Append(',');
                     World.Text(to, body.PlayerProfileID ?? "");

@@ -388,6 +388,7 @@ namespace Satellite.Client
                 Names.Clear();
                 LeftFor.Clear();
                 Kinds.Clear();
+                Sides.Clear();
                 Ids.Clear();
                 Born.Clear();
                 Shots.Forget();
@@ -514,6 +515,37 @@ namespace Satellite.Client
         // and the kind each was ("Scav", "Boss"), so a body can say what it was
         internal static readonly Dictionary<string, string> Kinds = new Dictionary<string, string>();
 
+        // and the side of each player and PMC ("Usec", "Bear"), so a body can say it
+        internal static readonly Dictionary<string, string> Sides = new Dictionary<string, string>();
+
+        // a player's side: "Usec", "Bear" or "Savage". (SPT 5.0, the game's 1.3.5: a PMC bot's own side doesn't say
+        // it's one (the raid of 2026-11-30 had them all as "Other AI"); its role, pmcUSEC or pmcBEAR, does.)
+        internal static string SideOf(Player player)
+        {
+            try
+            {
+                var settings = player.Profile?.Info?.Settings;
+                if (settings != null)
+                {
+                    if (settings.Role == WildSpawnType.pmcUSEC)
+                    {
+                        return "Usec";
+                    }
+
+                    if (settings.Role == WildSpawnType.pmcBEAR)
+                    {
+                        return "Bear";
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // by its side, then
+            }
+
+            return player.Side.ToString();
+        }
+
         // a person's or a PMC bot's level, and the group they came in with
         private static void Describe(Dot dot, Player player)
         {
@@ -524,8 +556,12 @@ namespace Satellite.Client
                 {
                     dot.Level = player.Profile?.Info != null ? player.Profile.Info.Level : 0;
                     dot.Group = player.GroupId;
-                    dot.Side = player.Side.ToString();
+                    dot.Side = SideOf(player);
                     dot.BotLevel = 0;
+                    if (!string.IsNullOrEmpty(player.ProfileId))
+                    {
+                        Sides[player.ProfileId] = dot.Side;
+                    }
                 }
                 else if (!dot.Person)
                 {
@@ -879,7 +915,8 @@ namespace Satellite.Client
                     return "Friendly Player";
                 }
 
-                if (player.Side == EPlayerSide.Bear || player.Side == EPlayerSide.Usec)
+                var side = SideOf(player);
+                if (side == "Bear" || side == "Usec")
                 {
                     return "Enemy Player";
                 }

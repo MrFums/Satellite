@@ -43,8 +43,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 {
     public const string Root = "/satellite";
 
-    // a report from the game is small; a map tile is under a megabyte
+    // a report from the game is small; a map tile is under a megabyte as JPEG
     private const int MaxBody = 4_000_000;
+    // SPT 5.0's scanner sends its tiles as PNG: 1024 by 1024 RGBA, at worst (nothing compressible) about 4.2 MB
+    private const int MaxTile = 12_000_000;
     // a game not heard from for this long (milliseconds) has gone
     private const int GoneAfter = 15_000;
 
@@ -1908,7 +1910,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         var query = context.Request.Query;
         var location = query["loc"].ToString();
         var version = query["v"].ToString();
-        var body = await ReadAtMost(context.Request.Body, cancellationToken);
+        var body = await ReadAtMost(context.Request.Body, cancellationToken, most: MaxTile);
         var isJpeg = body.Length > 4 && ((body[0] == 0xFF && body[1] == 0xD8) || IsPng(body));
         if (!LocationName().IsMatch(location) || !VersionName().IsMatch(version) || !isJpeg
             || !Whole(query["x"], MaxTilesAcross, out var x) || !Whole(query["y"], MaxTilesAcross, out var y))
@@ -2392,10 +2394,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
     // length: how long the sender said it is, when it did. Then it's read straight into an array of that size; else
     // through a buffer that's borrowed and given back (one made for every request, ten a second for each game, is a
-    // lot for the server to clear away).
-    private static async Task<byte[]> ReadAtMost(Stream stream, CancellationToken cancellationToken, long? length = null)
+    // lot for the server to clear away). most: the longest body taken; a longer one reads as none.
+    private static async Task<byte[]> ReadAtMost(Stream stream, CancellationToken cancellationToken, long? length = null, int most = MaxBody)
     {
-        if (length > MaxBody)
+        if (length > most)
         {
             return [];
         }
@@ -2420,7 +2422,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             int read;
             while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
             {
-                if (buffer.Length + read > MaxBody)
+                if (buffer.Length + read > most)
                 {
                     return [];
                 }

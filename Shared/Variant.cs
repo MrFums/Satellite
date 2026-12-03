@@ -359,17 +359,65 @@ namespace Satellite.Shared
         // The season the game shows, which SPT picks by the date: in winter the ground is all under snow, late in autumn
         // and early in spring there are patches of it, and so is a picture taken then. A map captured in one of those is
         // taken again in the first raid that isn't (a map of the season of its own is captured apart: SeasonSuffix).
+        // (SPT 5.0, the game's 1.3.5: the raid's own controller, GameWorld.SeasonsController, first. The static
+        // Seasons.Controller said Autumn on Customs right after the raid's SeasonsController.Run was given Summer.)
         internal static string Season()
         {
             try
             {
-                var controller = Seasons.Controller;
+                var controller = RaidSeasons() ?? Seasons.Controller;
                 return controller != null ? controller.Season.ToString() : null;
             }
             catch (Exception)
             {
                 return null;
             }
+        }
+
+        private static ISeasonsController RaidSeasons()
+        {
+            try
+            {
+                return Singleton<GameWorld>.Instance?.SeasonsController;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        // what each of the game's season controllers says, for the log: the raid's and the static one, whether they're
+        // one, and their status
+        internal static string SeasonsSaid()
+        {
+            string Say(ISeasonsController c)
+            {
+                if (c == null)
+                {
+                    return "none";
+                }
+
+                try
+                {
+                    return c.Season + " (status " + c.Status + ", " + System.Runtime.InteropServices.Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_name(Il2CppInterop.Runtime.IL2CPP.il2cpp_object_get_class(c.Pointer))) + " " + c.Pointer.ToString("X") + ")";
+                }
+                catch (Exception e)
+                {
+                    return "unreadable: " + e.Message;
+                }
+            }
+
+            ISeasonsController raid = RaidSeasons(), any = null;
+            try
+            {
+                any = Seasons.Controller;
+            }
+            catch (Exception)
+            {
+                // none
+            }
+
+            return "the raid's " + Say(raid) + "; the static one " + Say(any);
         }
 
         internal static bool Snowy(string season)

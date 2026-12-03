@@ -1661,5 +1661,13 @@ fumsLang({
 "COMET decides only once a bot is fighting: it made no decision for this one by this moment.": "COMET solo decide cuando un bot está combatiendo: no tomó ninguna decisión para este hasta este momento.",
 "Its first decision, at {t}": "Su primera decisión, en {t}",
 "Flagged by PBT: point at it for why": "Marcado por PBT: señálalo para ver por qué",
-"A brief action, as it happens: a peek, a jump, a feint": "Una acción breve, en el momento: un vistazo, un salto, una finta"
+"A brief action, as it happens: a peek, a jump, a feint": "Una acción breve, en el momento: un vistazo, un salto, una finta",
+"Chance": "Probabilidad",
+"Flea": "Mercadillo",
+"Press to sort": "Pulsa para ordenar",
+"{n} things": "{n} cosas",
+"…and {n} less likely things ({p} together)": {
+"one": "…y {n} cosa menos probable ({p} en total)",
+"other": "…y {n} cosas menos probables ({p} en total)"
+}
 });

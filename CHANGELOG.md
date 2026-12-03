@@ -10,6 +10,16 @@ For SPT 5.0. (Satellite 1.x is for SPT 4.1.)
 - The keys that open the map (Left Alt + M, Left Alt + H) are read from Windows, and only while the game's window is in front.
 - With Better Flea, prices come from Better Flea for SPT 5.0.
 - Some quests in SPT 5.0 have no name in the game's data: the page shows their id.
+- PMC bots are shown as PMCs again (SPT 5.0's are told by their role, not their side), on the map, as bodies and in the kill feed.
+- A loot spawn or a container pressed: everything it can spawn or hold, in a card that stays open, in columns side by side. Press Item, Chance or Flea at the top of a column to sort by it; press again for the other way. Escape or a press anywhere else shuts it.
+- A loot spawn's "if it spawns, one of" chances add up to 100% as shown: rounding no longer leaves 99.8% (41, 36, 13 and 10, not 41, 36, 13 and 9.8). Equal chances always show equal: eight at 12.5% show as 12.5%, not as 12 and 13.
+- A container's "There in ...% of raids" is worked out as SPT 5.0 picks the containers of a raid: by its group (so many of these bags, so many of those barrels), and those in no group drawn again among themselves. It was the container's own chance alone, often twice what it is (Customs' blue barrels: 44%, where they're there in about 22%). Maps where SPT puts every container out (Icebreaker, Terminal, Ground Zero's start) show them all there. What a map is worth in Explore goes by the same chances.
+- A container lists everything it can hold, not its likeliest 60: keys in jackets and drawers, scopes in weapon boxes and the rest are found by a search, and are in its card.
+- A quest item always put in one container (Ground Zero's and Streets' few) is in that container's list and card, at 100%, and found by a search.
+- A loot spawn lists its likeliest 40 things and every rare one, as before; when that leaves some out, its card and the box by the pointer say how many, and how likely they are together.
+- What SPT 5.0 never spawns isn't listed: items on SPT's loot blacklist (configs/item.json `lootableItemBlacklist`, and what mods add to it), Christmas's containers and spawns while it isn't Christmas, the Scourge's while it isn't on, the spawns a map's `looseLootBlacklist` takes out. Events' items out of season are left out only while no event is on, as SPT does.
+- A spawn point that always spawns (forced, or marked to spawn always) shows the one thing SPT puts there.
+- The static loot multiplier (configs/location.json `staticLootMultiplier`) counts, and both multipliers take their `default` for a map that isn't listed.
 
 
 ## 1.1.0
