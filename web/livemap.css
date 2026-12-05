@@ -70,6 +70,8 @@ html, body, #stage { cursor: var(--cur); }
      (livemap.js puts "zooming" on it, and takes it off a moment after): stretched then, drawn again sharp after */
 }
 #layers.zooming { will-change: transform; }
+/* the map's own tiles, in one box at the map's middle (its tiles are placed from there, as from #layers) */
+#mapTiles { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 #layers img {
   position: absolute;
   /* every tile's box is this, whatever its picture's size: it's put in its place and sized by a transform
@@ -116,7 +118,7 @@ html, body, #stage { cursor: var(--cur); }
 #floorShade { position: absolute; pointer-events: none; background: #05060a; opacity: var(--floor-dim, 0.7); }
 #floorShade[hidden] { display: none; }
 /* Grey round a floor (Settings > View): the map's own pictures and the building's other floors without colour */
-body.floorGrey #layers.dim > img { filter: grayscale(1); }
+body.floorGrey #layers.dim > #mapTiles { filter: grayscale(1); }
 body.floorGrey #floorLayer .floorPart.other { filter: brightness(calc(1 - 0.85 * var(--floor-dim, 0.7))) grayscale(1); }
 /* Hide other floors (Settings > View): the building's other floors dark, only the floor shown drawn */
 body.floorHide #floorLayer .floorPart.other { filter: none; background: #08090d; }
