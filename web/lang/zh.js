@@ -934,7 +934,7 @@ fumsLang({
 "Map scans by Fums,": "地图采集：Fums，",
 "Use, share and change them with credit. Not for sale.": "可署名使用、分享和修改，不得出售。",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov 归 Battlestate Games 所有。Satellite 是玩家自制模组，并非由其制作或支持。",
-"Satellite 1.1.0, made by Fums. Press for the credits and the map licence": "Satellite 1.1.0，作者 Fums。点击查看致谢和地图许可",
+"Satellite 1.1.1, made by Fums. Press for the credits and the map licence": "Satellite 1.1.1，作者 Fums。点击查看致谢和地图许可",
 "Transits": "转移点",
 "Transit": "转移点",
 "Transit to {map}": "前往{map}的转移点",

@@ -656,6 +656,8 @@
   let floorEdge = [];           // the outline of where that floor is: [east, north, east, north] lines
   let floorOwn = [];            // in a building: the outline of the floor shown itself, where it's less than the building
   let period = 100;             // milliseconds between the game's reports, about
+  let replayGap = 100;          // and in a replay, between the recording's reports, in the raid's time
+  let glideAt = -1;             // the time in the raid of the recorded report being taken (-1: a live one)
   let told = 0;
   let places = null;            // where things stand on the map shown: { loc, boxes, locks, spawns, names }
   let lootTable = null;         // where loot can spawn on it and what, from the server's loot tables (see readSpawns)
@@ -2235,6 +2237,11 @@
     tiles = [];
     tilesPrint = '';
     lapShown = 0;
+    // the map's own tiles, all in one box: Grey round a floor greys the box, once, not each of a thousand tiles
+    // (Firefox drew every tile's filter on its own each time the map moved, and was slow in buildings)
+    const tilesEl = document.createElement('div');
+    tilesEl.id = 'mapTiles';
+    layersEl.appendChild(tilesEl);
     for (let row = 0; row < map.rows; row++) {
       for (let col = 0; col < map.cols; col++) {
         const img = new Image();
@@ -2244,7 +2251,7 @@
         img.bx = (map.min.x + col * map.tile);
         img.by = -(map.min.y + (row + 1) * map.tile);
         layTile(img);
-        layersEl.appendChild(img);
+        tilesEl.appendChild(img);
         tiles.push({ img, col, row, at: row * map.cols + col, want: '' });
       }
     }
@@ -5757,6 +5764,8 @@
 
   function take(message, replayed) {
     const now = performance.now();
+    // when a moving marker's glide to its new place starts: now, or in a replay the report's own time in the raid
+    const t0 = glideAt >= 0 ? glideAt : now;
     const d = message.d;
     if (!d || message.age > 5000) return;
     // while a recorded raid plays, only its reports are taken; the game's own wait until it's left
@@ -5807,7 +5816,7 @@
         if (d.me) wantMe(d.me);
         for (const row of rows) {
           const m = liveById.get(row[0]);
-          if (m) { m.p[0] = row[1]; m.p[1] = row[2]; m.p[2] = row[3]; m.r = row[4]; m.fx = m.cx; m.fy = m.cy; m.t0 = now; }
+          if (m) { m.p[0] = row[1]; m.p[1] = row[2]; m.p[2] = row[3]; m.r = row[4]; m.fx = m.cx; m.fy = m.cy; m.t0 = t0; }
         }
         return;
       }
@@ -5818,7 +5827,7 @@
       takeShots(d.sh, now);
       for (const row of d.m || []) {
         const m = liveById.get(row[0]);
-        if (m) { m.p[0] = row[1]; m.p[1] = row[2]; m.p[2] = row[3]; m.r = row[4]; m.fx = m.cx; m.fy = m.cy; m.t0 = now; }
+        if (m) { m.p[0] = row[1]; m.p[1] = row[2]; m.p[2] = row[3]; m.r = row[4]; m.fx = m.cx; m.fy = m.cy; m.t0 = t0; }
       }
       return;
     }
@@ -5840,7 +5849,7 @@
         m.cr = glide ? old.cr : m.r;
         m.fx = m.cx;
         m.fy = m.cy;
-        m.t0 = now;
+        m.t0 = t0;
         if (m.t) { m.tn = m.t; m.t = latin(m.t); }
         trimBrains(m);
         liveById.set(m.id, m);
@@ -5972,7 +5981,7 @@
   function wantMe(at) {
     if (!me) me = { cx: at[0], cy: at[1], cz: at[2] };
     me.x = at[0]; me.y = at[1]; me.z = at[2];
-    me.fx = me.cx; me.fy = me.cy; me.t0 = performance.now();
+    me.fx = me.cx; me.fy = me.cy; me.t0 = glideAt >= 0 ? glideAt : performance.now();
     me.in = at.length > 4 ? !!at[4] : undefined;
   }
   // another game is shown from here on
@@ -8576,7 +8585,11 @@
         const far = Math.abs(x - o.fx) + Math.abs(y - o.fy) > 40;
         // (past 1: the next report is late, which a phone on Wi-Fi gets often; it goes on the way it went for up to
         // one more report's time, instead of standing still until it comes)
-        const k = far ? 1 : Math.min(2, Math.max(0, (clock - o.t0) / (period * 1.1)));
+        // (in a replay: by the replay's clock, over the time between its reports in the raid, and never past the
+        // report: at 16x several reports come in one frame, and the wall clock, with the glide carried on past
+        // its end, sent everything far beyond where it was and back again each frame)
+        const k = far ? 1 : replay ? Math.min(1, Math.max(0, (replay.at - o.t0) / replayGap))
+          : Math.min(2, Math.max(0, (clock - o.t0) / (period * 1.1)));
         // (still on its way: drawn again. Not once it's as far as it goes: a paused replay, or a game gone quiet, kept
         // the whole map drawn again sixty times a second with nothing moving)
         if (k > 1 && k < 2) dirty = true;
@@ -9965,7 +9978,9 @@
     return 0;
   }
   function feedReplay(i) {
+    glideAt = replay.times[i];
     try { take({ sid: REPLAY_SID, name: replay.about.name || '', age: 0, rp: 1, d: JSON.parse(replay.lines[i]) }, true); } catch (e) { /* a line cut short */ }
+    glideAt = -1;
   }
   // To a moment of the raid: the last full report before it, the fast ones since, and what had happened by then.
   function seekReplay(to) {
@@ -9983,6 +9998,16 @@
     replaySeeking = true;
     feedReplay(key);
     for (let i = key + 1; i <= last; i++) feedReplay(i);
+    // everybody exactly where the reports by then put them, at once: nobody glides (or jumps, from far) there from
+    // where they were drawn before the seek
+    for (const m of live) {
+      if (!m.dyn) continue;
+      m.cx = m.fx = m.p[0];
+      m.cy = m.fy = m.p[1];
+      m.cz = m.p[2];
+      m.cr = m.r;
+    }
+    if (me) { me.cx = me.fx = me.x; me.cy = me.fy = me.y; me.cz = me.z; }
     // what had happened by then, none of it told as news
     eventsSeen = new Set();
     killEvents = [];
@@ -10117,7 +10142,10 @@
       const i = r.next;
       feedReplay(i);
       if (r.lines[i].indexOf('"own":') >= 0) continue;
-      if (r.paced >= 0 && r.paced < i) period = Math.min(1000, Math.max(16, (r.times[i] - r.times[r.paced]) / r.speed));
+      if (r.paced >= 0 && r.paced < i) {
+        period = Math.min(1000, Math.max(16, (r.times[i] - r.times[r.paced]) / r.speed));
+        replayGap = Math.min(1000, Math.max(16, r.times[i] - r.times[r.paced]));
+      }
       r.paced = i;
     }
     if (r.at >= r.total) { r.at = r.total; r.playing = false; }

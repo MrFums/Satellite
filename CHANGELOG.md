@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1
+
+- A replay's timeline pressed or dragged: every marker is at once where the recording has it at that moment. Markers no longer glide, or jump, there from where they were before.
+- A replay played fast (4×, 8×, 16×): the markers move as smoothly as at 1×, where they jumped from place to place.
+- In a building, with Grey round a floor on, the map round it is greyed all at once instead of picture by picture: it looks the same, and moving the map is much quicker in Firefox.
+- Raid history has marker switches of its own: `"history": { "markers": { ... } }` in config.jsonc, every kind on as shipped. A kind the live map's `"markers"` keeps off (enemy PMCs, say) is still recorded for the replay, and a kind `"history"` `"markers"` turns off is left out of the recording.
+- A raid with a kind in it that the live map keeps off opens in Raid history once the raid is over, not while it's still going.
+- ORBIT's goals in the normal replay (by Chazut): a full loot sweep has its own badge (F) and name, and its state follows the recording; spawn rushes, boss rushes and the other rush targets are named.
+- COMET's tactics in the normal replay (by Chazut): bots preparing, faking and crossing doorways, covering the entry team, holding fire for teammates, moving to cover and ending a search, over the bot's marker and in the followed bot's line. Settings > COMET actions picks which show (all but Lowered sights while moving and Moved head in combat, as shipped).
+- COMET's reason for avoiding something is read from the event itself.
+
 ## 1.1.0
 
 - On a phone, History is the last of the buttons down the map's right edge, and takes you to the raid history.

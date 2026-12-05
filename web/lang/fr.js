@@ -946,7 +946,7 @@ fumsLang({
 "Map scans by Fums,": "Captures des cartes par Fums,",
 "Use, share and change them with credit. Not for sale.": "Utilisez-les, partagez-les et modifiez-les en citant l’auteur. Pas de vente.",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov appartient à Battlestate Games. Satellite est un mod de fan, ni fait ni soutenu par eux.",
-"Satellite 1.1.0, made by Fums. Press for the credits and the map licence": "Satellite 1.1.0, créé par Fums. Appuyez pour les crédits et la licence des cartes",
+"Satellite 1.1.1, made by Fums. Press for the credits and the map licence": "Satellite 1.1.1, créé par Fums. Appuyez pour les crédits et la licence des cartes",
 "Transits": "Transits",
 "Transit": "Transit",
 "Transit to {map}": "Transit vers {map}",
