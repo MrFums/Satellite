@@ -15,7 +15,8 @@ namespace Satellite.Server;
 //    "wishG":{tpl: its wishlist group, as the game numbers them: 0 Tasks, 1 Hideout, 2 Barter, 3 Equipment, 4 Other},
 //    "names":{tpl: as in api/things},
 //    "friends":[{"sid","name","quests":[as above]}]}
-// A goal that wants items found in raid has "fir":1, and "n": how many it wants.
+// A goal that wants items found in raid has "fir":1, and "n": how many it wants. A quest of the main story (the game's
+// story chapters, 1.0 and later) has "story":1; "storyZones" lists the places only the main story sends you to.
 // "friends" holds the quests of the other players in the same Fika raid (the raid's host reports, so who's in it is
 // known), so a page can show what they're after too.
 // "quests" holds the quests the player has started, each with the goals not done yet. "zones" holds every place any
@@ -141,7 +142,76 @@ public partial class LiveMapRoute
         return goal;
     }
 
+    private Dictionary<string, string>? _chapterOf;
+
+    // A step of a story chapter has no name of its own (the game shows it under its chapter): the chapter's, which
+    // lists it among its goals ("a quest done"), as "Tour"
+    private string? ChapterName(string questId, Func<string, string> text)
+    {
+        if (_chapterOf == null)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (id, quest) in templates.Quests)
+            {
+                foreach (var condition in quest.Conditions?.AvailableForFinish ?? [])
+                {
+                    if (condition.ConditionType == "Quest")
+                    {
+                        foreach (var target in Values(condition.Target))
+                        {
+                            map.TryAdd(target, id.ToString());
+                        }
+                    }
+                }
+            }
+
+            _chapterOf = map;
+        }
+
+        // up to a named one (a step can sit under a step)
+        var at = questId;
+        for (var up = 0; up < 4 && _chapterOf.TryGetValue(at, out var parent); up++)
+        {
+            if (text(parent + " name") is { Length: > 0 } name)
+            {
+                return name;
+            }
+
+            at = parent;
+        }
+
+        return null;
+    }
+
     private JsonObject? _questZones;
+    private JsonArray? _storyZones;
+    private HashSet<string>? _storyItems;
+
+    // The items the main story's quests want (the game marks those quests isStoryQuest), for the page to show the
+    // story's quest items apart from the traders'
+    private HashSet<string> StoryItems()
+    {
+        if (_storyItems != null)
+        {
+            return _storyItems;
+        }
+
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (_, quest) in templates.Quests)
+        {
+            if (quest.IsStoryQuest != true)
+            {
+                continue;
+            }
+
+            foreach (var condition in quest.Conditions?.AvailableForFinish ?? [])
+            {
+                found.UnionWith(GoalOf(condition).Items);
+            }
+        }
+
+        return _storyItems = found;
+    }
 
     // The keys there are: every kind of item whose kinds above it lead to "Key" (mechanical keys and keycards)
     private const string KeyKind = "543be5e94bdc2df1348b4568";
@@ -338,10 +408,15 @@ public partial class LiveMapRoute
             var started = new JsonObject
             {
                 ["id"] = quest.Id.ToString(),
-                ["name"] = text(quest.Id + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? quest.Id.ToString(),
+                ["name"] = text(quest.Id + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? ChapterName(quest.Id.ToString(), text) ?? quest.Id.ToString(),
                 ["trader"] = text(quest.TraderId + " Nickname"),
                 ["goals"] = goals
             };
+            if (quest.IsStoryQuest == true)
+            {
+                started["story"] = 1;
+            }
+
             if (QuestLocation(quest.Location, captured) is { } loc)
             {
                 started["loc"] = loc;
@@ -402,12 +477,16 @@ public partial class LiveMapRoute
             if (_questZones == null)
             {
                 _questZones = new JsonObject();
+                // the places a story quest sends you to and no trader's quest does
+                var story = new HashSet<string>(StringComparer.Ordinal);
+                var traders = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (questId, quest) in templates.Quests)
                 {
                     foreach (var condition in quest.Conditions?.AvailableForFinish ?? [])
                     {
                         foreach (var zone in GoalOf(condition).Zones)
                         {
+                            (quest.IsStoryQuest == true ? story : traders).Add(zone);
                             if (!_questZones.ContainsKey(zone))
                             {
                                 _questZones[zone] = Text(questId + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? "";
@@ -415,6 +494,8 @@ public partial class LiveMapRoute
                         }
                     }
                 }
+
+                _storyZones = new JsonArray(story.Except(traders).Select(z => (JsonNode?)z).ToArray());
             }
         }
 
@@ -423,11 +504,12 @@ public partial class LiveMapRoute
             ["sid"] = session.Id,
             ["quests"] = list,
             ["zones"] = _questZones.DeepClone(),
+            ["storyZones"] = _storyZones?.DeepClone() ?? new JsonArray(),
             ["wish"] = new JsonArray(wish.Distinct().Select(w => (JsonNode?)w).ToArray()),
             ["keys"] = KeysOf(pmc?.Inventory, session.Raid ? session.KeysCarried : null),
             ["wishG"] = wishGroups,
             ["friends"] = friends,
-            ["names"] = Names(named, session.Id)
+            ["names"] = Names(named)
         }.ToJsonString();
     }
 }

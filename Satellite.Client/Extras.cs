@@ -41,6 +41,7 @@ namespace Satellite.Client
             }
 
             Recorded.Hook();
+            Recorded.HookPadlocks();
             ContactSharing.Hook();
             After(Types.Find("SAIN.Components.PlayerComponentSpace.PlayerComponent"), "PlayVoiceLine",
                 typeof(Recorded), nameof(Recorded.VoicePlayed));

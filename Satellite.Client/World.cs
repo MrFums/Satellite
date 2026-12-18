@@ -50,6 +50,9 @@ namespace Satellite.Client
             public string Side;
             public bool Person;
             public bool PlayerScav;
+            // an AI player scav's "player": the PMC name SPT gives it (as a player's scav has its owner's), when its
+            // own name doesn't already say it ("scav (PMC)")
+            public string MainName;
             // a bot: how hard it is ("easy" to "impossible"), SAIN's personality for it, the brain layer deciding
             // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move COMET
             // has it making in a fight
@@ -573,6 +576,8 @@ namespace Satellite.Client
                 {
                     dot.Difficulty = info.Settings.BotDifficulty.ToString();
                     dot.PlayerScav = IsPlayerScav(player.Side, info.Settings.Role, info.MainProfileNickname, info.Nickname);
+                    dot.MainName = dot.PlayerScav && !string.IsNullOrEmpty(info.MainProfileNickname)
+                        && (info.Nickname == null || !info.Nickname.Contains(" (")) ? info.MainProfileNickname : null;
                 }
             }
             catch (Exception)
@@ -618,20 +623,14 @@ namespace Satellite.Client
                     loaded.Add(assembly.GetName().Name);
                 }
 
-                if (loaded.Contains("BlackDiv"))
-                {
-                    has.Add("Black Division");
-                }
-
+                // SPT 5.0 (game 1.x): Black Division, the RUAF (vsRF) and civilians are the game's own now, so their
+                // switches are always offered; the mods only bring the RUAF's remnant
+                has.Add("Black Division");
+                has.Add("RUAF");
+                has.Add("Civilian");
                 if (loaded.Contains("RUAFComeHomePlugin"))
                 {
-                    has.Add("RUAF");
                     has.Add("RUAF Remnant");
-                }
-
-                if (loaded.Contains("ManimalTerminalClient"))
-                {
-                    has.Add("Civilian");
                 }
 
                 if (loaded.Contains("UNTARGHPlugin"))
@@ -969,7 +968,8 @@ namespace Satellite.Client
                     return "Combine";
                 }
 
-                if (role == "exUsec")
+                // (exUsecFree: the game's 1.x rogue let loose from the base)
+                if (role == "exUsec" || role == "exUsecFree")
                 {
                     return "Rogue";
                 }
@@ -979,7 +979,11 @@ namespace Satellite.Client
                     return "Smuggler";
                 }
 
-                if (BlackDivision.Contains(role) || role.StartsWith("blackDiv", StringComparison.OrdinalIgnoreCase))
+                // (the game's own since 1.x: blackDivision, pmcBotBlackDiv(Season), bossBullyBlackDiv and its followers, and
+                // Wedge, their boss, on Labs too: bossWedge(Lab), followerWedgeLab)
+                if (BlackDivision.Contains(role) || role.StartsWith("blackDiv", StringComparison.OrdinalIgnoreCase)
+                    || role.IndexOf("BlackDiv", StringComparison.OrdinalIgnoreCase) >= 0
+                    || role.StartsWith("bossWedge", StringComparison.OrdinalIgnoreCase) || role.StartsWith("followerWedge", StringComparison.OrdinalIgnoreCase))
                 {
                     return "Black Division";
                 }
@@ -989,7 +993,10 @@ namespace Satellite.Client
                     return "RUAF Remnant";
                 }
 
-                if (Ruaf.Contains(role) || role.StartsWith("ruaf", StringComparison.OrdinalIgnoreCase))
+                // (the game's own since 1.x: vsRF, vsRFSniper, vsRFFight, the Russian armed forces, and sentry, the RUAF
+                // watchman at Shoreline's way into the Terminal)
+                if (Ruaf.Contains(role) || role.StartsWith("ruaf", StringComparison.OrdinalIgnoreCase)
+                    || role.StartsWith("vsRF", StringComparison.OrdinalIgnoreCase) || role == "sentry")
                 {
                     return "RUAF";
                 }
@@ -1606,6 +1613,12 @@ namespace Satellite.Client
             if (dot.PlayerScav)
             {
                 to.Append(",\"psc\":1");
+                // "mn": the PMC name it plays as
+                if (!string.IsNullOrEmpty(dot.MainName))
+                {
+                    to.Append(",\"mn\":");
+                    Text(to, dot.MainName);
+                }
             }
 
             if (dot.Person && dot.Player != null && FikaSide.Downed(dot.Player))

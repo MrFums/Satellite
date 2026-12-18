@@ -22,3 +22,8 @@ _References/
 
 # Python bytecode
 __pycache__/
+
+# Local only (SPT 5.0 port): debug symbols, local SPT path, throwaway test folders
+*.pdb
+Spike/
+Probe/

@@ -37,11 +37,81 @@ public partial class LiveMapRoute
 
     private string[]? _layersOff;
 
-    private string[] LayersOff => _layersOff ??= ReadLayersOff();
+    private string[] LayersOff => _layersOff ??= ReadLayersOff(false);
 
-    private JsonArray LayersOffList() => new(LayersOff.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
+    private static JsonArray LayerList(string[] layers) => new(layers.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
 
-    private string[] ReadLayersOff()
+    private JsonArray LayersOffList() => LayerList(LayersOff);
+
+#if RECORDING
+    private string[]? _historyLayersOff, _bothLayersOff, _liveOnlyLayersOff, _recordOnlyLayersOff;
+
+    // the layers config.jsonc's "history" "layers" keeps out of the raids recorded (none when it hasn't any)
+    private string[] HistoryLayersOff => _historyLayersOff ??= ReadLayersOff(true);
+
+    // What the game isn't asked for at all, and what's taken out of what it sends before it goes anywhere: the layers
+    // the live map and Raid history both keep off, while raids are recorded; the live map's alone while they aren't.
+    private string[] InnerLayersOff() => RecordOn() ? _bothLayersOff ??= LayersOff.Where(k => HistoryLayersOff.Contains(k)).ToArray() : LayersOff;
+
+    // what only the live map keeps off: recorded, and taken out on the way to the live pages
+    private string[] LiveOnlyLayersOff()
+    {
+        if (!RecordOn())
+        {
+            return [];
+        }
+
+        if (_liveOnlyLayersOff == null)
+        {
+            _liveOnlyLayersOff = LayersOff.Where(k => !HistoryLayersOff.Contains(k)).ToArray();
+            if (_liveOnlyLayersOff.Length > 0)
+            {
+                logger.Info($"[Satellite] Raid history records the layers the live map keeps off ({string.Join(", ", _liveOnlyLayersOff)}): a raid opens on the History tab once it's over.");
+            }
+        }
+
+        return _liveOnlyLayersOff;
+    }
+
+    // what only Raid history keeps off: taken out of the recording, the live map still showing it
+    private string[] RecordOnlyLayersOff() => RecordOn() ? _recordOnlyLayersOff ??= HistoryLayersOff.Where(k => !LayersOff.Contains(k)).ToArray() : [];
+
+    // the layers off where it goes: Raid history's (a replay) or the live map's
+    private string[] LayersOffFor(bool history) => history ? HistoryLayersOff : LayersOff;
+#else
+    private string[] InnerLayersOff() => LayersOff;
+
+    private static string[] LiveOnlyLayersOff() => [];
+
+    private string[] LayersOffFor(bool history) => LayersOff;
+#endif
+
+    // what lies about in a raid without these layers
+    private static void DropLayers(JsonObject things, string[] off)
+    {
+        if (off.Contains("loose"))
+        {
+            things["loose"] = new JsonArray();
+        }
+
+        if (off.Contains("contents"))
+        {
+            things["inside"] = new JsonObject();
+        }
+
+        if (off.Contains("locks"))
+        {
+            things["open"] = new JsonArray();
+        }
+
+        if (off.Contains("carried"))
+        {
+            things.Remove("carried");
+        }
+    }
+
+    // "layers" ("history" "layers" for Raid history) in config.jsonc: the ones turned off
+    private string[] ReadLayersOff(bool history)
     {
         var off = new List<string>();
         var file = ConfigFile();
@@ -50,7 +120,8 @@ public partial class LiveMapRoute
             if (File.Exists(file))
             {
                 var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-                var layers = JsonNode.Parse(File.ReadAllText(file), null, options)?["layers"];
+                var config = JsonNode.Parse(File.ReadAllText(file), null, options);
+                var layers = history ? config?["history"]?["layers"] : config?["layers"];
                 foreach (var (key, layer) in LayerSwitches)
                 {
                     if (layers?[key] is JsonValue value && value.TryGetValue<bool>(out var on) && !on)
@@ -67,7 +138,9 @@ public partial class LiveMapRoute
 
         if (off.Count > 0)
         {
-            logger.Info($"[Satellite] config.jsonc keeps these layers off the page: {string.Join(", ", off)}.");
+            logger.Info(history
+                ? $"[Satellite] config.jsonc keeps these layers out of Raid history: {string.Join(", ", off)}."
+                : $"[Satellite] config.jsonc keeps these layers off the live map: {string.Join(", ", off)}.");
         }
 
         return off.ToArray();
@@ -244,7 +317,7 @@ public partial class LiveMapRoute
 
     // GET api/places?loc=: a location's places, without the layers config.jsonc keeps off, with the names of the
     // containers and keys in them; {"loc":..,"none":true} when there are none yet
-    private Answer PlacesFor(string location)
+    private Answer PlacesFor(string location, bool history = false)
     {
         location = WithoutSnow(location);
         if (!LocationName().IsMatch(location))
@@ -252,12 +325,15 @@ public partial class LiveMapRoute
             return new Answer("{\"none\":true}", null);
         }
 
+        // (a replay's are kept apart: Raid history may show layers and extracts the live map keeps off)
+        var sentKey = history ? location + "#history" : location;
+
         string? text;
         lock (_mapsLock)
         {
             // made already, of the places as they still are
-            if (_places.TryGetValue(location, out text) && _placesSent.TryGetValue(location, out var sent) && ReferenceEquals(sent.From, text)
-                && _placesFlea.GetValueOrDefault(location) == _fleaVersion)
+            if (_places.TryGetValue(location, out text) && _placesSent.TryGetValue(sentKey, out var sent) && ReferenceEquals(sent.From, text)
+                && _placesFlea.GetValueOrDefault(sentKey) == _fleaVersion)
             {
                 return sent.Sent;
             }
@@ -270,7 +346,7 @@ public partial class LiveMapRoute
             return new Answer(new JsonObject { ["loc"] = location, ["none"] = true }.ToJsonString(), null);
         }
 
-        var off = LayersOff;
+        var off = LayersOffFor(history);
         if (off.Contains("locks"))
         {
             places["locks"] = new JsonArray();
@@ -291,7 +367,11 @@ public partial class LiveMapRoute
         }
 
         // the extracts are a kind of marker: config.jsonc's markers.extracts keeps these off too
+#if RECORDING
+        if ((history ? HistoryOff : Off).Contains("Extract"))
+#else
         if (Off.Contains("Extract"))
+#endif
         {
             places["exits"] = new JsonArray();
         }
@@ -315,8 +395,8 @@ public partial class LiveMapRoute
         var answer = Packed(places.ToJsonString());
         lock (_mapsLock)
         {
-            _placesSent[location] = (text, answer);
-            _placesFlea[location] = _fleaVersion;
+            _placesSent[sentKey] = (text, answer);
+            _placesFlea[sentKey] = _fleaVersion;
         }
 
         return answer;
@@ -457,26 +537,8 @@ public partial class LiveMapRoute
             return false;
         }
 
-        var off = LayersOff;
-        if (off.Contains("loose"))
-        {
-            sent["loose"] = new JsonArray();
-        }
-
-        if (off.Contains("contents"))
-        {
-            sent["inside"] = new JsonObject();
-        }
-
-        if (off.Contains("locks"))
-        {
-            sent["open"] = new JsonArray();
-        }
-
-        if (off.Contains("carried"))
-        {
-            sent.Remove("carried");
-        }
+        // (what only one of the live map and Raid history keeps off is kept, and taken out on its way there: ThingsFor)
+        DropLayers(sent, InnerLayersOff());
 
         var session = _sessions.GetOrAdd(id, key => new Session(key));
         session.Things = sent.ToJsonString();
@@ -489,7 +551,9 @@ public partial class LiveMapRoute
     }
 
     // GET api/things[?session=]: what lies about in that game's raid (the game heard from last), with names
-    private Answer ThingsFor(string? wanted)
+    // (record: for the raid's recording, without what only Raid history keeps off; else for the live pages, without
+    // what only the live map keeps off)
+    private Answer ThingsFor(string? wanted, bool record = false)
     {
         var session = Pick(wanted);
         if (session?.Things is not { } text)
@@ -498,7 +562,7 @@ public partial class LiveMapRoute
         }
 
         // made already for this report: every page watching asks at once when it changes
-        if (session.ThingsMade is { } made && ReferenceEquals(made.From, text))
+        if (!record && session.ThingsMade is { } made && ReferenceEquals(made.From, text))
         {
             return made.Sent;
         }
@@ -507,6 +571,10 @@ public partial class LiveMapRoute
         {
             return new Answer("{\"none\":true}", null);
         }
+
+#if RECORDING
+        DropLayers(things, record ? RecordOnlyLayersOff() : LiveOnlyLayersOff());
+#endif
 
         var named = new HashSet<string>();
         foreach (var row in things["loose"] as JsonArray ?? [])
@@ -547,33 +615,63 @@ public partial class LiveMapRoute
 
         things["sid"] = session.Id;
         things["v"] = session.ThingsSent;
-        things["names"] = Names(named, session.Id);
+        things["names"] = Names(named);
         // packed quickly rather than small: it's made again every few seconds of a raid
         var answer = Packed(things.ToJsonString(), System.IO.Compression.CompressionLevel.Fastest);
-        session.ThingsMade = new ThingsAnswer(text, answer);
+        if (!record)
+        {
+            session.ThingsMade = new ThingsAnswer(text, answer);
+        }
+
         return answer;
     }
 
     // ---- names and prices -------------------------------------------------------------------------------------------
 
     private const string KeyNode = "543be5e94bdc2df1348b4568";
+    // what every magazine comes from: a spare one is said to be a magazine on the page, as its short name often says only
+    // the gun ("VSS/VAL")
+    private const string MagazineNode = "5448bc234bdc2d3c308b4569";
+    // the kinds of item said by their full names on the page, their short names not saying what they are: a poster's is
+    // the picture ("Ritual" for "Ritual poster", "Rinaki" for "Killa fangirl poster"), a round's or an ammo pack's the
+    // round without its calibre ("FMJ" for "5.45x39mm FMJ")
+    private static readonly System.Text.RegularExpressions.Regex OpenedCrateRegex =
+        new(@"^(?:Opened|Unlocked) (\p{Ll}.*)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static System.Text.RegularExpressions.Regex OpenedCrate() => OpenedCrateRegex;
+
+    private static readonly HashSet<string> FullNameKinds = new(StringComparer.Ordinal) { "Flyer", "Ammo", "AmmoBox" };
+    // what all money comes from (roubles, dollars, euros, GP coins)
+    private const string MoneyNode = "543be5dd4bdc2deb348b4569";
+
+    private bool IsMoney(string id) =>
+        MongoId.IsValidMongoId(id) && templates.Items.TryGetValue(new MongoId(id), out var item) && item.Parent.ToString() == MoneyNode;
 
     private readonly Lock _namesLock = new();
     private Dictionary<string, string>? _locale;
     // the colour a mod gave an item's name in the game's rich text, by item id ("#ff8000"): see NameOf
     private readonly Dictionary<string, string> _tints = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, double>? _handbook;
+    // the short names that more than one item goes by, each with its own full name ("Poster", "FMJ", "GEN M3", "BEAR"):
+    // an item with one is said by its full name on the page (see SharedShortNames)
+    private HashSet<string>? _sharedShort;
+    // the families of items told apart by what's in brackets at the end of their names ("TerraGroup Labs keycard (Red)",
+    // "Balaclava (Green)") where any one is said by its full name: the rest are too, so one family reads the same
+    // (the Red keycard's "Red" is a flare's too, and Black was left as just "Black")
+    private HashSet<string>? _fullFamilies;
+    // the names of the game's kinds of item ("keycard", "hat", "knife", "fuel"), lower case: a short name that's only
+    // one of them says nothing of which it is (Sanitar's "Keycard" is the Keycard with a blue marking), so the page
+    // says the full name
+    private HashSet<string>? _kindWords;
     private readonly Dictionary<string, JsonObject> _names = new(StringComparer.Ordinal);
 
-    // (sid: the game whose player the prices are for, under "Most it sells for" and "Trader only"; null: the game heard
-    // from last)
-    private JsonObject Names(IEnumerable<string> ids, string? sid = null)
+    private JsonObject Names(IEnumerable<string> ids)
     {
         var all = new JsonObject();
         lock (_namesLock)
         {
             var mode = PriceMode();
-            var seller = mode is "most" or "trader" ? SellerOf(sid) : null;
+            var seller = mode is "most" or "trader" ? SellerOf() : null;
             foreach (var id in ids)
             {
                 if (!_names.TryGetValue(id, out var entry))
@@ -594,12 +692,24 @@ public partial class LiveMapRoute
                     fleaNamed["p"] = Math.Round(flea);
                 }
 
-                // the most the player can sell it for: the flea's (as above) while that's open to them and pays more,
-                // else the best trader's; only the best trader's, under "Trader only"
+                // "most": the flea's (as above) or the best trader's, whichever pays more (the trader's for an item
+                // the flea won't take); "trader": the best trader's
                 if (seller != null && copy is JsonObject sold)
                 {
-                    var onFlea = mode == "most" && seller.Flea && FleaSells(id) && sold["p"] is JsonValue fp && fp.TryGetValue<double>(out var fleaPrice) ? fleaPrice : 0;
+                    var onFlea = mode == "most" && FleaSells(id) && sold["p"] is JsonValue fp && fp.TryGetValue<double>(out var fleaPrice) ? fleaPrice : 0;
                     sold["p"] = Math.Round(Math.Max(onFlea, TraderPrice(id, seller)));
+                }
+
+                // money (roubles, dollars, euros, GP coins) is worth what the handbook says whatever the prices: no trader
+                // buys roubles, so by a trader's price 20,000 of them were worth 0
+                if (copy is JsonObject cash && IsMoney(id))
+                {
+                    _handbook ??= (templates.Handbook?.Items ?? []).GroupBy(i => i.Id.ToString()).ToDictionary(g => g.Key, g => g.First().Price ?? 0);
+                    var face = _handbook.GetValueOrDefault(id);
+                    if (face > 0 && !(cash["p"] is JsonValue cp && cp.TryGetValue<double>(out var had) && had >= face))
+                    {
+                        cash["p"] = Math.Round(face);
+                    }
                 }
 
                 all[id] = copy;
@@ -638,21 +748,22 @@ public partial class LiveMapRoute
         return _locale;
     }
 
-    // what sort of container a template is, by the game's own name for it, for the page to draw it by
+    // what sort of container a template is, by the game's own name for it, for the page to draw it by. 1.3.5 renamed the
+    // map containers to lc_* (lc_bag_sport, lc_furn_register...); the 4.1 names are kept for the ones that weren't.
     private static readonly (Regex Name, string Sort)[] ContainerSorts =
     [
-        (new Regex("^Safe", RegexOptions.IgnoreCase), "safe"),
-        (new Regex("^CashRegister", RegexOptions.IgnoreCase), "register"),
-        (new Regex("^Drawer", RegexOptions.IgnoreCase), "drawer"),
-        (new Regex("^(SportBag|suitcase)", RegexOptions.IgnoreCase), "bag"),
-        (new Regex("^Jacket", RegexOptions.IgnoreCase), "jacket"),
-        (new Regex("^(ToolBox|tools)", RegexOptions.IgnoreCase), "tools"),
-        (new Regex("^PCblock", RegexOptions.IgnoreCase), "pc"),
-        (new Regex("^GrenadeBox", RegexOptions.IgnoreCase), "grenade"),
-        (new Regex("^(terraWBox|AmmoBox|WeaponBox)", RegexOptions.IgnoreCase), "weapon"),
-        (new Regex("^(MedBag|MedBox|meds)", RegexOptions.IgnoreCase), "med"),
-        (new Regex("^Food", RegexOptions.IgnoreCase), "food"),
-        (new Regex("(cache|stash)", RegexOptions.IgnoreCase), "cache"),
+        (new Regex("^(Safe|lc_safe|lc_furn_gunsafe)", RegexOptions.IgnoreCase), "safe"),
+        (new Regex("^(CashRegister|lc_furn_register)", RegexOptions.IgnoreCase), "register"),
+        (new Regex("^(Drawer|lc_furn_drawer)", RegexOptions.IgnoreCase), "drawer"),
+        (new Regex("^(SportBag|suitcase|lc_bag_sport|lc_bag_suitcase|lc_bag_wallet)", RegexOptions.IgnoreCase), "bag"),
+        (new Regex("^(Jacket|lc_cloth_jacket)", RegexOptions.IgnoreCase), "jacket"),
+        (new Regex("^(ToolBox|tools|lc_bag_tool)", RegexOptions.IgnoreCase), "tools"),
+        (new Regex("^(PCblock|lc_furn_pc)", RegexOptions.IgnoreCase), "pc"),
+        (new Regex("^(GrenadeBox|lc_crate_grenade)", RegexOptions.IgnoreCase), "grenade"),
+        (new Regex("^(terraWBox|AmmoBox|WeaponBox|lc_crate_ammo|lc_crate_weapon_(long|sqr))", RegexOptions.IgnoreCase), "weapon"),
+        (new Regex("^(MedBag|MedBox|meds|lc_bag_med|lc_crate_med|lc_drop_med)", RegexOptions.IgnoreCase), "med"),
+        (new Regex("^(Food|lc_crate_food)", RegexOptions.IgnoreCase), "food"),
+        (new Regex("(cache|stash|^lc_spec_boss)", RegexOptions.IgnoreCase), "cache"),
         (new Regex("(Dead|body|corpse)", RegexOptions.IgnoreCase), "body"),
         (new Regex("^WeaponCrate", RegexOptions.IgnoreCase), "crate")
     ];
@@ -730,6 +841,93 @@ public partial class LiveMapRoute
         return _kinds.TryGetValue(id, out var kind) ? kind : null;
     }
 
+    private HashSet<string> SharedShortNames()
+    {
+        if (_sharedShort != null)
+        {
+            return _sharedShort;
+        }
+
+        var locale = Locale();
+        var fulls = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (key, item) in templates.Items)
+        {
+            if (item.Type != "Item")
+            {
+                continue;
+            }
+
+            var id = key.ToString();
+            var shortName = locale.GetValueOrDefault(id + " ShortName");
+            var name = locale.GetValueOrDefault(id + " Name");
+            if (string.IsNullOrWhiteSpace(shortName) || string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            if (!fulls.TryGetValue(shortName, out var set))
+            {
+                fulls[shortName] = set = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            set.Add(name);
+        }
+
+        _sharedShort = fulls.Where(f => f.Value.Count > 1).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        _kindWords = templates.Items.Values.Where(i => i.Type == "Node" && !string.IsNullOrWhiteSpace(i.Name))
+            .Select(i => i.Name!.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        _fullFamilies = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var shared in _sharedShort)
+        {
+            foreach (var name in fulls[shared])
+            {
+                if (FamilyOf(name) is { } family)
+                {
+                    _fullFamilies.Add(family);
+                }
+            }
+        }
+
+        return _sharedShort;
+    }
+
+    // a name's family: all of it before a last part in brackets ("TerraGroup Labs keycard"), null when it has none
+    private static string? FamilyOf(string name)
+    {
+        var trimmed = name.TrimEnd();
+        if (!trimmed.EndsWith(')'))
+        {
+            return null;
+        }
+
+        var open = trimmed.LastIndexOf(" (", StringComparison.Ordinal);
+        return open > 0 ? trimmed[..open] : null;
+    }
+
+    // a short name that's only a kind of item's name ("Keycard", "Hat", "Knives"): not one in capitals ("SAW", a grip's)
+    private bool KindWord(string shortName)
+    {
+        SharedShortNames();
+        if (!shortName.Any(char.IsLower))
+        {
+            return false;
+        }
+
+        var word = shortName.Trim().ToLowerInvariant();
+        return _kindWords!.Contains(word) || (word.EndsWith('s') && _kindWords.Contains(word[..^1]));
+    }
+
+    private bool InFullFamily(string name)
+    {
+        SharedShortNames();
+        return FamilyOf(name) is { } family && _fullFamilies!.Contains(family);
+    }
+
+    // the template name of what an item is one of ("Flyer", "Ammo"), "" if unknown
+    private string KindName(string id) =>
+        MongoId.IsValidMongoId(id) && templates.Items.TryGetValue(new MongoId(id), out var item)
+        && templates.Items.TryGetValue(item.Parent, out var kind) ? kind.Name ?? "" : "";
+
     private JsonObject NameOf(string id)
     {
         var locale = Locale();
@@ -745,6 +943,27 @@ public partial class LiveMapRoute
                 : id,
             ["s"] = shortName ?? ""
         };
+        // Game 1.3 names its padlocked crates on the maps "Opened technical supply crate", "Unlocked medical supply crate"
+        // (lc_crate_tech_lock, lc_crate_med_lock..): as a map's container it's just the crate, the page saying
+        // "(padlocked)" itself. Only the maps' containers: an "Unlocked weapon crate (Rare)" in the stash means it.
+        if (KindName(id) == "LootContainer")
+        {
+            foreach (var key in new[] { "n", "s" })
+            {
+                if (entry[key]?.GetValue<string>() is { } said && OpenedCrate().Match(said) is { Success: true } m)
+                {
+                    entry[key] = char.ToUpperInvariant(m.Groups[1].Value[0]) + m.Groups[1].Value[1..];
+                }
+            }
+        }
+        // "sa": the page says its full name, not its short one: the short one is another item's too ("Poster" for 31
+        // posters, "BEAR" for a dogtag and caps), it's only a kind of item's name ("Keycard": see _kindWords), one of its
+        // family's is (see _fullFamilies), or it's a poster, round or ammo pack (see FullNameKinds)
+        if (!string.IsNullOrWhiteSpace(shortName) && !string.IsNullOrWhiteSpace(name)
+            && (SharedShortNames().Contains(shortName) || KindWord(shortName) || InFullFamily(name) || FullNameKinds.Contains(KindName(id))))
+        {
+            entry["sa"] = 1;
+        }
         // "t": the colour a mod gave its name in the game, for the page to show it in (Loot > More > Mods' name colours on the page)
         if (_tints.TryGetValue(id, out var tint))
         {
@@ -775,6 +994,11 @@ public partial class LiveMapRoute
             if (item.Properties?.QuestItem == true)
             {
                 entry["q"] = 1;
+                // "sq": a quest item the main story (the game's story chapters) sends you for
+                if (StoryItems().Contains(id))
+                {
+                    entry["sq"] = 1;
+                }
             }
 
             // "u": can't be taken off somebody wearing it in that slot, of those sides ("Scabbard|Bear,Usec": a PMC's
@@ -791,11 +1015,19 @@ public partial class LiveMapRoute
                 entry["c"] = sort;
             }
 
+            // "k": a key; "mg": a magazine
             for (var (at, steps) = (item, 0); at != null && steps < 20; at = templates.Items.GetValueOrDefault(at.Parent), steps++)
             {
-                if (at.Id.ToString() == KeyNode)
+                var node = at.Id.ToString();
+                if (node == KeyNode)
                 {
                     entry["k"] = 1;
+                    break;
+                }
+
+                if (node == MagazineNode)
+                {
+                    entry["mg"] = 1;
                     break;
                 }
             }

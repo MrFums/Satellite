@@ -241,6 +241,8 @@ body.floorHide #floorLayer .floorPart.other img { visibility: hidden; }
   width: 100%;
   height: 100%;
   pointer-events: none;
+  /* moved with the map between drawings (holdMarkers in livemap.js) */
+  transform-origin: 0 0;
 }
 
 .ui { transition: opacity 0.15s; }
@@ -738,6 +740,7 @@ details.group[open] > summary::after { transform: rotate(45deg); }
 .legend b.ring::before { width: 8px; height: 8px; background: rgba(20, 20, 28, 0.55); border: 2px solid var(--col); }
 .legend b.round { border-radius: 50%; }
 .legend b.quest.can { background: #4a4214; color: #ffe14d; }
+.legend b.quest.story { background: #5ec8ff; }
 .legend b.pic { border: 0; background: none; }
 .legend b.pic img { display: block; }
 /* the corpse in the key: a cross, as on the map */
@@ -753,6 +756,8 @@ details.group[open] > summary::after { transform: rotate(45deg); }
   cursor: var(--cur-hand);
 }
 #panel details.quest.here > summary { color: #ffe14d; }
+/* the main story's: in the story items' colour */
+#panel details.quest.story.here > summary, #questList .segHead.story { color: #5ec8ff; }
 .goal {
   display: flex;
   align-items: center;
@@ -897,13 +902,20 @@ details.group.sub > p { margin: 0 0 6px; font-size: 11.5px; color: var(--dim); }
 .chip.byORBIT { color: #9fd8ff; border-color: rgba(74, 168, 255, 0.45); background: transparent; }
 
 .chip.byEFT { color: var(--dim); border-color: var(--line); background: transparent; }
+/* who's in control, at a chip's start: ORBIT, COMET, SAIN, AI (the game's own), Ghost */
+.chip > b.by { margin-right: 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.85; }
+.chips .doing .chip { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chip.ghost { color: #aab2bf; border: 1px dashed rgba(170, 178, 191, 0.55); background: transparent; }
 /* what it carries: in its worth's colour */
 .chip.loot { background: rgba(255, 255, 255, 0.06); font-variant-numeric: tabular-nums; }
 /* a count of one kind, with its colour */
 .chip.count { color: var(--text); font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .chip.count b { width: 8px; height: 8px; border-radius: 2px; }
 /* PMCs that came in together */
-.sideGroup { margin: 3px 0; padding: 2px 0 2px 4px; border-left: 2px solid rgba(255, 81, 72, 0.7); border-radius: 2px; }
+.sideGroup { margin: 4px 0 6px; padding: 3px 0 3px 4px; border-left: 3px solid rgba(255, 81, 72, 0.7); border-radius: 2px; background: rgba(255, 255, 255, 0.025); }
+/* a team's head: its number in its colour, then how many are left */
+.sideGroup > small.teamHead { display: flex; align-items: center; gap: 6px; padding: 1px 7px 2px; color: var(--text); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; }
+.sideGroup > small.teamHead > i.squadDot { width: 16px; height: 16px; font-size: 10px; }
 .sideGroup > small { display: block; padding: 0 7px; color: var(--dim); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 .sideGroup.acting { border-left-color: #ffb13d; }
 .sideGroup > small.tactic { color: #ffe2a8; text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 600; }
@@ -983,13 +995,16 @@ body.gridOn::after { content: ''; position: fixed; inset: 0; z-index: 1; pointer
 .kill { display: flex; align-items: baseline; gap: 7px; max-width: 100%; padding: 2px 10px; border-radius: 6px; background: rgba(12, 12, 18, var(--feed-bg, 0.3));
   font-size: 12.5px; line-height: 1.5; white-space: nowrap; text-shadow: 0 1px 2px #000; }
 .kill b { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a team's badge after a name: its number on the squad's colour */
+.kill b .team { display: inline-block; min-width: 15px; height: 15px; margin-left: 5px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
+  color: #10131a; font-size: 10px; font-weight: 800; line-height: 15px; text-align: center; text-shadow: none; vertical-align: 1px; }
 .kill i { font-style: normal; color: #d3dbe5; font-size: 11.5px; padding: 0 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); }
 .kill small { color: var(--dim); font-size: 11px; }
 .kill time { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; min-width: 34px; }
 .chip.byQuestingBots, .chip.byPhobos { color: #b7e3a1; border-color: rgba(120, 200, 90, 0.45); background: transparent; }
 .chips .doing .chip.cheat { flex: 0 0 auto; color: #fff; border-color: #ff3b30; background: #b3261e; }
 #squadKinds { margin: 6px 6px 2px; }
-#squadKinds button { height: 22px; font-size: 11px; padding: 0 6px; }
+#squadKinds button { height: 22px; font-size: 11px; padding: 0 6px; flex: 1 0 auto; }
 #squadBody { font-size: 12px; color: var(--dim); }
 .moreBtn { width: 100%; height: 26px; margin-top: 4px; border-color: transparent; background: var(--hover); color: var(--dim); font-size: 12px; }
 
@@ -1244,12 +1259,19 @@ button, select, input, summary, .row { touch-action: manipulation; -webkit-tap-h
   /* no frosted glass on a phone (it's slow there): the panels are plain, and darker so what's behind doesn't show */
   :root { --panel: var(--panel-solid); }
   #bar > *, #panel, #side { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  #side, #listBtn { display: none; }
-  /* (the live map's bar is full on a phone: its raid history is in the menu's History tab) */
+  #listBtn { display: none; }
+  /* the live map's Raid list: a sheet of its own, opened by the Raid list button down the map's right edge */
+  html:not(.hist) #side { background: var(--panel-solid); z-index: 3; }
+  /* (the live map's bar is full on a phone: its raid history is the History button down the map's right edge) */
   html:not(.hist) #modeNav { display: none; }
   #modeNav a { padding: 0 10px; }
   /* the kill feed: bottom right, above the menu's sheet when it's open (or beside it, the phone on its side) */
   #killFeed { bottom: calc(var(--cover-b, 0px) + max(10px, env(safe-area-inset-bottom))); right: calc(var(--cover-r, 0px) + max(10px, env(safe-area-inset-right))); max-height: 45%; }
+  /* smaller on a phone (and the newest three at most, see showKills): it covered the bottom of the map */
+  .kill { gap: 5px; padding: 1px 7px; font-size: 11px; }
+  .kill i { font-size: 10px; padding: 0 4px; }
+  .kill small, .kill time { font-size: 10px; }
+  .kill time { min-width: 28px; }
   #bar { flex-wrap: wrap; gap: 5px; }
   #status { flex: 1 1 0; min-width: 0; padding: 0 9px; }
   #statusText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1287,6 +1309,21 @@ button, select, input, summary, .row { touch-action: manipulation; -webkit-tap-h
     padding-bottom: env(safe-area-inset-bottom);
   }
   #notice.soft { bottom: auto; top: max(104px, calc(env(safe-area-inset-top) + 104px)); }
+  /* with the menu up, the feed sits just above it, by the buttons down the right: kept to their left */
+  body.menu #killFeed, body.listUp #killFeed { right: calc(68px + env(safe-area-inset-right)); max-width: calc(100vw - 80px); }
+  /* the Raid list's sheet: from the bottom, as the menu's */
+  html:not(.hist) #side {
+    top: auto;
+    left: max(0px, env(safe-area-inset-left));
+    right: max(0px, env(safe-area-inset-right));
+    bottom: 0;
+    width: auto;
+    height: 52vh;
+    max-height: none;
+    border-radius: 14px 14px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
 }
 /* on its side: the menu down the right, the full height; the bar keeps to the left of it */
 @media (max-height: 520px) and (min-width: 701px) {
@@ -1303,6 +1340,9 @@ button, select, input, summary, .row { touch-action: manipulation; -webkit-tap-h
   body.menu #toasts { left: calc(50% - min(170px, 23vw)); }
   body.menu #bar { right: calc(min(340px, 46vw) + max(8px, env(safe-area-inset-right))); }
   body.menu #floorBadge { left: calc(50% - min(170px, 23vw)); }
+  /* the Raid list's sheet: down the right, as the menu's */
+  html:not(.hist) #side { top: 0; bottom: 0; left: auto; right: 0; width: min(340px, 46vw); max-height: none; border-radius: 14px 0 0 14px; border-width: 0 0 0 1px;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0; }
   .filterGrid { column-gap: 8px; }
 }
 
@@ -1408,28 +1448,38 @@ html.swap body { opacity: 0; transition: none; }
     top: calc(max(8px, env(safe-area-inset-top)) + 52px);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     pointer-events: none;
   }
   #mapTools > * { pointer-events: auto; }
-  #mapTools button, #mapPick {
+  /* the floors' row: kept clear of the buttons down the right (it ran under the top one), scrolled when too long */
+  #floorBadge { left: max(10px, env(safe-area-inset-left)); transform: none; max-width: calc(100vw - 84px - env(safe-area-inset-right)); }
+  #floorBadge.named #floorPick { max-width: calc(100vw - 92px - env(safe-area-inset-right)); }
+  #floorBadge #floorPick button { padding: 0 9px; }
+  /* each one an icon with a word under it, so it says what it does */
+  #mapTools button, #mapPick, #histQuick {
     position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
+    gap: 1px;
+    width: 50px;
+    min-height: 44px;
+    padding: 4px 2px 3px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 14px;
     background: var(--panel);
     color: var(--bright);
+    text-decoration: none;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   }
   #mapTools button.on { background: var(--accent-soft); border-color: var(--line-strong); color: var(--accent); }
   #mapTools [hidden] { display: none; }
-  #mapTools .ico { display: block; }
-  #mapTools .lbl { display: none; }
+  #mapTools .ico { display: block; width: 18px; height: 18px; }
+  #mapTools .lbl { display: block; max-width: 48px; color: var(--dim); font-size: 8.5px; letter-spacing: -0.01em; font-weight: 600; line-height: 1.1; text-align: center; overflow-wrap: anywhere; }
+  #mapTools button.on .lbl { color: var(--accent); }
+  #histQuick { margin-top: 4px; }
   #mapPick select { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; padding: 0; border: 0; border-radius: 999px; opacity: 0; }
   /* whose game: the list is the select's own, laid over the status unseen (only there with more than one game, and
      not while the status is taking you back to the raid) */
@@ -1788,7 +1838,7 @@ a.histPlay { text-decoration: none; }
 html:not(.hist) .orbitReplayRoutes { display: none; }
 html.hist #modeNav { margin-right: auto; }
 html.hist #status, html.hist #backRaid, html.hist #session, html.hist #map, html.hist #mapBtn, html.hist #findBox, html.hist #listBtn,
-html.hist #follow, html.hist #reveal, html.hist #options, html.hist #mapTools, html.hist #panel, html.hist #notice, html.hist #recBtn,
+html.hist #follow, html.hist #reveal, html.hist #options, html.hist #mapTools, html.hist #panel:not(.setMode), html.hist #notice, html.hist #recBtn,
 html.hist #sideClose, html.hist #squadBtn, html.hist #sideSort, html.hist #findList { display: none !important; }
 html.hist body:not(.hpMap) #fit, html.hist body:not(.hpMap) #full, html.hist body:not(.hpMap) #side, html.hist body:not(.hpMap) #killFeed,
 html.hist body:not(.hpMap) #squadPane, html.hist body:not(.hpMap) #miniMap, html.hist body:not(.hpMap) #tip { display: none !important; }
@@ -1837,12 +1887,25 @@ html.hist #squadHead { display: none; }
 .hpTools { margin-bottom: 8px; }
 .hpTools .hpCount { color: var(--bright); font-weight: 600; }
 .hpShowing { text-align: center; }
+/* under the raid list: which raids are shown, the pages, and how many a page has */
+.hpPager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 4px 0 14px; color: var(--dim); font-size: 12.5px; }
+.hpPager .hpShowing { text-align: left; font-variant-numeric: tabular-nums; }
+.hpPages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.hpPages button { min-width: 32px; height: 28px; padding: 0 9px; font-variant-numeric: tabular-nums; }
+.hpPages button.on { color: var(--bright); border-color: var(--accent); background: rgba(123, 156, 255, 0.14); opacity: 1; }
+.hpPages button:disabled:not(.on) { opacity: 0.4; }
+.hpPages .hpGap { padding: 0 2px; }
+.hpPerPage { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 640px) { .hpPager { justify-content: center; } .hpPager .hpShowing { flex-basis: 100%; text-align: center; } }
 /* the Overview: the raid at a glance, then three cards side by side (the raid, its kills, your raid), the leaderboard */
-.ovTiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+/* The tiles in whole rows, none left on its own: How it went is two tiles wide, so with the other eight they fill ten
+   (one row on a wide screen, two of five, or on a phone How it went over four rows of two) */
+.ovTiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ovTiles > div.out { grid-column: span 2; }
+@media (min-width: 640px) { .ovTiles { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1400px) { .ovTiles { grid-template-columns: repeat(10, minmax(0, 1fr)); } }
 .statTiles div { background: rgba(255, 255, 255, 0.02); }
 .statTiles div.out b { font-size: 17px; line-height: 26px; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-/* how the raid went: room for its longest ("Ended abruptly", "Missing in action") on one line where there's space */
-@media (min-width: 640px) { .ovTiles > div.out { grid-column: span 2; } }
 .statTiles div.out.good b { color: #7be08f; }
 .statTiles div.out.bad b { color: #ff8a80; }
 .statTiles div.out.cut b { color: #f5b955; }
@@ -1855,6 +1918,17 @@ html.hist #squadHead { display: none; }
 #hp .ovCard a.btn.ovMap { margin-top: 10px; width: 100%; justify-content: center; border-color: var(--line-strong); color: var(--accent); font-weight: 600; }
 #hp .ovCard a.btn.ovMap:hover { background: var(--accent-soft); }
 .ovFeed { max-height: 380px; overflow: auto; }
+.ovCols.four { grid-template-columns: repeat(auto-fit, minmax(max(330px, 40%), 1fr)); }
+/* A wide screen: the Overview grows, and the raid's map is a column down its right, kept in sight while scrolling */
+.hpWrap.ovWide { max-width: 2300px; }
+.ovGrid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 24vw, 560px); gap: 14px; align-items: start; }
+.ovMain { min-width: 0; }
+.ovRail { position: sticky; top: 0; min-width: 0; }
+/* the raid's map: kills and the players' paths over the map's pictures */
+.ovMiniBox { border-radius: var(--radius-small); overflow: hidden; border: 1px solid var(--line); background: #0c0d12; }
+.ovMiniCv { display: block; width: 100%; height: auto; max-height: 78vh; cursor: var(--cur-hand); }
+.ovRail .ovMiniCv { max-height: calc(100vh - 170px); }
+.ovMiniNote { margin: 8px 0 0; color: var(--dim); font-size: 11.5px; }
 #hp button.ovKill { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; width: 100%; height: auto; min-height: 30px; padding: 6px 8px; border: 0; border-left: 2px solid transparent;
   border-radius: 0 5px 5px 0; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; white-space: normal; cursor: var(--cur-hand); }
 #hp button.ovKill:hover { background: var(--hover); }
@@ -1907,6 +1981,17 @@ a.recCard:not(.none):hover { border-color: var(--line-strong); background: var(-
 table.board.raids tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.022); }
 table.board.raids tbody tr.pick:hover td { background: var(--hover); }
 table.board.raids td.acts a.btn { height: 26px; padding: 0 10px; margin-left: 4px; }
+/* a Fika raid every player's game recorded: one row (the longest recording), each player's own under it */
+table.board.raids button.raidFold { width: 20px; height: 20px; margin: 0 6px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 4px;
+  background: transparent; color: var(--dim); font-size: 13px; line-height: 18px; cursor: pointer; vertical-align: 1px; }
+table.board.raids button.raidFold:hover, table.board.raids button.raidFold.on { color: var(--bright); border-color: var(--accent); }
+table.board.raids tr.sub td { background: rgba(123, 156, 255, 0.05) !important; }
+table.board.raids tr.sub td:first-child { padding-left: 30px; }
+table.board.raids tr.sub:hover td { background: var(--hover) !important; }
+table.board.raids .raidSub { color: var(--dim); }
+/* the bots' kinds: columns of their own; on a phone said in the Bots line instead */
+table.board.raids small.botKinds { display: none; }
+table.board.raids td.botKind { color: var(--dim); }
 /* the map's own tools, in the raid's head on the Map where Export and Delete were: the floors, Selected floor only,
    Positions | Heat map, Close map (where the row's too narrow, under it, in a row of their own: the tabs stay put) */
 #hpMapBar { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 8px 0; flex-wrap: wrap; justify-content: flex-end; }
@@ -1965,6 +2050,8 @@ html.hist #hpSide #squadPane { max-height: max(260px, calc(100vh - var(--hp-unde
 .setGroup { border-bottom: 1px solid var(--line); padding: 2px 0 4px; }
 .setGroup:last-child { border-bottom: 0; }
 .setGroup[hidden] { display: none; }
+.setGroup[data-k="cometActions"] .row[hidden] { display: none; }
+.setGroup[data-k="cometActions"] > .clearable { width: 100%; margin-block: 4px; }
 .setGroup > summary { cursor: pointer; padding: 6px 0 4px; color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
 .setGroup > summary:hover { color: var(--bright); }
 .hpSecBody .setGroup .row.range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 150px); gap: 8px; }
@@ -1982,8 +2069,6 @@ html.hist #hpSide #squadPane { max-height: max(260px, calc(100vh - var(--hp-unde
 #hpSideTab:hover, .edgeTab:hover { background: var(--hover); }
 .edgeTab.left { right: auto; left: 0; border-right: 1px solid var(--line-strong); border-left: 0; border-radius: 0 8px 8px 0; }
 #hpSideTab[hidden], .edgeTab[hidden] { display: none; }
-html.oneBar #hpTop #hpMenu { height: 30px; padding: 0 12px; }
-html.oneBar #hpTop #hpMenu[hidden] { display: none; }
 .hpSec { padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .hpSec:last-child { border-bottom: 0; }
 .hpSec > summary { cursor: pointer; color: var(--bright); font-weight: 600; padding: 3px 0; }
@@ -2158,9 +2243,34 @@ html.hist body.hpMap #squadPane { margin-top: 58px; }
   #replaySpeeds button { min-width: 30px; padding: 0 4px; }
   #replayModes { margin: 0 2px; padding-left: 4px; gap: 2px; }
   #replayModes button { padding: 0 5px; font-size: 11px; }
-  /* the raids on a phone: Type, Kills and Action left out (a raid is pressed to open it) */
-  table.board.raids th:nth-child(2), table.board.raids td:nth-child(2), table.board.raids th:nth-child(7), table.board.raids td:nth-child(7),
-  table.board.raids th:nth-child(8), table.board.raids td:nth-child(8) { display: none; }
+  /* every table a list of cards, nothing scrolled sideways: a row each, its first cell on top, then each cell on a line
+     of its own with its column's name on the left (see nameCells in livemap.js) */
+  #hp table.board.cards, #hp table.board.cards tbody { display: block; }
+  #hp table.board.cards thead { display: none; }
+  #hp table.board.cards tr { display: block; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+  #hp table.board.cards td:empty { display: none; }
+  #hp table.board.cards td { display: flow-root; padding: 2px 4px; border: 0; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+  #hp table.board.cards td::before { content: attr(data-l); float: left; margin-right: 12px; color: var(--dim); font-size: 11px; text-align: left; }
+  #hp table.board.cards td:first-child, #hp table.board.cards td[data-l=""] { text-align: left; }
+  #hp table.board.cards td:first-child::before, #hp table.board.cards td[data-l=""]::before { content: none; }
+  /* the raids: the map and how it went on top, then whose and which side, when and how long, the kills and the way in */
+  #hp table.board.raids.cards tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "map out" "who type" "date time" "kills kills" "bots acts";
+    align-items: center; gap: 3px 12px; padding: 10px 4px; }
+  #hp table.board.raids.cards td { padding: 0; text-align: left; background: transparent; }
+  #hp table.board.raids.cards tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.022); }
+  #hp table.board.raids.cards td::before { content: none; }
+  #hp table.board.raids.cards td:nth-child(1) { grid-area: who; color: var(--text); white-space: normal; }
+  #hp table.board.raids.cards td:nth-child(2) { grid-area: type; text-align: right; color: var(--dim); }
+  #hp table.board.raids.cards td:nth-child(3) { grid-area: map; color: var(--bright); font-size: 14px; font-weight: 600; }
+  #hp table.board.raids.cards td:nth-child(4) { grid-area: out; text-align: right; }
+  #hp table.board.raids.cards td:nth-child(5) { grid-area: time; text-align: right; }
+  #hp table.board.raids.cards td:nth-child(6) { grid-area: date; color: var(--dim); }
+  #hp table.board.raids.cards td:nth-child(7) { grid-area: kills; }
+  #hp table.board.raids.cards td:nth-child(8) { grid-area: bots; }
+  #hp table.board.raids.cards td.botKind { display: none; }
+  #hp table.board.raids.cards small.botKinds { display: inline; color: var(--dim); }
+  #hp table.board.raids.cards td:nth-child(12) { grid-area: acts; text-align: right; }
+  #hp table.board.raids.cards td:nth-child(5)::before, #hp table.board.raids.cards td:nth-child(7)::before, #hp table.board.raids.cards td:nth-child(8)::before { content: attr(data-l); float: none; margin-right: 6px; }
   #hpPanels, #hpLegendBtn { display: inline-flex !important; }
   /* the Raid list and the map's key, over the map from Legend */
   html.hist body.hpMap.hpLegend #side { display: flex !important; top: auto; left: 4px; right: 4px; bottom: 4px; width: auto; max-height: 58vh; z-index: 5; }
@@ -2212,6 +2322,10 @@ html.hist body.hpMap #squadPane { margin-top: 58px; }
    "REC off"). Pressed, it stops or starts recording (see showRec). On a phone it's in Manage recordings instead. */
 #recBtn { display: inline-flex; align-items: center; gap: 6px; flex: none; color: #ff8a80; font-weight: 700; letter-spacing: 0.06em; }
 #recBtn[hidden] { display: none; }
+/* the raid's time so far, by REC */
+#raidTime { flex: none; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+#raidTime[hidden] { display: none; }
+html.hist #raidTime { display: none !important; }
 #recBtn i { width: 9px; height: 9px; border-radius: 50%; background: #ff4b3e; }
 #recBtn.live i { box-shadow: 0 0 7px #ff4b3e; animation: recBlink 1.6s ease-in-out infinite; }
 #recBtn.off { color: var(--dim); }
@@ -2268,7 +2382,25 @@ html.oneBar #hp a.btn.close { padding: 0 10px; }
   html.oneBar #hpTop #langBox { margin-left: auto; }
   html.oneBar body.hpMap #hpMapBar { position: static; justify-content: flex-start; pointer-events: auto; padding-bottom: 8px; }
   html.oneBar body.hpMap #hpMapBar > * { box-shadow: none; }
+  /* the head put away (▴, see hpFold): slid up off the screen, a tab with the raid's name left at the top to pull it
+     back down */
+  html.hist body.hpMap #hpFold { display: inline-flex; margin-left: auto; font-size: 15px; }
+  html.hist body.hpMap #hp { transition: transform 0.25s ease; }
+  html.hist body.hpMap.hpFolded #hp { transform: translateY(calc(-100% - 16px)); }
+  html.hist body.hpMap.hpFolded #hpPull { display: flex; }
+  #hpPull { position: fixed; z-index: 6; top: 0; left: 50%; transform: translateX(-50%); align-items: center; max-width: 70vw; height: auto;
+    padding: calc(env(safe-area-inset-top) + 7px) 16px 7px; border: 1px solid var(--line-strong); border-top: 0; border-radius: 0 0 14px 14px;
+    background: var(--panel); color: var(--bright); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
 }
+#hpFold, #hpPull, #replayFold { display: none; }
+/* the replay's bar on a phone, its buttons put away (▾, see replayFold): play, the times and the timeline left */
+@media (max-width: 700px) {
+  html.hist #replayBar #replayFold { display: inline-flex; margin-left: auto; font-size: 15px; }
+  body.rvFolded #replayButtons > :not(#replayPlay):not(#replayFold) { display: none; }
+  body.rvFolded #replayMore { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) { html.hist body.hpMap #hp { transition: none; } }
 html.oneBar #hpHead.noRaid #hpBack, html.oneBar #hpHead.noRaid #hpTitleBox, html.oneBar #hpHead.noRaid #hpTabs, html.oneBar #hpHead.noRaid #hpExport,
 html.oneBar #hpHead.noRaid #hpDelete, html.oneBar #hpHead.noRaid #hpMapBar { display: none !important; }
 /* the history map's corner readout (scale, where the pointer and the player are, the credit) sits under the Raid list
@@ -2459,9 +2591,14 @@ table.whyOptions tr.no td { color: var(--dim); }
 #tip .tipCols { display: grid; grid-template-columns: minmax(170px, auto) minmax(220px, 1fr); }
 #tip .tipCol { min-width: 0; }
 #tip .tipCol + .tipCol { border-left: 1px solid var(--line); }
+/* Shift held over a bot: all it carries, a column for what it wears and one for each bag */
+#tip.full { max-width: min(1200px, calc(100vw - 16px)); }
+#tip .tipBags { display: grid; grid-template-columns: repeat(var(--bags, 1), minmax(var(--bagW, 150px), max-content)); }
+#tip .tipBags .tipRow .worth { min-width: 4.8em; }
 @media (max-width: 560px) {
   #tip .tipCols { grid-template-columns: minmax(0, 1fr); }
   #tip .tipCol + .tipCol { border-left: 0; border-top: 1px solid var(--line); }
+  #tip .tipBags { grid-template-columns: minmax(0, 1fr); }
 }
 /* a search box's ✕, inside it at the right, while something's typed */
 .clearable { position: relative; display: inline-flex; flex: 1 1 auto; min-width: 0; align-items: center; }
@@ -2508,13 +2645,13 @@ table.whyOptions tr.no td { color: var(--dim); }
 .cometDebugRow .whyLine { overflow-wrap: anywhere; }
 .cometFields { margin: 4px 0 4px 7px; padding-left: 5px; border-left: 1px solid var(--line); }
 
-/* a spawn point's or a container's whole list, kept open when it's pressed: columns side by side, sorted by pressing
-   a heading */
+/* a spawn point's or a container's whole list, kept open when it's pressed: one column that scrolls, sorted by
+   pressing a heading */
 .spawnCard {
   position: fixed;
   z-index: 8;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 16px);
+  width: min(340px, calc(100vw - 16px));
+  max-height: min(560px, 60vh);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
@@ -2526,17 +2663,127 @@ table.whyOptions tr.no td { color: var(--dim); }
   line-height: 1.45;
   overflow: hidden;
 }
+.spawnCard > .tipHead, .spawnCard > .tipNote { flex: none; }
 .spawnCard .tipHead strong { flex: 1 1 auto; }
 .spawnCard .scClose { flex: none; margin-left: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-small); background: none; color: var(--dim); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
 .spawnCard .scClose:hover { color: var(--bright); background: rgba(255, 255, 255, 0.08); }
-.scCols { display: flex; align-items: flex-start; gap: 0; overflow: auto; padding: 2px 0 4px; }
-.scTable { border-collapse: collapse; flex: none; }
-.scTable + .scTable { border-left: 1px solid var(--line); }
-.scTable th { padding: 4px 8px 3px; color: var(--accent); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; white-space: nowrap; cursor: pointer; user-select: none; }
+.scCols { flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+.scTable { width: 100%; border-collapse: collapse; }
+.scTable th { position: sticky; top: 0; z-index: 1; background: #14141c; padding: 4px 8px 3px; color: var(--accent); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; white-space: nowrap; cursor: pointer; user-select: none; }
 .scTable th:hover { color: var(--bright); }
 .scTable td { padding: 1.5px 8px; white-space: nowrap; }
 .scTable tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.03); }
-.scTable .name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.scTable .name { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .scTable .num { text-align: right; font-variant-numeric: tabular-nums; }
 .scTable .chance { color: var(--dim); }
 .spawnCard > .tipNote { border-top: 1px solid var(--line); }
+
+/* ---- the Settings window (2026-12-09): the menu widened, its sections on the left, the one picked on the right, a
+   search over them all at the top; on a phone it fills the screen, its sections a list ---- */
+#setHead, #setBody { display: none; }
+#panel:not(.setMode) > #setFindBox { display: none; }
+#panel.setMode { width: min(720px, calc(100vw - 16px)); z-index: 6; }
+html.hist #panel.setMode { top: 66px; }
+#panel.setMode > #panelHead, #panel.setMode > #panelBody { display: none; }
+#panel.setMode > #setHead { display: flex; align-items: center; gap: 6px; flex: none; padding: 8px 8px 2px 14px; }
+#setTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bright); font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
+#setBack, #setClose, #panelSet { flex: none; width: 30px; height: 30px; padding: 0; border-color: transparent; background: transparent; color: var(--dim); font-size: 20px; line-height: 1; }
+#panelSet { width: 28px; height: 28px; margin-top: 2px; font-size: 16px; }
+#setBack:hover, #setClose:hover, #panelSet:hover { background: var(--hover); color: var(--bright); }
+#setBack { display: none; font-size: 26px; margin-left: -6px; }
+#panel.setMode > #setFindBox { padding: 4px 14px 10px; border-bottom: 1px solid var(--line); }
+#panel.setMode > #setBody { display: flex; flex: 1 1 auto; min-height: 0; }
+#setNav { flex: none; display: flex; flex-direction: column; gap: 1px; width: 186px; overflow-y: auto; padding: 8px 6px 12px; border-right: 1px solid var(--line); scrollbar-width: thin; }
+#setNav button { flex: none; display: block; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--text); font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#setNav button:hover { background: var(--hover); color: var(--bright); }
+#setNav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#panel.finding #setNav button.on { background: transparent; color: var(--text); font-weight: normal; }
+#panel.finding #setNav button.none { opacity: 0.35; }
+/* (Bot mods, last: a line above it, as it's not everyone's) */
+#setNav button[data-cat="mods"] { position: relative; margin-top: 15px; overflow: visible; }
+#setNav button[data-cat="mods"]::before { content: ""; position: absolute; left: 6px; right: 6px; top: -8px; border-top: 1px solid var(--line); }
+#setPanes { flex: 1 1 auto; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 16px 18px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+.setPane[hidden] { display: none; }
+.setPaneHead { margin: 12px 0 6px; color: var(--bright); font-size: 17px; font-weight: 600; }
+.setPane > p, .setPane .hpPresets p, .setPane details.group > p { margin: 6px 0; color: var(--dim); font-size: 12px; line-height: 1.45; }
+.setPane details.group { margin: 0 0 6px; padding: 2px 0 10px; border-bottom: 1px solid var(--line); }
+.setPane details.group:last-child { border-bottom: 0; }
+.setPane details.group.flat > summary { pointer-events: none; cursor: default; }
+.setPane details.group.flat > summary::after { display: none; }
+.setPane details.group.named > summary { display: none; }
+.setPane .row.range input, .setPane .row.range select { max-width: 260px; }
+.setPane .row.range > span { flex: 0 1 auto; }
+/* searching: every section with something found, under its name */
+#panel.finding .setPane { display: none; }
+#panel.finding .setPane.findIn { display: block; }
+#panel.finding .setPane .findOut { display: none !important; }
+#panel.finding .setPane.findIn > .setPaneHead { margin-top: 16px; color: var(--accent); font-size: 11.5px; letter-spacing: 0.07em; text-transform: uppercase; }
+@media (max-width: 700px), (max-height: 520px) {
+  #panel.setMode { top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: auto !important; height: auto !important; max-height: none !important;
+    border: 0; border-radius: 0 !important; z-index: 60; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #panel.setMode { background: #14141c; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #panel.setMode #setBack { display: block; }
+  #panel.setMode > #setBody { display: block; overflow: hidden; }
+  #setNav { width: auto; height: 100%; padding: 4px 0 16px; border-right: 0; }
+  #setNav button { height: 50px; padding: 0 18px; border-radius: 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  #setNav button::after { content: "›"; float: right; color: var(--dim); font-size: 20px; }
+  #setNav button.on { background: transparent; color: var(--text); font-weight: normal; }
+  #setPanes { height: 100%; padding: 0 16px 24px; }
+  #panel.setMode:not(.setList) #setNav, #panel.finding #setNav { display: none; }
+  #panel.setMode.setList:not(.finding) #setPanes { display: none; }
+  #panel.setMode:not(.setList) .setPaneHead { display: none; }
+  #panel.finding .setPane.findIn > .setPaneHead { display: block; }
+  .setPane .row { min-height: 40px; }
+  .setPane .row.range input, .setPane .row.range select { max-width: 52%; }
+}
+/* the history page: its side panel steps aside while the window is open */
+body.setOpen #hpSide, body.setOpen #hpSideTab { visibility: hidden; }
+
+/* ⚙ Settings in the top bar, the same on the live map and in Raid history: an accent button, so it's found at once */
+.setBtn, #bar > #setBtn, #hpTop > #hpMenu { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 13px 0 10px;
+  border: 1px solid rgba(123, 156, 255, 0.55); border-radius: var(--radius-small); background: var(--accent-soft); color: var(--accent);
+  font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: var(--cur-hand); }
+.setBtn .cog { font-size: 17px; line-height: 1; transition: transform 0.25s; }
+.setBtn:hover, #bar > #setBtn:hover, #hpTop > #hpMenu:hover { background: rgba(123, 156, 255, 0.26); color: var(--bright); }
+.setBtn:hover .cog { transform: rotate(45deg); }
+.setBtn.on, #bar > #setBtn.on, #hpTop > #hpMenu.on, #bar > #setBtn.on:hover, #hpTop > #hpMenu.on:hover { background: var(--accent); border-color: var(--accent); color: #0d0f16; }
+.setBtn[hidden] { display: none; }
+html:not(.hist) #bar > #setBtn { margin-left: auto; }
+html:not(.hist) #bar > #setBtn + #options { margin-left: 0; }
+/* (where the bar is short of room: just ⚙, as the live bar's other buttons lose their words) */
+@media (max-width: 1500px) { html:not(.hist) .setBtn .lbl { display: none; } html:not(.hist) #bar > #setBtn { padding: 0 9px; } }
+@media (max-width: 1400px) { html.hist .setBtn .lbl { display: none; } html.hist #hpTop > #hpMenu { padding: 0 9px; } }
+@media (max-width: 700px), (max-height: 520px) {
+  .setBtn, #bar > #setBtn, #hpTop > #hpMenu { padding: 0 10px; }
+  .setBtn .lbl { display: none; }
+  html:not(.hist) #bar > #setBtn { margin-left: 0; }
+}
+/* boxes typed into inside the window (COMET actions' name filter): as its search */
+.setPane input[type="text"], .setPane input[type="search"] { box-sizing: border-box; width: 100%; height: 30px; margin: 4px 0 8px; padding: 0 9px; border: 1px solid var(--line); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.04); color: var(--text); font: inherit; font-size: 13px; }
+.setPane input[type="text"]:focus, .setPane input[type="search"]:focus { outline: none; border-color: var(--accent); }
+/* the live map's ☰ Menu, gone from the bar beside the map (2026-12-09): as with the Raid list, the tab on the screen's
+   edge brings the menu back (and M); ⚙ Settings is the bar's. A phone keeps ☰: it has no edge tabs. */
+@media (min-width: 701px) and (min-height: 521px) {
+  html:not(.hist) #bar > #options { display: none; }
+}
+
+/* What the containers on screen can hold (C): a sheet over the map, kinds side by side as they fit */
+.boxSheet { position: fixed; z-index: 8; left: 12px; right: 12px; top: 64px; bottom: 12px; display: flex; flex-direction: column;
+  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--panel-solid); box-shadow: var(--shadow);
+  color: var(--text); font-size: 12px; line-height: 1.45; overflow: hidden; }
+.boxSheet .tipHead { align-items: center; }
+.boxSheet .tipHead strong { flex: 1 1 auto; }
+.boxSheet .bsAll { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); cursor: pointer; }
+.boxSheet .scClose { flex: none; margin-left: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-small); background: none; color: var(--dim); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.boxSheet .scClose:hover { color: var(--bright); background: rgba(255, 255, 255, 0.08); }
+.boxSheet .bsBody { flex: 1 1 auto; overflow: auto; padding: 6px 10px 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px 14px; align-content: start; }
+.boxSheet .bsKind { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-small); }
+.boxSheet .bsHead { display: flex; flex-direction: column; padding: 5px 8px; background: rgba(255, 255, 255, 0.045); border-bottom: 1px solid var(--line); }
+.boxSheet .bsHead strong { color: var(--bright); }
+.boxSheet .bsRows { padding: 2px 0; }
+.boxSheet .tipRow { display: flex; align-items: baseline; gap: 6px; padding: 1px 8px; }
+.boxSheet .tipRow .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.boxSheet .tipRow .chance { color: var(--dim); min-width: 3.4em; text-align: right; }
+.boxSheet .tipRow .worth { min-width: 5.4em; text-align: right; }
+.boxSheet .tipRow .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.boxSheet .tipNote { padding: 2px 8px 5px; color: var(--dim); }

@@ -20,6 +20,10 @@ namespace Satellite.Client
     //   "orbit.field" ORBIT's field over the map, every two minutes: {"s":ORBIT's own snapshot}
     //   "door"        a door opened, shut or unlocked: {"id","nm":its name,"st":how it stands now,"was":before,
     //                 "at":[..]}, whose: the nearest one alive within DoorReach of it (with nobody that near, not told)
+    //                 A padlock shot off (Tarkov 1.3's shootable padlocks, on doors and crates) is a door event too:
+    //                 {"id","nm" (the door's or the crate's),"st":"Shut","was":"Locked","pl":1,"pc":1 on a crate,
+    //                 "gr":1 when a grenade blew it off,"at":the padlock}, whose: who shot it or threw the grenade.
+    //                 The door's own unlock that follows isn't told again.
     // ORBIT's snapshots are passed on as they are (every public field, by its own name), so a newer ORBIT's are
     // recorded whole without this plugin knowing them; places in them are the game's own x, y (height), z.
     internal static class Recorded
@@ -189,6 +193,7 @@ namespace Satellite.Client
             Unhook(Switches, SwitchChanged);
             Unhook(Doors, DoorChanged);
             DoorStood.Clear();
+            ForgetPadlocks();
             Things.Release();
         }
 
@@ -248,6 +253,7 @@ namespace Satellite.Client
 
             Doors.Clear();
             DoorStood.Clear();
+            ForgetPadlocks();
             _world = null;
             _mainRevision = int.MinValue;
             _fieldAt = -1000f;
@@ -343,6 +349,13 @@ namespace Satellite.Client
                 var stood = DoorStood.TryGetValue(one, out var last) ? last : before;
                 DoorStood[one] = after;
                 if (stood == after)
+                {
+                    return;
+                }
+
+                // (a padlock shot off it has just unlocked it: that's told as the padlock, by who shot it, not as an
+                // unlock by whoever stands nearest)
+                if (stood == EDoorState.Locked && PadlockJustBroke(one))
                 {
                     return;
                 }
@@ -450,6 +463,252 @@ namespace Satellite.Client
             catch (Exception)
             {
                 // bots that extract aren't told
+            }
+        }
+
+        // ---- padlocks shot off ----
+        // (Tarkov 1.3: a padlock is a TriggerBallistic; a hit or a blast that breaks it spends it, _isDone, and its
+        // handlers unlock the door or crate and hide the lock. Both are the trigger's own, called by the game's
+        // events, so hooked here; the state before is kept, so a hit on one spent already isn't told.)
+        // What each padlock holds shut is the HandlerInteractable listening to its trigger id: looked up the first
+        // time one breaks in a raid, so a crate by a door isn't taken for the door.
+        private static Dictionary<IntPtr, WorldInteractiveObject> _padlockHolds;
+        // the doors and crates whose padlock broke just now (by pointer): the unlock that follows isn't told again
+        private static readonly Dictionary<IntPtr, float> PadlockBroke = new Dictionary<IntPtr, float>();
+        // the padlocks told (by pointer): one hook inside another (a door's blast check calling the trigger's) tells once
+        private static readonly HashSet<IntPtr> PadlocksTold = new HashSet<IntPtr>();
+        private const float PadlockUnlockWithin = 3f;
+        private const float PadlockDoorReach = 3f;
+        private const EDamageType Blasts = EDamageType.Explosion | EDamageType.GrenadeFragment | EDamageType.Landmine
+            | EDamageType.Artillery | EDamageType.ThermobaricExplosion;
+
+        internal static void HookPadlocks()
+        {
+            try
+            {
+                var type = typeof(EFT.GameTriggers.TriggerBallistic);
+                var before = new HarmonyMethod(typeof(Recorded).GetMethod(nameof(BeforePadlock), Any));
+                Hooks.Plan(AccessTools.Method(type, "OnBallisticHit"), prefix: before,
+                    postfix: new HarmonyMethod(typeof(Recorded).GetMethod(nameof(PadlockShot), Any)), what: "Padlocks shot");
+                var blown = new HarmonyMethod(typeof(Recorded).GetMethod(nameof(PadlockBlown), Any));
+                Hooks.Plan(AccessTools.Method(type, "OnExplosion"), prefix: before, postfix: blown, what: "Padlocks shot");
+                // (a door's padlock has its own blast check, over the trigger's: hooked as well, each padlock told once)
+                Hooks.Plan(AccessTools.Method(typeof(EFT.GameTriggers.TriggerDoorBallistic), "OnExplosion"), prefix: before,
+                    postfix: blown, what: "Padlocks shot");
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Padlocks shot aren't recorded: {e.Message}");
+            }
+        }
+
+        private static void ForgetPadlocks()
+        {
+            _padlockHolds = null;
+            PadlockBroke.Clear();
+            PadlocksTold.Clear();
+        }
+
+        // what a padlock holds shut (a door or a crate), or null when that isn't known
+        private static WorldInteractiveObject PadlockHolds(EFT.GameTriggers.TriggerBallistic trigger)
+        {
+            // (a door's padlock names its door itself)
+            var door = trigger.TryCast<EFT.GameTriggers.TriggerDoorBallistic>()?._door;
+            if (door != null)
+            {
+                return door;
+            }
+
+            if (_padlockHolds == null)
+            {
+                _padlockHolds = new Dictionary<IntPtr, WorldInteractiveObject>();
+                var byId = new Dictionary<string, WorldInteractiveObject>();
+                foreach (var one in LocationScene.GetAllObjects<WorldInteractiveObject>(true))
+                {
+                    if (one != null && !string.IsNullOrEmpty(one.Id))
+                    {
+                        byId[one.Id] = one;
+                    }
+                }
+
+                var openers = new Dictionary<string, WorldInteractiveObject>();
+                foreach (var h in UnityEngine.Object.FindObjectsOfType<EFT.GameTriggers.BaseTriggerHandler>(true))
+                {
+                    var opener = h != null ? h.TryCast<EFT.GameTriggers.HandlerInteractable>() : null;
+                    var id = opener != null ? opener._triggerId : null;
+                    if (string.IsNullOrEmpty(id) || openers.ContainsKey(id))
+                    {
+                        continue;
+                    }
+
+                    var holds = opener._interactable;
+                    if (holds == null && !string.IsNullOrEmpty(opener._interactableId))
+                    {
+                        byId.TryGetValue(opener._interactableId, out holds);
+                    }
+
+                    if (holds != null)
+                    {
+                        openers[id] = holds;
+                    }
+                }
+
+                foreach (var one in UnityEngine.Object.FindObjectsOfType<EFT.GameTriggers.TriggerBallistic>(true))
+                {
+                    var id = one != null ? one._triggerId : null;
+                    if (!string.IsNullOrEmpty(id) && openers.TryGetValue(id, out var holds))
+                    {
+                        _padlockHolds[one.Pointer] = holds;
+                    }
+                }
+            }
+
+            return _padlockHolds.TryGetValue(trigger.Pointer, out var held) ? held : null;
+        }
+
+        private static bool PadlockJustBroke(WorldInteractiveObject one) =>
+            PadlockBroke.TryGetValue(one.Pointer, out var at) && Time.realtimeSinceStartup - at < PadlockUnlockWithin;
+
+        private static void BeforePadlock(EFT.GameTriggers.TriggerBallistic __instance, out bool __state)
+        {
+            __state = true;
+            try
+            {
+                __state = __instance == null || __instance._isDone;
+                // (the unlock may come inside this call: marked now, in case this hit breaks it)
+                if (!__state && _world != null && PadlockHolds(__instance) is { } holds)
+                {
+                    PadlockBroke[holds.Pointer] = Time.realtimeSinceStartup;
+                }
+            }
+            catch (Exception)
+            {
+                // not told
+            }
+        }
+
+        private static void PadlockShot(EFT.GameTriggers.TriggerBallistic __instance, EFT.Ballistics.DamageInfo __0, bool __state)
+        {
+            if (__state)
+            {
+                return;
+            }
+
+            string who = null;
+            var blast = false;
+            try
+            {
+                // (a grenade's fragments reach a padlock as hits too: told as blown off)
+                blast = __0 != null && (__0.DamageType & Blasts) != 0;
+                who = __0?.Player?.iPlayer?.ProfileId;
+            }
+            catch (Exception)
+            {
+                // nobody known
+            }
+
+            Padlock(__instance, who, blast);
+        }
+
+        private static void PadlockBlown(EFT.GameTriggers.TriggerBallistic __instance, int __2, bool __state)
+        {
+            if (!__state)
+            {
+                Padlock(__instance, World.ProfileOfRaidId(__2), true);
+            }
+        }
+
+        private static void Padlock(EFT.GameTriggers.TriggerBallistic trigger, string who, bool grenade)
+        {
+            try
+            {
+                if (trigger == null || _world == null)
+                {
+                    return;
+                }
+
+                var holds = PadlockHolds(trigger);
+                if (!trigger._isDone)
+                {
+                    // (hit, not broken: the mark from before the hit is let go of)
+                    if (holds != null)
+                    {
+                        PadlockBroke.Remove(holds.Pointer);
+                    }
+
+                    return;
+                }
+
+                if (!PadlocksTold.Add(trigger.Pointer))
+                {
+                    return;
+                }
+
+                var struck = trigger._targetCollider;
+                var at = struck != null ? struck.transform.position : trigger.transform.position;
+                string id = "", thingName = "";
+                var crate = false;
+                if (holds != null)
+                {
+                    PadlockBroke[holds.Pointer] = Time.realtimeSinceStartup;
+                    thingName = holds.name ?? "";
+                    if (holds.TryCast<Door>() != null)
+                    {
+                        // (by the id the door's own events have)
+                        id = Doors.TryGetValue(holds, out var known) ? known
+                            : string.IsNullOrEmpty(holds.Id) ? "i" + holds.GetInstanceID() : holds.Id;
+                    }
+                    else
+                    {
+                        crate = true;
+                        id = holds.Id ?? "";
+                    }
+                }
+                else
+                {
+                    // (what it holds isn't known: the nearest door, and with none near, a crate)
+                    var best = PadlockDoorReach * PadlockDoorReach;
+                    foreach (var door in Doors)
+                    {
+                        if (door.Key == null)
+                        {
+                            continue;
+                        }
+
+                        var d = (door.Key.transform.position - at).sqrMagnitude;
+                        if (d < best)
+                        {
+                            best = d;
+                            id = door.Value;
+                            thingName = door.Key.name ?? "";
+                        }
+                    }
+
+                    crate = id.Length == 0;
+                }
+
+                string name = null;
+                if (!string.IsNullOrEmpty(who))
+                {
+                    World.Names.TryGetValue(who, out name);
+                }
+
+                Events.Add("door", who, name, Time.realtimeSinceStartup, to =>
+                {
+                    to.Append("{\"id\":");
+                    World.Text(to, id);
+                    to.Append(",\"nm\":");
+                    World.Text(to, thingName);
+                    to.Append(",\"st\":\"Shut\",\"was\":\"Locked\",\"pl\":1");
+                    if (crate) to.Append(",\"pc\":1");
+                    if (grenade) to.Append(",\"gr\":1");
+                    World.Spot(to, "at", at);
+                    to.Append('}');
+                });
+            }
+            catch (Exception)
+            {
+                // not told
             }
         }
 

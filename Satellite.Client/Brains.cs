@@ -225,6 +225,8 @@ namespace Satellite.Client
         private const int MostLength = 32768;
         private static readonly System.Collections.Generic.Queue<string> Heard = new System.Collections.Generic.Queue<string>();
         private static readonly System.Collections.Generic.Dictionary<string, Squad> Squads = new System.Collections.Generic.Dictionary<string, Squad>();
+        // COMET gives the motive on selection and confirms SAIN took the action on acceptance.
+        private static readonly Dictionary<string, JsonObject> AvoidanceSelections = new Dictionary<string, JsonObject>();
         private static Action<string> _listener;
         private static bool _saidUnread;
         private static bool _saidHeard;
@@ -288,7 +290,13 @@ namespace Satellite.Client
                 action = stage >= 0 && (string.CompareOrdinal(json, stage + 9, "performed\"", 0, 10) == 0
                     || string.CompareOrdinal(json, stage + 9, "activity-", 0, 9) == 0);
             }
-            if (!action && json[at + 1] == 'S' && json[at + 2] == '1' && (json[at + 3] == '0' || json[at + 3] == '1') && json[at + 4] == '"')
+            if (string.CompareOrdinal(json, at, "\"A14\"", 0, 5) == 0)
+            {
+                // Only copy the event header, even if Extended attached a full configuration.
+                json = Cut(json, null);
+                if (json == null) return;
+            }
+            else if (!action && json[at + 1] == 'S' && json[at + 2] == '1' && (json[at + 3] == '0' || json[at + 3] == '1') && json[at + 4] == '"')
             {
                 json = Cut(json, json[at + 3] == '0' ? "squadGrenade" : "siege");
                 if (json == null)
@@ -338,7 +346,10 @@ namespace Satellite.Client
             Keep(cut, json, "profileId", whose);
             Keep(cut, json, "name", whose);
             Keep(cut, json, "decision", whose);
-            var from = json.IndexOf("\"" + part + "\":{", whose, StringComparison.Ordinal);
+            // the avoidance's own reason: with whose and what after the config, or else in the header, among the first
+            // things in it, never one inside the config
+            if (part == null && !Keep(cut, json, "reason", whose)) Keep(cut, json, "reason", 0, 400);
+            var from = part == null ? -1 : json.IndexOf("\"" + part + "\":{", whose, StringComparison.Ordinal);
             var to = from < 0 ? -1 : json.IndexOf('}', from);
             if (to > from && to - from < 2048)
             {
@@ -349,13 +360,16 @@ namespace Satellite.Client
             return cut.Append('}').ToString();
         }
 
-        // "name":value (a string or a number), the first after from, onto what's kept
-        private static void Keep(System.Text.StringBuilder to, string json, string name, int from)
+        // "name":value (a string or a number), the first after from (and before until, when given), onto what's kept;
+        // false when there's none
+        private static bool Keep(System.Text.StringBuilder to, string json, string name, int from, int until = -1)
         {
-            var at = json.IndexOf("\"" + name + "\":", from, StringComparison.Ordinal);
+            var key = "\"" + name + "\":";
+            var at = until < 0 ? json.IndexOf(key, from, StringComparison.Ordinal)
+                : json.IndexOf(key, from, Math.Max(0, Math.Min(until, json.Length) - from), StringComparison.Ordinal);
             if (at < 0)
             {
-                return;
+                return false;
             }
 
             var start = at + name.Length + 3;
@@ -384,6 +398,8 @@ namespace Satellite.Client
             {
                 to.Append(json, at, end - at).Append(',');
             }
+
+            return true;
         }
 
         // Grenade suppression (S10: "Grenade suppression - throw" or "- hold angle") and a siege (S11: "Siege - watch
@@ -436,6 +452,7 @@ namespace Satellite.Client
             }
 
             Squads.Clear();
+            AvoidanceSelections.Clear();
             MagStages.Clear();
         }
 
@@ -503,6 +520,38 @@ namespace Satellite.Client
 
         private static readonly JsonDocumentOptions Deep = new JsonDocumentOptions { MaxDepth = 64 };
 
+        private static void Avoidance(JsonObject said, string profileId, string stage)
+        {
+            if (profileId.Length == 0) return;
+            if (stage == "released" || stage == "rejected")
+            {
+                AvoidanceSelections.Remove(profileId);
+                return;
+            }
+            var action = Word(said, "decision");
+            if ((action != "LetEnemyPass" && action != "BreakContact") || !Amount(said, "realtime", out var when)) return;
+            if (stage == "selected")
+            {
+                AvoidanceSelections[profileId] = said;
+                return;
+            }
+            if (stage != "accepted") return;
+
+            AvoidanceSelections.TryGetValue(profileId, out var selected);
+            AvoidanceSelections.Remove(profileId);
+            // SAIN accepts in the same decision frame. A late or missing selection should not supply a motive.
+            var reason = Word(selected, "decision") == action && Word(selected, "session") == Word(said, "session")
+                && Amount(selected, "realtime", out var chosen) && when >= chosen && when - chosen < 1f
+                ? Word(selected, "reason") : "";
+            Events.Add("comet.gesture", profileId, Word(said, "name"), when, to =>
+            {
+                to.Append("{\"action\":");
+                World.Text(to, action);
+                if (reason.Length != 0) { to.Append(",\"reason\":"); World.Text(to, reason); }
+                to.Append('}');
+            });
+        }
+
         private static void Read(string json)
         {
             if (!(JsonNode.Parse(json, null, Deep) is JsonObject said))
@@ -513,6 +562,11 @@ namespace Satellite.Client
             var profileId = Word(said, "profileId");
             var feature = Word(said, "feature");
             var stage = Word(said, "stage");
+            if (feature == "A14")
+            {
+                Avoidance(said, profileId, stage);
+                return;
+            }
             bool activity = stage == "activity-start" || stage == "activity-end";
             if ((stage == "performed" || activity) && profileId.Length > 0 && Amount(said, "realtime", out var performed))
             {

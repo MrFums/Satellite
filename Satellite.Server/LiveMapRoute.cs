@@ -71,6 +71,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         public long LastFullAt;
         public long SeenAt;
         public long PolledAt;
+        // a headless's self-test raid with nobody in it ("tr"), from its last full or idle report
+        public bool TestRaid;
         // the player's name, as JSON text
         public volatile string? Name;
         // the goals of the player's started quests that their own game says are done (a full report's "qd")
@@ -80,6 +82,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         public volatile bool Raid;
         // the markers of the kinds config.jsonc keeps off the page, from the last full report
         public volatile HashSet<long> Blocked = [];
+        // the same of the kinds only the live map keeps off (Raid history records them: see LiveCut)
+        public volatile HashSet<long> LiveBlocked = [];
+        // and of the kinds only Raid history keeps off (RecordCut)
+        public volatile HashSet<long> RecordBlocked = [];
         // what lies about in the raid, as the plugin last sent it, and how many times it has
         public volatile string? Things;
         public int ThingsSent;
@@ -205,10 +211,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     await SavePlaces(sessionId, context, cancellationToken);
                     return;
                 case "api/places":
-                    await SendJson(context, PlacesFor(query["loc"].ToString()), cancellationToken);
+                    await SendJson(context, PlacesFor(query["loc"].ToString(), query["h"].ToString() == "1"), cancellationToken);
                     return;
                 case "api/spawns":
-                    await SendJson(context, SpawnsFor(query["loc"].ToString()), cancellationToken);
+                    await SendJson(context, SpawnsFor(query["loc"].ToString(), query["h"].ToString() == "1"), cancellationToken);
                     return;
                 case "api/things" when post:
                     await SaveThings(sessionId, context, cancellationToken);
@@ -427,7 +433,16 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 session.Raid = raid.GetBoolean();
             }
 
-            session.Headless = IsHeadless(session, root);
+            // a headless's self-test raid with nobody in it ("tr", RaidTest) is shown like a game; its other raids aren't
+            // Only full and idle reports carry "tr"; the fast ones (ten a second while watched) don't. Reading it off
+            // every report flipped a watched self-test raid back to a headless on each fast report, so the server
+            // answered "nobody watching" and the plugin fell back to idle reports every 2 s (bots jumping on the map).
+            if (kind.ValueEquals("full") || kind.ValueEquals("idle"))
+            {
+                session.TestRaid = Flag(root, "tr");
+            }
+
+            session.Headless = IsHeadless(session, root) && !session.TestRaid;
             if (session.Raid && root.TryGetProperty("rid", out var ownRid) && ownRid.ValueKind == JsonValueKind.String && ownRid.GetString() is { Length: > 0 and <= 64 } rid)
             {
                 session.OwnRid = rid;
@@ -507,14 +522,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             }
             else if (!session.Headless)
             {
+                var shown = Publish(session, text);
                 if (kind.ValueEquals("full") || kind.ValueEquals("idle"))
                 {
                     // (idle: out of sight, the last full report is old news)
-                    session.LastFull = text;
+                    session.LastFull = shown;
                     Interlocked.Exchange(ref session.LastFullAt, Now);
                 }
-
-                Publish(session, text);
             }
 
             if (session.IsHost)
@@ -525,7 +539,12 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
         // the kinds the plugin needn't send at all: the same every time, so written out once (this is answered ten
         // times a second for each game that's watched)
-        _offAnswer ??= ",\"off\":" + OffList().ToJsonString() + ",\"layers\":" + LayersOffList().ToJsonString();
+        // (what's off for the live map and Raid history both, while raids are recorded)
+        var sentOff = InnerOff();
+        // (and the layers it needn't gather: what the live map and Raid history both keep off, while raids are recorded)
+        var offAnswer = ReferenceEquals(sentOff, Off)
+            ? _offAnswer ??= ",\"off\":" + OffList(Off).ToJsonString() + ",\"layers\":" + LayerList(InnerLayersOff()).ToJsonString()
+            : _offAnswerBoth ??= ",\"off\":" + OffList(sentOff).ToJsonString() + ",\"layers\":" + LayerList(InnerLayersOff()).ToJsonString();
         // nobody watching a raid that's recorded: the game reports all the same, slower ("slow")
         var watchers = session.Headless || session.IsHost ? HostWatchers(session) : Watchers(session);
 #if RECORDING
@@ -533,7 +552,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 #else
         const bool slow = false;
 #endif
-        var answer = new StringBuilder(160).Append("{\"w\":").Append(slow ? 1 : watchers).Append(slow ? ",\"slow\":1" : "").Append(_offAnswer);
+        var answer = new StringBuilder(160).Append("{\"w\":").Append(slow ? 1 : watchers).Append(slow ? ",\"slow\":1" : "").Append(offAnswer);
 #if RECORDING
         // COMET's decisions, for the raid's recording (see CometRecord)
         if (CometAsked(session) is var comet and > 0)
@@ -573,12 +592,49 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     ];
 
     private string[]? _off;
-    private string? _offAnswer;
+    private string? _offAnswer, _offAnswerBoth;
 
     // the kinds config.jsonc turns off, read once
-    private string[] Off => _off ??= ReadOff();
+    private string[] Off => _off ??= ReadOff(false);
 
-    private JsonArray OffList() => new(Off.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
+#if RECORDING
+    private string[]? _historyOff, _bothOff, _liveOnlyOff, _recordOnlyOff;
+
+    // the kinds config.jsonc's "history" "markers" keeps out of the raids recorded (none when it hasn't any)
+    private string[] HistoryOff => _historyOff ??= ReadOff(true);
+
+    // What's taken out of a report before it goes anywhere, its recording included: what the live map and Raid history
+    // both keep off, while raids are recorded; the live map's alone while they aren't.
+    private string[] InnerOff() => RecordOn() ? _bothOff ??= Off.Where(k => HistoryOff.Contains(k)).ToArray() : Off;
+
+    // what only the live map keeps off: in the recording, taken out on the way to the pages (LiveCut)
+    private string[] LiveOnlyOff()
+    {
+        if (!RecordOn())
+        {
+            return [];
+        }
+
+        if (_liveOnlyOff == null)
+        {
+            _liveOnlyOff = Off.Where(k => !HistoryOff.Contains(k)).ToArray();
+            if (_liveOnlyOff.Length > 0)
+            {
+                logger.Info($"[Satellite] Raid history records what the live map keeps off ({string.Join(", ", _liveOnlyOff)}): a raid opens on the History tab once it's over.");
+            }
+        }
+
+        return _liveOnlyOff;
+    }
+    // what only Raid history keeps off: taken out of the recording (RecordCut), the live map still showing it
+    private string[] RecordOnlyOff() => RecordOn() ? _recordOnlyOff ??= HistoryOff.Where(k => !Off.Contains(k)).ToArray() : [];
+#else
+    private string[] InnerOff() => Off;
+
+    private static string[] LiveOnlyOff() => [];
+#endif
+
+    private static JsonArray OffList(string[] kinds) => new(kinds.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
 
     // config.jsonc, in the mod's folder (see ConfigFile, written at start-up)
     private string ConfigFile() => ConfigFile(Folder, m => logger.Info(m), m => logger.Warning(m));
@@ -897,7 +953,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         }
     }
 
-    private string[] ReadOff()
+    // the kinds "markers" turns off (history: the ones "history" "markers" does)
+    private string[] ReadOff(bool history)
     {
         var off = new List<string>();
         var file = ConfigFile();
@@ -906,7 +963,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             if (File.Exists(file))
             {
                 var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-                var markers = JsonNode.Parse(File.ReadAllText(file), null, options)?["markers"];
+                var config = JsonNode.Parse(File.ReadAllText(file), null, options);
+                var markers = history ? config?["history"]?["markers"] : config?["markers"];
                 foreach (var (key, kind) in Switches)
                 {
                     if (markers?[key] is JsonValue value && value.TryGetValue<bool>(out var on) && !on)
@@ -923,7 +981,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
         if (off.Count > 0)
         {
-            logger.Info($"[Satellite] config.jsonc keeps these off the page: {string.Join(", ", off)}.");
+            logger.Info(history
+                ? $"[Satellite] config.jsonc keeps these out of Raid history: {string.Join(", ", off)}."
+                : $"[Satellite] config.jsonc keeps these off the page: {string.Join(", ", off)}.");
         }
 
         return off.ToArray();
@@ -958,18 +1018,15 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         }
 
         // what bots are up to, when the config keeps it off
-        var noBrains = LayersOff.Contains("brains");
-        var off = Off;
-        bool Kept(JsonObject one, string field) =>
-            one["d"] is not JsonObject detail || detail[field] is not JsonValue v || !v.TryGetValue<string>(out var what) || !off.Contains(what);
+        var noBrains = InnerLayersOff().Contains("brains");
+        var off = InnerOff();
         for (var i = events.Count - 1; i >= 0; i--)
         {
             if (events[i] is not JsonObject one || one["n"] is not JsonValue n || !n.TryGetValue<long>(out _)
                 || one["k"] is not JsonValue k || !k.TryGetValue<string>(out var kind)
                 || (noBrains && kind.StartsWith("comet.", StringComparison.Ordinal))
                 || (noBrains && kind.StartsWith("orbit.", StringComparison.Ordinal))
-                || ((kind == "loot" || kind == "left" || kind == "drop") && off.Length > 0 && !Kept(one, "wk"))
-                || (kind == "kill" && off.Length > 0 && !(Kept(one, "vk") && Kept(one, "kk"))))
+                || !EventKept(one, kind, off))
             {
                 events.RemoveAt(i);
             }
@@ -1016,13 +1073,17 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         var ownId = from_ != player ? player.Own : null;
         var ownName = from_ != player ? player.OwnName ?? PlainName(player) : null;
         var answer = new StringBuilder(4096);
+        // (kept with what only the live map keeps off in them, for the recording: not for the page)
+        var liveOff = LiveOnlyOff();
+        var liveNoBrains = LiveOnlyLayersOff().Contains("brains");
         lock (from_.EventsLock)
         {
             answer.Append("{\"rid\":").Append(JsonSerializer.Serialize(from_.EventsRaid)).Append(",\"ev\":[");
             var first = true;
             foreach (var (number, json) in from_.Events)
             {
-                if (number <= from)
+                if (number <= from || ((liveOff.Length > 0 || liveNoBrains) && JsonNode.Parse(json) is JsonObject one && one["k"] is JsonValue k
+                    && k.TryGetValue<string>(out var kind) && ((liveNoBrains && IsBrainEvent(kind)) || !EventKept(one, kind, liveOff))))
                 {
                     continue;
                 }
@@ -1042,11 +1103,11 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
     private string Censor(Session session, string kind, string report)
     {
-        var off = Off;
+        var off = InnerOff();
         if (kind == "full")
         {
             var node = JsonNode.Parse(report)!.AsObject();
-            node["off"] = OffList();
+            node["off"] = OffList(off);
             node["layersOff"] = LayersOffList();
             // "rec": this raid is being recorded (the page shows a sign); not in a replay, where it's always so
 #if RECORDING
@@ -1055,37 +1116,12 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 node["rec"] = 1;
             }
 #endif
-            var blocked = new HashSet<long>();
-            if (off.Length > 0 && node["markers"] is JsonArray markers)
-            {
-                for (var i = markers.Count - 1; i >= 0; i--)
-                {
-                    var marker = markers[i];
-                    if (marker?["c"] is JsonValue c && c.TryGetValue<string>(out var what) && off.Contains(what))
-                    {
-                        if (marker["id"] is JsonValue id && id.TryGetValue<long>(out var number))
-                        {
-                            blocked.Add(number);
-                        }
-
-                        markers.RemoveAt(i);
-                    }
-                }
-            }
+            var blocked = DropKinds(node, off);
 
             // what bots are like and are up to, when the config keeps it off (an older plugin might still send it)
-            if (LayersOff.Contains("brains") && node["markers"] is JsonArray all)
+            if (InnerLayersOff().Contains("brains"))
             {
-                foreach (var marker in all)
-                {
-                    if (marker is JsonObject one)
-                    {
-                        foreach (var field in BrainFields)
-                        {
-                            one.Remove(field);
-                        }
-                    }
-                }
+                DropBrains(node);
             }
 
             session.Blocked = blocked;
@@ -1103,7 +1139,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 KeepOwn(session, node);
             }
 
-            if (!session.IsHost && !LayersOff.Contains("brains") && HostOf(session) == null)
+            if (!session.IsHost && !InnerLayersOff().Contains("brains") && HostOf(session) == null)
             {
                 AddHostBots(node);
             }
@@ -1130,16 +1166,114 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         var known = session.Blocked;
         if (kind == "fast" && known.Count > 0)
         {
-            var node = JsonNode.Parse(report)!.AsObject();
-            DropShots(node, known);
-            if (node["m"] is JsonArray rows)
+            return DropRows(report, known);
+        }
+
+        return report;
+    }
+
+    // A report on its way to the live pages, once it's been recorded: what only the live map keeps off taken out (the
+    // kinds config.jsonc's "markers" turns off and its "history" "markers" doesn't), as Censor takes out what's off for
+    // both. Their ids are kept from a full report, so the fast ones until the next full one lose them too.
+    private string LiveCut(Session session, string report) =>
+        LayerCut(Cut(report, LiveOnlyOff(), Off, session.LiveBlocked, blocked => session.LiveBlocked = blocked), LiveOnlyLayersOff(), LayersOff);
+
+    // what bots are like and are up to, out of a full report: the markers' fields and COMET's and ORBIT's events
+    private static void DropBrains(JsonObject node)
+    {
+        if (node["markers"] is JsonArray all)
+        {
+            foreach (var marker in all)
             {
-                for (var i = rows.Count - 1; i >= 0; i--)
+                if (marker is JsonObject one)
                 {
-                    if (rows[i] is JsonArray row && row.Count > 0 && row[0] is JsonValue id && id.TryGetValue<long>(out var number)
-                        && known.Contains(number))
+                    foreach (var field in BrainFields)
                     {
-                        rows.RemoveAt(i);
+                        one.Remove(field);
+                    }
+                }
+            }
+        }
+
+        if (node["ev"] is JsonArray events)
+        {
+            for (var i = events.Count - 1; i >= 0; i--)
+            {
+                if (events[i] is JsonObject one && one["k"] is JsonValue k && k.TryGetValue<string>(out var kind) && IsBrainEvent(kind))
+                {
+                    events.RemoveAt(i);
+                }
+            }
+        }
+    }
+
+    private static bool IsBrainEvent(string kind) =>
+        kind.StartsWith("comet.", StringComparison.Ordinal) || kind.StartsWith("orbit.", StringComparison.Ordinal);
+
+    // A full report on its way to the live pages or the recording, the layers off there said ("layersOff", all) and,
+    // with "brains" among the ones only that side keeps off (off), what bots are up to taken out. Nothing to do while
+    // the live map and Raid history keep the same layers off.
+    private string LayerCut(string report, string[] off, string[] all)
+    {
+        if ((off.Length == 0 && ReferenceEquals(all, LayersOff)) || !report.StartsWith("{\"t\":\"full\"", StringComparison.Ordinal)
+            || (LiveOnlyLayersOff().Length == 0 && off.Length == 0))
+        {
+            return report;
+        }
+
+        var node = JsonNode.Parse(report)!.AsObject();
+        node["layersOff"] = LayerList(all);
+        if (off.Contains("brains"))
+        {
+            DropBrains(node);
+        }
+
+        return node.ToJsonString();
+    }
+
+#if RECORDING
+    // the same for its recording: what only Raid history keeps off ("history" "markers" false, "markers" true)
+    private string RecordCut(Session session, string report) =>
+        LayerCut(Cut(report, RecordOnlyOff(), HistoryOff, session.RecordBlocked, blocked => session.RecordBlocked = blocked), RecordOnlyLayersOff(), HistoryLayersOff);
+#endif
+
+    // a report without these kinds, its "off" saying what's off for where it goes (all: shown, known: the ids last cut)
+    private static string Cut(string report, string[] off, string[] all, HashSet<long> known, Action<HashSet<long>> keep)
+    {
+        if (off.Length == 0)
+        {
+            if (known.Count > 0)
+            {
+                keep([]);
+            }
+
+            return report;
+        }
+
+        if (!report.StartsWith("{\"t\":\"", StringComparison.Ordinal))
+        {
+            return report;
+        }
+
+        if (report.AsSpan(6).StartsWith("full\""))
+        {
+            var node = JsonNode.Parse(report)!.AsObject();
+            node["off"] = OffList(all);
+            var blocked = DropKinds(node, off);
+            keep(blocked);
+            DropShots(node, blocked);
+            if (off.Contains("Airdrop"))
+            {
+                node.Remove("plane");
+            }
+
+            if (node["ev"] is JsonArray events)
+            {
+                for (var i = events.Count - 1; i >= 0; i--)
+                {
+                    if (events[i] is JsonObject one && one["k"] is JsonValue k && k.TryGetValue<string>(out var kind) && !EventKept(one, kind, off))
+                    {
+                        events.RemoveAt(i);
                     }
                 }
             }
@@ -1147,7 +1281,64 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             return node.ToJsonString();
         }
 
-        return report;
+        return known.Count > 0 && report.AsSpan(6).StartsWith("fast\"") ? DropRows(report, known) : report;
+    }
+
+    // a full report's markers of these kinds taken out: their ids
+    private static HashSet<long> DropKinds(JsonObject node, string[] off)
+    {
+        var blocked = new HashSet<long>();
+        if (off.Length > 0 && node["markers"] is JsonArray markers)
+        {
+            for (var i = markers.Count - 1; i >= 0; i--)
+            {
+                var marker = markers[i];
+                if (marker?["c"] is JsonValue c && c.TryGetValue<string>(out var what) && off.Contains(what))
+                {
+                    if (marker["id"] is JsonValue id && id.TryGetValue<long>(out var number))
+                    {
+                        blocked.Add(number);
+                    }
+
+                    markers.RemoveAt(i);
+                }
+            }
+        }
+
+        return blocked;
+    }
+
+    // a fast report without the rows and shots of these markers
+    private static string DropRows(string report, HashSet<long> known)
+    {
+        var node = JsonNode.Parse(report)!.AsObject();
+        DropShots(node, known);
+        if (node["m"] is JsonArray rows)
+        {
+            for (var i = rows.Count - 1; i >= 0; i--)
+            {
+                if (rows[i] is JsonArray row && row.Count > 0 && row[0] is JsonValue id && id.TryGetValue<long>(out var number)
+                    && known.Contains(number))
+                {
+                    rows.RemoveAt(i);
+                }
+            }
+        }
+
+        return node.ToJsonString();
+    }
+
+    // an event kept, with these kinds off: what's picked up, left or dropped by one, or a kill with one in it, isn't
+    private static bool EventKept(JsonObject one, string kind, string[] off)
+    {
+        if (off.Length == 0)
+        {
+            return true;
+        }
+
+        bool Kept(string field) =>
+            one["d"] is not JsonObject detail || detail[field] is not JsonValue v || !v.TryGetValue<string>(out var what) || !off.Contains(what);
+        return kind is "loot" or "left" or "drop" ? Kept("wk") : kind != "kill" || (Kept("vk") && Kept("kk"));
     }
 
     // the shots of somebody the config keeps off the page aren't passed on either
@@ -1167,11 +1358,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         }
     }
 
-    private void Publish(Session session, string report)
+    // A report recorded and sent to the pages: what they're sent
+    private string Publish(Session session, string report)
     {
 #if RECORDING
-        Record(session, report);
+        Record(session, RecordCut(session, report));
 #endif
+        report = LiveCut(session, report);
         var message = Envelope(session, 0, report);
         foreach (var subscriber in _subscribers.Keys)
         {
@@ -1180,6 +1373,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 subscriber.Messages.Writer.TryWrite(message);
             }
         }
+
+        return report;
     }
 
     private static string Envelope(Session session, long age, string report) =>
@@ -1448,6 +1643,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string _mapsPrint = "";
     private static readonly TimeSpan LookAgain = TimeSpan.FromSeconds(10);
 
+    // SPT 5.0: every location has one map, the game's own; no versions (see MapFor)
+    private const bool OneMapPerLocation = true;
+
     // the map folders with a meta.json, and when each was written
     private string MapsPrint()
     {
@@ -1496,7 +1694,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     {
                         var file = Path.Combine(folder, "meta.json");
                         var name = Path.GetFileName(folder);
-                        if (LocationName().IsMatch(name) && File.Exists(file))
+                        if (LocationName().IsMatch(name) && File.Exists(file) && !(OneMapPerLocation && name.Contains('~')))
                         {
                             // a map is the folder it's in: a copy put under another name (a snow map, "bigmap@snow")
                             // is that map, whatever its meta.json was captured as
@@ -1668,6 +1866,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
     private string MapFor(string place, string hint, List<string> loaded, bool loose = true)
     {
+        // SPT 5.0: one map per location, the game's own (user's request, 2026-12-09). Versions swapped in by mods
+        // ("Interchange~backport") and scene-hash versions aren't told apart: every raid is on the location's map.
+        if (OneMapPerLocation)
+        {
+            return place;
+        }
+
         var now = new HashSet<string>(loaded.Select(PlainScene), StringComparer.Ordinal);
         string? best = null, unknown = null;
         var bestScore = int.MaxValue;
@@ -2012,11 +2217,14 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
             about["name"] = title;
         }
 
-        if (Said("vname", 40) is { } versionName)
+        // (a location's own map, the game's, has no version name: SPT 5.0 keeps one map per location, and a version
+        // name a map-variants mod gives it, "Customs - Vanilla", made the page say "Customs (Vanilla)")
+        var ownMap = !location.Contains('~');
+        if (!ownMap && Said("vname", 40) is { } versionName)
         {
             about["vname"] = versionName;
         }
-        else if (KeptVersionName(location) is { } keptName)
+        else if (!ownMap && KeptVersionName(location) is { } keptName)
         {
             // taken again without one (a mod that swaps the version in without MapVariants naming it, as Manimal's
             // Labs office does): the name it was captured with before is kept, or the picker would name it by its key

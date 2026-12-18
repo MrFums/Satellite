@@ -4,64 +4,42 @@ using SPTarkov.Server.Core.Models.Spt.Tables;
 
 namespace Satellite.Server;
 
-// "Most it sells for" (Loot > Filters > Prices, the default): what an item is worth to the player whose game it
-// is, as Price Index's "Most" has it. The flea's price while they can sell it there and it pays more than any trader;
-// the best trader's otherwise: below the flea's unlock level (the game's ragfair minUserLevel), and for an item the
-// game won't let onto the flea. A trader counts when the player has it unlocked and it buys that kind of item; it
-// pays the handbook price less its buy coefficient at the player's loyalty level with it (Fence too, as in the game).
+// The prices by Loot > Filters > Prices, whoever is playing: "flea" the flea's price, "trader" the most a trader
+// pays, "most" (the default) whichever of the two is more. No player's profile counts (their level, the traders they
+// have unlocked, their loyalty): a Fika headless's profile, level 1 with no flea, priced everything at a trader's.
+// A trader counts when it buys that kind of item, and pays the handbook price less its buy coefficient at its best
+// loyalty level (Fence too). The flea counts only for an item the game lets onto it.
 public partial class LiveMapRoute
 {
-    // what a player can sell to, as of their profile: whether the flea's open to them, and each trader's coefficient
-    private sealed record Seller(bool Flea, (TraderBase Trader, double Coefficient)[] Traders, string Print);
+    // every trader that buys things, with its best buy coefficient (made once: the traders don't change in a game)
+    private sealed record Seller((TraderBase Trader, double Coefficient)[] Traders);
 
-    // each session's last Seller print: when one changes (a level up past the flea's, a trader unlocked or a loyalty
-    // level gained), what was priced the old way is made again
-    private readonly Dictionary<string, string> _sellerPrints = new(StringComparer.Ordinal);
+    private Seller? _seller;
 
     // (under _namesLock)
-    private Seller SellerOf(string? sid)
+    private Seller SellerOf()
     {
-        var who = sid ?? Pick(null)?.Id;
-        var pmc = who != null ? ProfileOf(who) : null;
-        var fleaFrom = (services.GetService(typeof(GlobalTable)) as GlobalTable)?.Configuration?.RagFair?.MinUserLevel ?? 15;
-        var flea = pmc?.Info?.Level is { } level ? level >= fleaFrom : true;
+        if (_seller != null)
+        {
+            return _seller;
+        }
+
         var traders = new List<(TraderBase, double)>();
         if (services.GetService(typeof(TradersTable)) is TradersTable table)
         {
-            foreach (var (id, trader) in table)
+            foreach (var (_, trader) in table)
             {
-                if (trader?.Base is not { ItemsBuy: not null, LoyaltyLevels: { Count: > 0 } levels } trade)
+                if (trader?.Base is { ItemsBuy: not null, LoyaltyLevels: { Count: > 0 } levels } trade)
                 {
-                    continue;
+                    traders.Add((trade, levels.Min(l => l.BuyPriceCoefficient)));
                 }
-
-                // a profile not known: the traders every new one has
-                var info = pmc?.TradersInfo?.GetValueOrDefault(id);
-                if (pmc != null ? info is not { Unlocked: true } || info.Disabled == true : trade.UnlockedByDefault != true)
-                {
-                    continue;
-                }
-
-                var at = Math.Clamp((info?.LoyaltyLevel ?? 1) - 1, 0, levels.Count - 1);
-                traders.Add((trade, levels[at].BuyPriceCoefficient));
             }
         }
 
-        var print = (flea ? "f" : "-") + string.Concat(traders.Select(t => "|" + t.Item1.Id + ":" + t.Item2));
-        if (who != null && (!_sellerPrints.TryGetValue(who, out var was) || was != print))
-        {
-            if (was != null)
-            {
-                Interlocked.Increment(ref _fleaVersion);
-            }
-
-            _sellerPrints[who] = print;
-        }
-
-        return new Seller(flea, traders.ToArray(), print);
+        return _seller = new Seller(traders.ToArray());
     }
 
-    // the most a trader the player can sell to pays for a kind of item, in roubles (0: none of them buys it)
+    // the most a trader pays for a kind of item, in roubles (0: none of them buys it)
     private double TraderPrice(string tpl, Seller seller)
     {
         if (!MongoId.IsValidMongoId(tpl))

@@ -51,6 +51,14 @@ public partial class LiveMapRoute
         public string Id { get; } = id;
         public string Sid { get; } = sid;
         public string Rid { get; } = rid;
+        // The raid's other name, in a Fika raid whose host reports: the player's own game names it one way (its own
+        // reports, sent while the host's don't have the player in them: as the raid loads, and as they leave it) and
+        // the host another (the reports made from the host's). Either is this raid.
+        public volatile string Alias = "";
+        // The name every game in the raid knows it by: its host's (a Fika raid whose host reports: the player hosting,
+        // or the headless), else its own. Each player's game in a Fika raid records it as their own; the raid history
+        // lists recordings with one such name as one raid, each player's under it ("rid" in what's kept of it).
+        public volatile string Shared = "";
         public readonly Lock Lock = new();
         public StreamWriter? Out;
         public long BeganTick;
@@ -104,6 +112,8 @@ public partial class LiveMapRoute
         private int _hp = -1;
         public double Hurt;
         public readonly HashSet<long> Bots = [];
+        // each bot's kind, as it was first seen (for "bk": the Scavs, bosses and their followers, and PMCs)
+        public readonly Dictionary<long, string> Kinds = [];
         public readonly List<(string Tpl, string Name, int Count)> Loot = [];
 
         public void Take(JsonElement report)
@@ -137,6 +147,7 @@ public partial class LiveMapRoute
                         && !kind.ValueEquals("Airdrop") && m.TryGetProperty("id", out var id) && id.TryGetInt64(out var number))
                     {
                         Bots.Add(number);
+                        Kinds.TryAdd(number, kind.GetString() ?? "");
                     }
                 }
             }
@@ -161,16 +172,19 @@ public partial class LiveMapRoute
     }
 
     // The tally's numbers into a raid's about: "hurt", "bots", "loot" (what the player picked up is worth), "best" (the
-    // dearest thing they picked up: {"i","v"}), and "st" (counted, so an older raid is counted once)
-    private void Tallied(JsonObject about, Tally tally, string? sid = null)
+    // dearest thing they picked up: {"i","v"}), "bk" (the bots by kind, see BotKinds) and "st" (counted, so an older raid
+    // is counted once: 2 since the bots were counted by kind)
+    private const int TallyVersion = 2;
+    private void Tallied(JsonObject about, Tally tally)
     {
         about["hurt"] = (int)Math.Round(tally.Hurt);
         about["bots"] = tally.Bots.Count;
+        about["bk"] = BotKinds(tally);
         double total = 0, top = 0;
         var best = "";
         if (tally.Loot.Count > 0)
         {
-            var names = Names(tally.Loot.Select(l => l.Tpl).Distinct(), sid);
+            var names = Names(tally.Loot.Select(l => l.Tpl).Distinct());
             foreach (var (tpl, name, count) in tally.Loot)
             {
                 var each = names[tpl]?["p"] is JsonValue p && p.TryGetValue<double>(out var price) ? price : 0;
@@ -189,8 +203,29 @@ public partial class LiveMapRoute
             about["best"] = new JsonObject { ["i"] = best, ["v"] = Math.Round(top) };
         }
 
-        about["st"] = 1;
+        about["st"] = TallyVersion;
     }
+
+    // The bots of a raid by kind, for the raid list: {"s": Scavs (sniper Scavs too), "b": bosses and their followers
+    // (the Goons too), "p": PMCs}. The rest (Raiders, Rogues, Cultists...) are in "bots" only.
+    private static JsonObject BotKinds(Tally tally)
+    {
+        int scavs = 0, bosses = 0, pmcs = 0;
+        foreach (var kind in tally.Kinds.Values)
+        {
+            switch (kind)
+            {
+                case "Scav" or "Sniper": scavs++; break;
+                case "Boss" or "Guard" or "Goon": bosses++; break;
+                case "Enemy Player": pmcs++; break;
+            }
+        }
+
+        return new JsonObject { ["s"] = scavs, ["b"] = bosses, ["p"] = pmcs };
+    }
+
+    // counted already, and as this version counts (an older count is brought up to it in the background)
+    private static int TallyOf(JsonObject about) => about["st"] is JsonValue v && v.TryGetValue<int>(out var st) ? st : 0;
 
     // An older raid's tally, read from its file once (the raid history page's records want it)
     private Tally TallyRecorded(string id)
@@ -258,9 +293,21 @@ public partial class LiveMapRoute
                     }
 
                     var tally = TallyRecorded(id);
-                    if (JsonNode.Parse(File.ReadAllText(file)) is JsonObject about && !about.ContainsKey("st"))
+                    if (JsonNode.Parse(File.ReadAllText(file)) is JsonObject about && TallyOf(about) < TallyVersion)
                     {
-                        Tallied(about, tally);
+                        // (one counted before: only what this version adds, the bots by kind. Counting it all again
+                        // would price its loot at today's prices, and move the records.)
+                        if (TallyOf(about) > 0)
+                        {
+                            about["bots"] = tally.Bots.Count;
+                            about["bk"] = BotKinds(tally);
+                            about["st"] = TallyVersion;
+                        }
+                        else
+                        {
+                            Tallied(about, tally);
+                        }
+
                         File.WriteAllText(file, about.ToJsonString());
                     }
                 }
@@ -293,7 +340,7 @@ public partial class LiveMapRoute
 
         try
         {
-            var text = ThingsFor(session.Id).Text;
+            var text = ThingsFor(session.Id, true).Text;
             if (text.Length < 20)
             {
                 return;
@@ -383,6 +430,10 @@ public partial class LiveMapRoute
 
         return (record, keep);
     }
+
+    // A raid being recorded with what only the live map keeps off in it (config.jsonc's "history" "markers"): not
+    // played back until it's over, so nobody sees on its replay what the live map hides while it's still going on.
+    private bool UntilOver => LiveOnlyOff().Length > 0 || LiveOnlyLayersOff().Length > 0;
 
     // whether the game should report though nobody watches: it's in a raid, and raids are recorded
     private bool Recorded(Session session) => session.Raid && RecordOn();
@@ -474,8 +525,14 @@ public partial class LiveMapRoute
             _recording.TryGetValue(session.Id, out var now);
             // (a raid this game was in: the one recorded, or, in a Fika raid whose host reports, the one its own plugin
             // named, which says how it ended for this player)
-            bool Ours(Recording of) => rid.Length > 0 && (rid == of.Rid || rid == session.OwnRid);
-            if (now != null && (!raid || rid != now.Rid))
+            bool Ours(Recording of) => rid.Length > 0 && (Named(of, rid) || rid == session.OwnRid);
+            var host = HostOf(session);
+            if (now != null && raid)
+            {
+                Alias(now, session, host);
+            }
+
+            if (now != null && (!raid || !Named(now, rid)))
             {
                 // the first report after the raid brings what happened in its last moments (how it ended): kept
                 if (!raid && Ours(now) && root.TryGetProperty("ev", out var last) && last.ValueKind == JsonValueKind.Array)
@@ -522,7 +579,7 @@ public partial class LiveMapRoute
 
             // (a raid just ended for this player that its host goes on reporting, the player gone from it: not begun again)
             // (one that only went quiet, a slow load holding its reports back, is: the raid goes on in a new recording)
-            if (now == null && _ended.TryGetValue(session.Id, out var done) && done.Rid == rid && done.Left)
+            if (now == null && _ended.TryGetValue(session.Id, out var done) && Named(done, rid) && done.Left)
             {
                 return;
             }
@@ -536,6 +593,7 @@ public partial class LiveMapRoute
                 }
 
                 _recording[session.Id] = now;
+                Alias(now, session, host);
             }
 
             if (root.TryGetProperty("loc", out var loc) && loc.ValueKind == JsonValueKind.String && LocationName().IsMatch(loc.GetString() ?? ""))
@@ -580,7 +638,12 @@ public partial class LiveMapRoute
                 now.Lead = now.Waited ? Now - now.BeganTick : 0;
             }
 
-            now.Headless = HostOf(session) is { Headless: true };
+            // (kept once known: the host's reports leave the player out as they leave the raid)
+            now.Headless |= host is { Headless: true };
+            if (host is { OwnRid.Length: > 0 } && now.Shared.Length == 0)
+            {
+                now.Shared = host.OwnRid;
+            }
             now.Name = session.Name is { } name ? JsonSerializer.Deserialize<string>(name) ?? "" : now.Name;
             Write(now, report);
             // what's known of it so far, every half a minute: a server stopped mid-raid leaves a raid that can be read
@@ -593,6 +656,32 @@ public partial class LiveMapRoute
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ObjectDisposedException)
         {
             logger.Debug($"[Satellite] Raid not recorded: {ex.Message}");
+        }
+    }
+
+    // whether a raid is named rid (its own name, or its other one in a Fika raid: see Recording.Alias)
+    private static bool Named(Recording of, string rid) => rid.Length > 0 && (rid == of.Rid || rid == of.Alias);
+
+    // In a Fika raid whose host reports, the player's own name for it and the host's are one raid: while the host's
+    // reports have the player in them, both names are known. The recording takes the one it isn't under as its other
+    // name, so the player's own reports (before the host's have them, and after, as they leave) go on in the same
+    // recording, not a second one. It was two raids, one cut short and said to have ended abruptly.
+    private static void Alias(Recording of, Session player, Session? host)
+    {
+        var own = player.OwnRid;
+        var hosts = host?.OwnRid ?? "";
+        if (of.Alias.Length > 0 || own.Length == 0 || hosts.Length == 0 || own == hosts)
+        {
+            return;
+        }
+
+        if (of.Rid == own)
+        {
+            of.Alias = hosts;
+        }
+        else if (of.Rid == hosts)
+        {
+            of.Alias = own;
         }
     }
 
@@ -763,7 +852,9 @@ public partial class LiveMapRoute
             ["kills"] = of.Kills,
             ["mine"] = of.Mine,
             ["died"] = of.Died,
-            ["most"] = of.Most
+            ["most"] = of.Most,
+            // (one raid, whoever's game recorded it: see Recording.Shared)
+            ["rid"] = of.Shared.Length > 0 ? of.Shared : of.Rid
         };
         if (of.Headless)
         {
@@ -796,7 +887,7 @@ public partial class LiveMapRoute
         // take from what was found)
         if (of.HadOn.Count > 0)
         {
-            var names = Names(of.HadOn.Select(o => o.Tpl).Distinct(), of.Sid);
+            var names = Names(of.HadOn.Select(o => o.Tpl).Distinct());
             double PriceOf(string tpl) => names[tpl]?["p"] is JsonValue p && p.TryGetValue<double>(out var price) ? price : 0;
             double carried = 0;
             foreach (var (tpl, count) in of.HadOn)
@@ -820,7 +911,7 @@ public partial class LiveMapRoute
             }
         }
 
-        Tallied(about, of.Tally, of.Sid);
+        Tallied(about, of.Tally);
 
         if (live)
         {
@@ -1190,8 +1281,14 @@ public partial class LiveMapRoute
                         // what it takes on the disk, all its files together (not kept: it changes while it's recorded)
                         about["size"] = RaidBytes(id);
 
+                        // one that can't be played back until it's over (see UntilOver)
+                        if (going != null && UntilOver)
+                        {
+                            about["untilOver"] = true;
+                        }
+
                         // (and one recorded before its numbers were kept: counted in the background, listed next time)
-                        if (going == null && !about.ContainsKey("st"))
+                        if (going == null && TallyOf(about) < TallyVersion)
                         {
                             older.Add(id);
                         }
@@ -1295,8 +1392,14 @@ public partial class LiveMapRoute
 
         if (File.Exists(plain))
         {
-            // still being recorded: as far as it's got
+            // still being recorded: as far as it's got (not while it holds what the live map keeps off: see UntilOver)
             var going = _recording.Values.FirstOrDefault(r => r.Id == id);
+            if (going != null && UntilOver)
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
+
             if (going != null)
             {
                 lock (going.Lock)

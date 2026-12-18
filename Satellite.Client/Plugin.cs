@@ -157,6 +157,22 @@ namespace Satellite.Client
         }
 
         internal static bool Headless;
+
+        // RaidTest (a dev tool) sets SATELLITE_TEST_RAID=1 while a headless runs a self-test raid with nobody in it.
+        // Read once a second: the reports go out up to ten times a second.
+        private static bool _testRaid;
+        private static float _testRaidReadAt = -1f;
+
+        internal static bool TestRaid()
+        {
+            var now = Time.unscaledTime;
+            if (now >= _testRaidReadAt)
+            {
+                _testRaidReadAt = now + 1f;
+                _testRaid = Environment.GetEnvironmentVariable("SATELLITE_TEST_RAID") == "1";
+            }
+            return _testRaid;
+        }
         private static System.Reflection.PropertyInfo _fikaServer;
 
         // this game runs the Fika raid it's in (the headless, or a player hosting it): its bots are the real ones, and
@@ -345,7 +361,7 @@ namespace Satellite.Client
             // (just out of a raid with how it ended still to tell: a full report, once, so the recording has it)
             if (!watched && !(Events.Unsaid && !raid))
             {
-                to.Append("{\"t\":\"idle\"").Append(Headless ? ",\"hl\":1" : "").Append(raid && FikaHost() ? ",\"fh\":1" : "")
+                to.Append("{\"t\":\"idle\"").Append(Headless ? ",\"hl\":1" : "").Append(Headless && TestRaid() ? ",\"tr\":1" : "").Append(raid && FikaHost() ? ",\"fh\":1" : "")
                     .Append(",\"raid\":").Append(raid ? "true" : "false").Append(",\"loc\":");
                 World.Text(to, location);
                 AskScenes(to, location);
@@ -382,6 +398,11 @@ namespace Satellite.Client
             if (Headless)
             {
                 to.Append(",\"hl\":1");
+                // "tr": a self-test raid the headless runs with nobody in it (RaidTest), shown on the page like a game
+                if (TestRaid())
+                {
+                    to.Append(",\"tr\":1");
+                }
             }
 
             if (raid && FikaHost())

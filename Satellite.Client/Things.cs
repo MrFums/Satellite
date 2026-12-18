@@ -473,6 +473,7 @@ namespace Satellite.Client
 
                     Carried.Clear();
                     CarriedSlot.Clear();
+                    CarriedIn.Clear();
                     Carry(root, 0);
                     if (Carried.Count == 0)
                     {
@@ -481,28 +482,8 @@ namespace Satellite.Client
 
                     Comma(to, filled++);
                     World.Text(to, body.ItemId);
-                    to.Append(":[");
-                    for (var i = 0; i < Carried.Count; i++)
-                    {
-                        if (i > 0)
-                        {
-                            to.Append(',');
-                        }
-
-                        to.Append('[');
-                        World.Text(to, Carried[i].StringTemplateId);
-                        to.Append(',');
-                        World.Whole(to, Math.Max(1, Carried[i].StackObjectsCount));
-                        // the slot it's worn in ("Headwear", "Backpack"); nothing for what lies in a pocket or a bag
-                        if (CarriedSlot[i] != null)
-                        {
-                            to.Append(',');
-                            World.Text(to, CarriedSlot[i]);
-                        }
-                        to.Append(']');
-                    }
-
-                    to.Append(']');
+                    to.Append(':');
+                    Rows(to, false);
                 }
             }
 
@@ -607,6 +588,7 @@ namespace Satellite.Client
 
                     Carried.Clear();
                     CarriedSlot.Clear();
+                    CarriedIn.Clear();
                     Carry(worn, 0, true);
                     if (Carried.Count == 0)
                     {
@@ -615,28 +597,8 @@ namespace Satellite.Client
 
                     Comma(to, carrying++);
                     World.Text(to, player.ProfileId);
-                    to.Append(":[");
-                    for (var i = 0; i < Carried.Count; i++)
-                    {
-                        if (i > 0)
-                        {
-                            to.Append(',');
-                        }
-
-                        to.Append('[');
-                        World.Text(to, Carried[i].StringTemplateId);
-                        to.Append(',');
-                        World.Whole(to, Math.Max(1, Carried[i].StackObjectsCount));
-                        // the slot it's worn in ("Headwear", "Backpack"); nothing for what lies in a pocket or a bag
-                        if (CarriedSlot[i] != null)
-                        {
-                            to.Append(',');
-                            World.Text(to, CarriedSlot[i]);
-                        }
-                        to.Append(']');
-                    }
-
-                    to.Append(']');
+                    to.Append(':');
+                    Rows(to, true);
                 }
             }
 
@@ -705,12 +667,49 @@ namespace Satellite.Client
         private static readonly List<Item> Carried = new List<Item>();
         // for each of those, the slot it's worn in; null for what lies in a pocket, a rig or a bag
         private static readonly List<string> CarriedSlot = new List<string>();
+        // for each of those, the slot of what it lies in ("TacticalVest", "Pockets", "Backpack"), however deep; null for
+        // what's worn
+        private static readonly List<string> CarriedIn = new List<string>();
+
+        // What Carry found, as the page reads it: [template, how many], with the slot it's worn in ("Headwear") when it's
+        // worn; for a living bot (where), [template, how many, null, the slot of what it lies in] when it lies in its rig,
+        // pockets or backpack, so the page can say what's in each
+        private static void Rows(StringBuilder to, bool where)
+        {
+            to.Append('[');
+            for (var i = 0; i < Carried.Count; i++)
+            {
+                if (i > 0)
+                {
+                    to.Append(',');
+                }
+
+                to.Append('[');
+                World.Text(to, Carried[i].StringTemplateId);
+                to.Append(',');
+                World.Whole(to, Math.Max(1, Carried[i].StackObjectsCount));
+                if (CarriedSlot[i] != null)
+                {
+                    to.Append(',');
+                    World.Text(to, CarriedSlot[i]);
+                }
+                else if (where && CarriedIn[i] != null)
+                {
+                    to.Append(",null,");
+                    World.Text(to, CarriedIn[i]);
+                }
+
+                to.Append(']');
+            }
+
+            to.Append(']');
+        }
 
         // What a body (or a bag on it) holds: whatever is worn in its slots, and what lies in its pockets, rig and bags,
         // a few bags deep. Not the secure container, which can't be looted, except on a living bot (secure): what's in
         // it is told too, each in the slot "SecuredContainer", so the page can say it's there and that it can't be looted
         // (a bot that puts what it finds in there no longer seems to have lost it).
-        private static void Carry(CompoundItem holder, int depth, bool secure = false)
+        private static void Carry(CompoundItem holder, int depth, bool secure = false, string top = null)
         {
             if (depth > 3 || Carried.Count > 200)
             {
@@ -742,6 +741,7 @@ namespace Satellite.Client
 
                                     Carried.Add(item);
                                     CarriedSlot.Add("SecuredContainer");
+                                    CarriedIn.Add(null);
                                 }
                             }
                         }
@@ -754,11 +754,12 @@ namespace Satellite.Client
                     {
                         Carried.Add(worn);
                         CarriedSlot.Add(slot.ID);
+                        CarriedIn.Add(null);
                     }
 
                     if (worn is CompoundItem bag)
                     {
-                        Carry(bag, depth + 1);
+                        Carry(bag, depth + 1, false, slot.ID);
                     }
                 }
 
@@ -776,9 +777,10 @@ namespace Satellite.Client
                 {
                     Carried.Add(item);
                     CarriedSlot.Add(null);
+                    CarriedIn.Add(top);
                     if (item is CompoundItem inner && inner.Grids != null && inner.Grids.Length > 0)
                     {
-                        Carry(inner, depth + 1);
+                        Carry(inner, depth + 1, false, top);
                     }
                 }
             }

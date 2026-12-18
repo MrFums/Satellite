@@ -28,6 +28,22 @@ A live map of your raid in the browser, for SPT 5.0 (for SPT 4.1, use Satellite 
 - Lets you turn every marker and feature on or off
 - Lets you export and import your settings
 
+## Raid history
+
+![Raid history](examples/HistoryExample.webp)
+
+Raid Review is officially merged into Satellite. The server records every raid, whether the page is open or not.
+Live map | Raid history at the top of the page opens them, at `https://127.0.0.1:6969/satellite/raids/`, and Left Alt + H
+opens it in game.
+
+- Replays any raid on the map, from ½× to 16× speed, with trails and a heat map
+- Shows every kill and fight on the timeline. Press one to watch it
+- Shows what each bot was doing, what it picked up and what it carried, at any moment
+- Gives each raid an overview, stats, a timeline and what every bot was doing
+- Keeps your records: raids, time in raid, survival rate, kills, best loot and more
+- Imports your Raid Review raids, and exports raids as zips to share
+- Lets you choose how many raids to keep, and clear out the ones you don't want
+
 It only reads. Nothing on the page changes anyone's game.
 
 ## Install
@@ -78,9 +94,18 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
 - Page settings are in the menu, saved in each viewer's browser.
 - `SPT_Runtime/user/mods/Satellite/config.jsonc`: the server owner can turn off any kind of marker or loot for every
   page. Made on first start. Updates don't overwrite it. Restart the server after a change.
+  Its `"history": { "markers": ... }` says what Raid history may show, kind by kind, apart from the live map: a kind
+  the live map keeps off can still be in the replay. A raid with such a kind in it opens on the History tab only
+  once it's over. `"history": { "layers": ... }` does the same for the layers (loose loot, what's in containers,
+  locks, switches, spawn points, bot details, bot loot): every one is recorded as shipped, whatever `"layers"` keeps
+  off the live map.
   The map's own `[Client Request]` lines are left out of the server window (other requests are logged as SPT always
   does); `"server": { "quietLogs": false }` in it brings them back.
 - `BepInEx/config/com.fums.satellite.cfg` (F12 > Fums-Satellite, where SPT 5.0's F12 menu works): the key that opens the map, and how often it updates.
+
+With COMET's Essential replay data enabled on the AI host, the normal replay shows bots preparing, faking and crossing doorways, covering the entry team, holding fire for teammates, moving to cover and ending a search. Select a bot or watch its marker at the time of the action. A door role appears when it starts, and stays visible for the interval when the recording also contains its end.
+
+In the replay map's **Settings > COMET actions**, choose which actions appear above bot markers and in the followed bot's overlay. All actions are enabled by default except **Lowered sights while moving** and **Moved head in combat**. Changes apply immediately and are saved in your browser.
 
 ## COMET replay diagnostics
 
@@ -94,8 +119,8 @@ For a full capture, enable **Extended replay data** in COMET and set `history.co
 .\build.ps1 -SPTPath D:\SPT
 ```
 
-Needs the .NET 10 SDK and an SPT 5.0 folder whose game has been started once (BepInEx makes `BepInEx/interop` then). Add `-Recording` for raid history, replays and the Why panel (the 1.1.0
-betas are built with it), and `-NoInstall` to only build and zip. Pull requests for 1.1.0 go to `release/1.1.0-alpha`.
+Needs the .NET 10 SDK and an SPT 5.0 folder whose game has been started once (BepInEx makes `BepInEx/interop` then). Add `-Recording` for raid history, replays and the Why panel (releases
+from 1.1.0 are built with it), and `-NoInstall` to only build and zip. Pull requests go to `main`.
 
 ## Credits
 
