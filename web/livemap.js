@@ -314,6 +314,14 @@
   const switchKind = w => w.light ? [T('Light switch'), 'Light switch']
     : (SWITCH_KINDS.find(k => k[0].test((w.nm || '') + ' ' + w.id)) || [null, T('Switch'), 'Switch']).slice(1);
   const switchPlain = w =>String(w.nm && !/^switch$/i.test(w.nm) ? w.nm : w.id || '').replace(/[_\s]*\(?\d+\)?$/, '').replace(/_+/g, ' ').trim().slice(0, 48);
+  // (said under its name only when it says more than that: a light switch's "switch custom Light", a lever's
+  // "autoId 00632 EXFIL" say nothing the name doesn't, 2026-12-19)
+  const SWITCH_NOISE = /^(switch(er)?|custom|light|lights|autoid|node|lever|button|power|electric|door|gates?|exfil|extract|alarm|keycard|panel|\d+)$/i;
+  const switchNote = (w, label) => {
+    const plain = switchPlain(w), words = plain.split(/\s+/).filter(x => x && !SWITCH_NOISE.test(x));
+    const said = label.toLowerCase();
+    return words.length && !words.every(x => said.includes(x.toLowerCase())) ? plain : '';
+  };
   const SPAWN_LETTER = { spawnPmc: 'P', spawnScav: 'S', spawnBoss: 'B' };
   // what they're called in English too, for a search
   const SPAWN_EN = { spawnPmc: 'PMC spawn', spawnScav: 'Scav spawn', spawnBoss: 'Boss spawn' };
@@ -347,7 +355,7 @@
   // myQuests: only quest items and places of the quests the player has started
   // (what a page starts with, the first time it's opened, is how the mod ships: the author's own page as of 1.0.0)
   const prefs = Object.assign({ follow: true, autoZoom: false, spanIn: 120, spanOut: 400, scale: 1, zoom: 0.32, map: '',
-    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, spreadNames: false, tacticWords: true, floorGrey: true, keyStates: false,
+    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, fullItemNames: false, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, spreadNames: false, tacticWords: true, floorGrey: true, keyStates: false,
     myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
     orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5, feedTeams: true,
@@ -1094,6 +1102,9 @@
     return inside;
   }
   const inBox = (box, x, y) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
+  const nearBox = (box, x, y, d) => x >= box.x0 - d && x <= box.x1 + d && y >= box.y0 - d && y <= box.y1 + d;
+  // how far off a floor's part the stairs up to it may start, in metres (see buildingFloor)
+  const STAIR_REACH = 6;
   // the ground loops cover, in square metres (a hole's loop runs the other way round, so it takes its area off)
   function loopsArea(loops) {
     let a = 0;
@@ -1126,8 +1137,16 @@
     if (!b) return 0;
     const under = list => list.reduce((best, p) => p.h <= z + 1 && (!best || p.h > best.h) ? p : best, null);
     const here = under(b.parts.filter(p => inBox(p.box, x, y) && inLoops(p.l, x, y)));
-    // over its ceiling is on the roof
-    if (here) return z >= here.t - 0.1 ? 0 : here.n;
+    if (here) {
+      if (z < here.t - 0.1) return here.n;
+      // Over its ceiling is on the roof, unless a floor over it (a few metres up, and off) starts within reach: then it's
+      // the stairs up. Their landing halfway lies on no floor (the dorms on Customs: floor 1 and floor 3 there, not
+      // floor 2), and the map went to the whole map, as if they'd left the building, till the floor after took over.
+      // (the highest of those come up to, as on a floor; or, short of them all, still the floor below)
+      const ups = b.parts.filter(p => p.h > here.h && p.h <= z + 4 && p.h - here.t < 4 && nearBox(p.box, x, y, STAIR_REACH));
+      const on = under(ups);
+      return on ? on.n : ups.length ? here.n : 0;
+    }
     // on no floor's part: in a doorway, on the stairs, on a ledge over a hall
     const near = under(b.parts);
     if (near) return z >= Math.max(...b.parts.map(p => p.t)) - 0.1 ? 0 : near.n;
@@ -1142,6 +1161,8 @@
 
   // ---- kinds of loot, names ------------------------------------------------------------------------------------
   // The kinds loot can be switched by, as the server sorts items by the game's handbook ("g" in an item's names entry).
+  // (a kind of loot's place in LOOT_KINDS; one it doesn't name goes with "Anything else")
+  const lootKindAt = g => { const i = LOOT_KINDS.findIndex(k => k[0] === g); return i < 0 ? LOOT_KINDS.length - 1 : i; };
   const LOOT_KINDS = [['weapons', T('Weapons')], ['mods', T('Weapon parts')], ['ammo', T('Ammo')], ['gear', T('Gear')], ['meds', T('Medical')],
     ['food', T('Provisions')], ['keys', T('Keys')], ['valuables', T('Valuables')], ['electronics', T('Electronics')], ['tools', T('Tools, materials')],
     ['household', T('Household, other')], ['info', T('Info, maps')], ['money', T('Money')], ['special', T('Special')], ['other', T('Anything else')]];
@@ -1348,7 +1369,12 @@
   let tilesAhead = '';
   // big pictures arrived, waiting to be swapped in: six a frame
   const swapsDue = [];
-  function swapSome() { for (const f of swapsDue.splice(0, 6)) f(); if (swapsDue.length) requestAnimationFrame(swapSome); }
+  // (none while the map zooms: each one swapped in makes the browser draw the map's layer again there, and a zoom started
+  // again just after one stopped stuttered while the rest went in; they wait for it to settle)
+  function swapSome() {
+    if (!layersEl.classList.contains('zooming')) for (const f of swapsDue.splice(0, 6)) f();
+    if (swapsDue.length) requestAnimationFrame(swapSome);
+  }
   const aheadImgs = new Map();
   // Every tile shows its small picture; the ones in view show the big one once the map is close enough to tell.
   // A picture is swapped once the new one has arrived, so nothing flickers.
@@ -2385,7 +2411,27 @@
   const padlocked = b => { const ids = map && PADLOCKS.get(baseOf(map.loc)); return !!ids && ids.has(b.id); };
   const boxHidden = b => prefs.boxOff.length > 0 && prefs.boxOff.includes(((places && places.names || {})[b.tpl] || {}).c || 'crate');
   // what one of a thing that can spawn is worth; money comes in stacks of no set size, so its price is said to be for one
-  const canWorth = (tn, tpl) => roubles((tn[tpl] || {}).p || 0) + ((tn[tpl] || {}).g === 'money' ? ' ' + T('each') : '');
+  // Money's worth where it can spawn: the server puts a stack of between "sr" [fewest, most] wherever it spawns money
+  // (a cash register's roubles: 5,500 to 13,500), so its worth is that range ("5,500–13,500 ₽"); without "sr" (an older
+  // server) what one is worth. moneyMid: the middle of the range, to sort and colour it by.
+  const moneyRange = t => t && t.g === 'money' && Array.isArray(t.sr) && t.sr[1] > 1 ? [(t.p || 0) * t.sr[0], (t.p || 0) * t.sr[1]] : null;
+  const moneyMid = t => { const r = moneyRange(t); return r ? (r[0] + r[1]) / 2 : (t && t.p) || 0; };
+  // (in its own money: "$45–100", "€35–90", "8–22 GP", roubles "5,500–13,500 ₽"; coloured by what it's worth in
+  // roubles, see moneyWorths. All said in roubles, a stack of dollars read as if it were roubles.)
+  const CURRENCY = { '5449016a4bdc2d6f028b456f': [' ₽', ''], '5696686a4bdc2da3298b456a': ['', '$'], '569668774bdc2da2298b4568': ['', '€'], '5d235b4d86f7742e017bc88a': [' GP', ''] };
+  const grouped = v => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const moneyWorths = new Map();
+  const moneySaid = (t, tpl) => {
+    const r = moneyRange(t), cur = CURRENCY[tpl];
+    if (r && cur && t.sr) {
+      const said = cur[1] + (t.sr[0] === t.sr[1] ? grouped(t.sr[0]) : grouped(t.sr[0]) + '–' + grouped(t.sr[1])) + cur[0];
+      moneyWorths.set(said, (r[0] + r[1]) / 2);
+      return said;
+    }
+    if (r) return r[0] === r[1] ? roubles(r[0]) : roubles(r[0]).replace(' ₽', '') + '–' + roubles(r[1]);
+    return roubles((t && t.p) || 0) + (t && t.g === 'money' ? ' ' + T('each') : '');
+  };
+  const canWorth = (tn, tpl) => moneySaid(tn[tpl] || {}, tpl);
   const at3 = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
   // Where loot can spawn on the map shown, and what: asked for while what can spawn is shown (the spawn points, or
   // what containers can hold: either may be on without the other). Nothing to do with a raid: it's what the server
@@ -2409,15 +2455,17 @@
   //  boxChance:{containerId:chance}, names}: each point with what it can spawn, its dearest first ("best": that one's worth)
   function readSpawns(raw, on) {
     const names = raw.names || {};
-    const worth = tpl => (names[tpl] || {}).p || 0;
+    // (money by the stack it spawns as, see moneyRange)
+    const worth = tpl => moneyMid(names[tpl]);
     // the ground the map's picture covers: a point off it is in no part of the map there is to show (Factory's loot
     // table has a hundred-odd south-east of the building, drawn over nothing)
     const inside = !on || !on.min || !(on.tile > 0) ? () => true
       : (x, y) => x >= on.min.x - 2 && y >= on.min.y - 2 && x <= on.min.x + on.cols * on.tile + 2 && y <= on.min.y + on.rows * on.tile + 2;
-    const points = list(raw.loose).filter(p => Array.isArray(p) && p.length >= 5 && [p[0], p[1], p[2], p[3]].every(Number.isFinite) && Array.isArray(p[4]))
+    // (at: its place in the server's list, to ask for what it leaves out, see api/spawnrest)
+    const points = list(raw.loose).map((p, at) => [p, at]).filter(([p]) => Array.isArray(p) && p.length >= 5 && [p[0], p[1], p[2], p[3]].every(Number.isFinite) && Array.isArray(p[4]))
       // (a point at 0 never spawns: one the server can't reach, as a second point under another's id)
-      .filter(p => !(p[3] <= 0) && inside(p[0], p[1]))
-      .map(p => ({ x: p[0], y: p[1], z: p[2], chance: p[3], items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])),
+      .filter(([p]) => !(p[3] <= 0) && inside(p[0], p[1]))
+      .map(([p, at]) => ({ x: p[0], y: p[1], z: p[2], chance: p[3], at, items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])),
         // (the server lists a point's likeliest 40 and every rare one: what that leaves out, how many and their shares together)
         more: Array.isArray(p[5]) && p[5][0] > 0 ? { n: +p[5][0] || 0, share: +p[5][1] || 0 } : null }));
     // each point's kind: the kind of loot that's at least half of what it spawns, else "mixed"; and of each kind, how
@@ -3149,7 +3197,9 @@
     full() {
       const { pt, can, tn } = this, texts = shareTexts(pt.items);
       return { title: T('{kind} spawn', { kind: spawnKindName(pt.kind) }), sub: T('spawns in {p} of raids', { p: percent(pt.chance) }),
-        rows: can.map(i => spawnRow(tn, i, texts)), hidden: pt.items.length - can.length, more: pt.more };
+        rows: can.map(i => spawnRow(tn, i, texts)), hidden: pt.items.length - can.length, more: pt.more,
+        // (what the server leaves out of a long list: asked for once the card is open, see openSpawnCard)
+        rest: pt.more && map && Number.isInteger(pt.at) ? 'api/spawnrest?loc=' + encodeURIComponent(map.loc) + '&i=' + pt.at + (replay ? '&h=1' : '') : null };
     }
     // (the same each time it's asked for: the tip is only built again for another one, see showTip)
     get tip() {
@@ -3433,7 +3483,7 @@
         const rim = on ? '#3ddc5a' : LAYERS.switches.col;
         put(s, w.p, badge(w.light ? 'i:bulb' : 'i:power', '#1a1a24', rim, on ? '#3ddc5a' : SPAWN_INK, 'square', size * 0.9));
         if (match) ring(s, size * 0.85);
-        thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: label + (now ? ' · ' + (on ? T('Switched on') : T('Not switched')) : ''), lines: [plain] } });
+        thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: label + (now ? ' · ' + (on ? T('Switched on') : T('Not switched')) : ''), lines: [switchNote(w, label)] } });
       }
 
       // (what's known of the containers' insides, and the loot tables for what they can hold: the same for each)
@@ -3508,7 +3558,7 @@
           if (locked) lines.push(lockOff ? T('Its padlock has been shot off') : T('Padlocked: shoot the lock off to open it'));
           if (table && (table.boxes[b.tpl] || table.boxForced[b.id])) {
             const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]))
-              .sort((a, c) => ((tn[c[0]] || {}).p || 0) - ((tn[a[0]] || {}).p || 0));
+              .sort((a, c) => moneyMid(tn[c[0]]) - moneyMid(tn[a[0]]));
             const there = table.boxChance[b.id];
             if (there !== undefined && there < 1) lines.push(T('There in {p} of raids', { p: percent(there) }));
             // (the kinds of loot left off in Options leave out what it can hold of them: say so, not an empty list)
@@ -3517,7 +3567,7 @@
             if (can.length > 12) lines.push('   ' + T('…and {n} more', { n: can.length - 12 }));
             if (all.length > can.length) lines.push(notShown(all.length - can.length));
             // the way to see it all, as for a bot's bags (a mouse: Shift held while pointing)
-            if (canHover.matches && can.length) lines.push(T('Hold Shift to see what it can hold, by kind'), T('Press C: what every container on screen can hold'));
+            if (canHover.matches && can.length) lines.push(T('Hold Shift to see what it can hold, by kind'));
           }
           return lines;
         };
@@ -3532,25 +3582,26 @@
           const kinds = LOOT_KINDS.filter(k => groups.get(k[0]).length);
           const rows = kinds.length <= 5 ? 16 : kinds.length <= 10 ? 10 : 8;
           const cols = kinds.map(([k, label]) => {
-            const list = groups.get(k).sort((a, c) => ((tn[c[0]] || {}).p || 0) - ((tn[a[0]] || {}).p || 0));
+            const list = groups.get(k).sort((a, c) => moneyMid(tn[c[0]]) - moneyMid(tn[a[0]]));
             const out = [label + ' (' + list.length + '):'];
             for (const i of list.slice(0, rows)) out.push(itemSaid(tn[i[0]], i[0]) + ' · ' + percent(i[1]) + ' · ' + canWorth(tn, i[0]));
             if (list.length > rows) out.push(T('…and {n} more', { n: list.length - rows }));
             return out;
           });
-          if (full) cols[cols.length - 1].push(T('Press it to see the whole list'));
+          if (full) cols[cols.length - 1].push(T('Press it to keep the whole list open, by kind'));
           return cols;
         };
         // pressed: everything it can hold, in a card that stays (see openSpawnCard)
-        const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? () => {
+        // (byKind: pressed with Shift held, as the box by the pointer shows it then: by kind of loot, see openSpawnCard)
+        const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? byKind => {
           const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]));
           const there = table.boxChance[b.id];
           const sub = [locked ? (lockOff ? T('Its padlock has been shot off') : T('Padlocked: shoot the lock off to open it')) : '',
             there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : ''].filter(Boolean).join(' · ');
-          return { title: nameOf(b.tpl), sub,
-            rows: can.map(i => spawnRow(tn, i)), hidden: all.length - can.length };
+          return { title: nameOf(b.tpl), sub, byKind: !!byKind,
+            rows: can.map(i => Object.assign(spawnRow(tn, i), { g: lootKindAt((tn[i[0]] || {}).g) })), hidden: all.length - can.length };
         } : null;
-        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, box: b, table, tip: { title: nameOf(b.tpl) + (locked && !lockOff ? ' (' + T('padlocked') + ')' : '') + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); }, get bags() { return byKind(); }, bagW: 240 } });
+        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, box: b, table, tip: { title: nameOf(b.tpl) + (locked && !lockOff ? ' (' + T('padlocked') + ')' : '') + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); }, get bags() { return byKind(); }, bagW: 340 } });
       }
 
       // Where loose loot can spawn: a hollow ring each, in the colour of the dearest thing it can spawn of the kinds
@@ -3574,7 +3625,7 @@
             pt.canMemo = canMemo;
             pt.can = pt.items.filter(i => kindOn(tn, i[0]));
             pt.canHit = looking && pt.can.some(i => tnHits(i[0]));
-            pt.best = pt.can.length ? (tn[pt.can[0][0]] || {}).p || 0 : 0;
+            pt.best = pt.can.length ? moneyMid(tn[pt.can[0][0]]) : 0;
             if (!pt.p) pt.p = [pt.x, pt.y, pt.z];
           }
           const can = pt.can;
@@ -3751,7 +3802,7 @@
         if (match) ring(s, marked ? size * 0.9 : r + 4);
         else if (onWish && !wishBadge) ring(s, size * 0.9, WISH_COL);
         if (onWish && !wishBadge) star(s, size * 0.9);
-        const short = names[it.tpl] ? itemSaid(names[it.tpl], it.tpl) : nameOf(it.tpl);
+        const short = names[it.tpl] ? itemShort(names[it.tpl], it.tpl) : nameOf(it.tpl);
         const named = match || (marked && zoom >= 3) || (prefs.itemNames && close);
         // (an ordinary thing's name only where it doesn't land on a name already written: close together, the names
         // were written over each other and none could be read)
@@ -3835,7 +3886,7 @@
   // [tpl, chance] from the loot table: the row the card shows
   function spawnRow(tn, i, texts) {
     const t = tn[i[0]] || {};
-    return { n: itemSaid(t, i[0]), c: i[1], w: t.p || 0, each: t.g === 'money', cs: texts && texts.get(i) };
+    return { n: itemSaid(t, i[0]), c: i[1], w: moneyMid(t), ws: t.g === 'money' ? moneySaid(t, i[0]) : '', cs: texts && texts.get(i) };
   }
   // the shares of one draw ([tpl, share], "if it spawns, one of"), shown so they add up as the shares do (100%):
   // each rounded as percent() would (whole from 10%, a tenth below), then the tenths that rounding lost or gained
@@ -3862,9 +3913,13 @@
     return out;
   }
   let spawnCard = null, spawnSort = { by: 'c', down: true };
+  // the kinds of loot shut in a container's card by kind (see openSpawnCard), by LOOT_KINDS key
+  const kindsShut = new Set();
   function closeSpawnCard() {
     if (!spawnCard) return false;
     spawnCard.remove();
+    if (spawnCard.pin) spawnCard.pin.remove();
+    if (spawnCard.tether) spawnCard.tether.remove();
     spawnCard = null;
     return true;
   }
@@ -3878,14 +3933,43 @@
     const head = card.appendChild(el('div', 'tipHead'));
     head.appendChild(el('strong', '', what.title));
     if (what.sub) head.appendChild(el('span', 'more', what.sub));
+    // a container's: its list by kind of loot (Gear, Medical...), or as one list; Shift held as it's pressed: by kind
+    if (what.rows.some(r => Number.isInteger(r.g))) {
+      const kinds = head.appendChild(el('button', 'scKinds', T('By kind')));
+      kinds.type = 'button';
+      kinds.title = T('Its list by kind of loot, or as one list (Shift held as it\'s pressed: by kind)');
+      kinds.classList.toggle('on', !!what.byKind);
+      kinds.addEventListener('click', () => { what.byKind = !what.byKind; kinds.classList.toggle('on', what.byKind); fill(); });
+    }
     const shut = head.appendChild(el('button', 'scClose', '×'));
     shut.type = 'button';
     shut.title = T('Close');
     shut.addEventListener('click', closeSpawnCard);
+    // by kind: a chip for each kind under the title, pressed to go to that kind (and open it if it's shut); the one
+    // being looked at lit as it's scrolled (see lit)
+    const index = card.appendChild(el('div', 'scIndex'));
     const body = card.appendChild(el('div', 'scCols'));
     const foot = card.appendChild(el('div', 'tipNote'));
+    let heads = [];
+    // (the column headings' height: a kind's heading sticks under them while its rows are scrolled through. Measured
+    // once the card is on the page: measured before, it was 0 and the kinds' headings covered the column headings.)
+    const headH = () => {
+      const thead = body.querySelector('thead'), h = thead ? thead.offsetHeight : 0;
+      if (h && body.style.getPropertyValue('--headH') !== h + 'px') body.style.setProperty('--headH', h + 'px');
+      return h;
+    };
+    const lit = () => {
+      if (!heads.length) return;
+      const at = body.scrollTop + headH() + 2;
+      let on = heads[0];
+      for (const h of heads) if (h.row.offsetTop <= at) on = h;
+      for (const h of heads) h.chip.classList.toggle('on', h === on);
+    };
+    body.addEventListener('scroll', lit, { passive: true });
     const fill = () => {
       body.textContent = '';
+      index.textContent = '';
+      heads = [];
       const { by, down } = spawnSort;
       const rows = what.rows.slice().sort((a, b) => {
         const d = by === 'n' ? a.n.localeCompare(b.n) : (a[by] - b[by]) || a.n.localeCompare(b.n);
@@ -3904,18 +3988,69 @@
           });
         }
         const list = table.appendChild(el('tbody'));
-        for (const r of rows) {
-          const tr = list.appendChild(el('tr'));
-          tr.appendChild(el('td', 'name', r.n)).title = r.n;
-          tr.appendChild(el('td', 'num chance', r.cs || percent(r.c)));
-          const w = tr.appendChild(el('td', 'num worth', r.w ? roubles(r.w) + (r.each ? ' ' + T('each') : '') : '—'));
-          if (r.w) w.style.color = worthCol(r.w);
+        // by kind: a heading for each kind (and how many of it), its rows under it sorted as the rest are
+        const order = what.byKind ? LOOT_KINDS.map((k, i) => i).filter(i => rows.some(r => r.g === i)) : [null];
+        for (const g of order) {
+          const these = g === null ? rows : rows.filter(r => r.g === g);
+          // (a kind's heading pressed: its rows shut or open again; kept so for the next card too)
+          const shut = g !== null && kindsShut.has(LOOT_KINDS[g][0]);
+          if (g !== null) {
+            const row = list.appendChild(el('tr', 'scGroup' + (shut ? ' shut' : '')));
+            const cell = row.appendChild(el('td', '', (shut ? '▸ ' : '▾ ') + LOOT_KINDS[g][1] + ' (' + these.length + ')'));
+            cell.colSpan = 3;
+            cell.title = shut ? T('Press to open') : T('Press to shut');
+            cell.addEventListener('click', () => {
+              const k = LOOT_KINDS[g][0];
+              if (kindsShut.has(k)) kindsShut.delete(k); else kindsShut.add(k);
+              const top = body.scrollTop;
+              fill();
+              body.scrollTop = top;
+              lit();
+            });
+            const chip = index.appendChild(el('button', 'scChip' + (shut ? ' shut' : ''), LOOT_KINDS[g][1]));
+            chip.title = LOOT_KINDS[g][1] + ' (' + these.length + ')';
+            chip.type = 'button';
+            chip.addEventListener('click', () => {
+              if (kindsShut.delete(LOOT_KINDS[g][0])) fill();
+              const head = heads.find(h => h.g === g);
+              if (head) body.scrollTop = head.row.offsetTop - headH();
+              lit();
+            });
+            heads.push({ g, row, chip });
+          }
+          if (shut) continue;
+          for (const r of these) {
+            const tr = list.appendChild(el('tr'));
+            tr.appendChild(el('td', 'name', r.n)).title = r.n;
+            tr.appendChild(el('td', 'num chance', r.cs || percent(r.c)));
+            const w = tr.appendChild(el('td', 'num worth', r.ws || (r.w ? roubles(r.w) : '—')));
+            if (r.w) w.style.color = worthCol(r.w);
+          }
         }
       }
+      index.hidden = heads.length < 2;
+      lit();
       foot.textContent = [TP(what.rows.length, '{n} thing', '{n} things'), what.hidden > 0 ? notShown(what.hidden) : '', what.more ? lessLikely(what.more) : ''].filter(Boolean).join(' · ');
       if (!what.rows.length) body.appendChild(el('div', 'tipNote', T('Empty')));
     };
     fill();
+    // a loose point's list the server cut short: the rest asked for now and put in with the others (the footer said
+    // "…and 125 less likely things", and there was no way to see them)
+    if (what.rest) {
+      foot.textContent += ' · ' + T('loading the rest…');
+      fetch(what.rest).then(r => r.json()).then(answer => {
+        if (spawnCard !== card || !answer || !Array.isArray(answer.rest)) return;
+        const tn = Object.assign({}, answer.names || {}, lootTable ? lootTable.names : {});
+        const got = answer.rest.filter(i => Array.isArray(i) && typeof i[0] === 'string');
+        const shown = got.filter(i => kindOn(tn, i[0]));
+        what.rows = what.rows.concat(shown.map(i => spawnRow(tn, i)));
+        what.hidden = (what.hidden || 0) + got.length - shown.length;
+        what.more = null;
+        const top = body.scrollTop;
+        fill();
+        body.scrollTop = top;
+      }).catch(() => { if (spawnCard === card) fill(); });
+    }
     document.body.appendChild(card);
     // beside where it was pressed, clear of the bar and the open panels
     const box = card.getBoundingClientRect(), room = cardRoom(box.width);
@@ -3925,8 +4060,17 @@
     card.y = sy - 20;
     card.style.left = card.style.top = '0';
     card.moved = '';
-    if (at) { card.at = at; card.from = toScreen(at[0], at[1]); }
+    if (at) {
+      card.at = at;
+      card.from = toScreen(at[0], at[1]);
+      // what it's about ringed on the map, and a thin line from that to the card, so which one it is can be told
+      // however the map is moved (see keepSpawnCard)
+      card.tether = document.body.appendChild(el('div', 'scTether'));
+      card.pin = document.body.appendChild(el('div', 'scPin'));
+    }
     putSpawnCard(card, 0, 0, room);
+    if (at) keepSpawnCard();
+    lit();
     $('tip').hidden = true;
   }
   // The part of the screen a card may cover: under the bar, between the raid list and the menu when they're open
@@ -3944,11 +4088,16 @@
     if (right - left >= wide) { room.left = left; room.right = right; }
     return room;
   }
+  // (where it is put: kept in its room; how far that is from where it'd be beside what it's about, off: how far it was
+  // when it was opened, kept in its room then too)
   function putSpawnCard(card, dx, dy, room) {
     const x = Math.max(room.left, Math.min(card.x + dx, room.right - card.wide));
     const y = Math.max(room.top, Math.min(card.y + dy, room.bottom - card.tall));
     const move = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
     if (move !== card.moved) { card.style.transform = move; card.moved = move; }
+    const off = Math.hypot(x - card.x - dx, y - card.y - dy);
+    if (card.off === undefined) card.off = off;
+    return { x, y, off: off - card.off };
   }
   // The card open moved with the map, so it stays beside what it's about (as far as its room goes); out of sight
   // while that's off the screen
@@ -3964,104 +4113,23 @@
       card.roomAt = now;
     }
     const s = toScreen(card.at[0], card.at[1]);
-    putSpawnCard(card, s[0] - card.from[0], s[1] - card.from[1], card.room);
-    const gone = s[0] < 0 || s[1] < 0 || s[0] > vw || s[1] > vh;
-    if (gone !== !!card.gone) { card.gone = gone; card.style.visibility = gone ? 'hidden' : ''; }
+    const put = putSpawnCard(card, s[0] - card.from[0], s[1] - card.from[1], card.room);
+    // Shut once what it's about has gone off the screen, or the card can't keep beside it any more (held at the
+    // screen's edge while that went on past it, it slid about over the map, and which container it was about couldn't
+    // be told, 2026-12-19). (It was hidden while that was off the screen, and came back.)
+    if (s[0] < 0 || s[1] < 0 || s[0] > vw || s[1] > vh || put.off > SPAWN_CARD_DRIFT) { closeSpawnCard(); return; }
+    // the ring round it, and the line from it to the nearest point of the card's edge
+    const r = 13, px = Math.round(s[0]), py = Math.round(s[1]);
+    const pin = 'translate(' + (px - r) + 'px,' + (py - r) + 'px)';
+    if (card.pin.style.transform !== pin) card.pin.style.transform = pin;
+    const ex = Math.max(put.x, Math.min(px, put.x + card.wide)), ey = Math.max(put.y, Math.min(py, put.y + card.tall));
+    const len = Math.max(0, Math.hypot(ex - px, ey - py) - r);
+    const angle = Math.atan2(ey - py, ex - px);
+    const line = 'translate(' + (px + Math.cos(angle) * r) + 'px,' + (py + Math.sin(angle) * r) + 'px) rotate(' + angle + 'rad) scaleX(' + len + ')';
+    if (card.tether.style.transform !== line) card.tether.style.transform = line;
   }
-
-  // What every container on the screen can hold, in one sheet over the map (C, or Loot > Filters > Kinds of
-  // container), to look at or take a picture of a part of the map's loot at once (the user's, 2026-12-11). Containers
-  // of one kind hold from one pool, so they're listed by kind: how many of it are on the screen (and how many with a
-  // padlock), how likely they are to be there, and what the kind can hold, dearest first. Made again as the map moves.
-  let boxSheet = null, boxSheetAll = false;
-  const BOX_SHEET_ROWS = 40;
-  function boxSheetShut() {
-    if (!boxSheet) return false;
-    boxSheet.remove();
-    boxSheet = null;
-    return true;
-  }
-  function boxSheetOpen() {
-    if (boxSheet) return boxSheetShut();
-    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-    const sheet = boxSheet = el('div', 'boxSheet');
-    sheet.addEventListener('pointerdown', e => e.stopPropagation());
-    sheet.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
-    const head = sheet.appendChild(el('div', 'tipHead'));
-    head.appendChild(el('strong', '', T('What the containers on screen can hold')));
-    const all = head.appendChild(el('label', 'bsAll'));
-    const box = all.appendChild(el('input'));
-    box.type = 'checkbox';
-    box.checked = boxSheetAll;
-    box.onchange = () => { boxSheetAll = box.checked; sheet.key = ''; keepBoxSheet(true); };
-    all.appendChild(el('span', '', T('Every item')));
-    const shut = head.appendChild(el('button', 'scClose', '×'));
-    shut.type = 'button';
-    shut.title = T('Close');
-    shut.addEventListener('click', boxSheetShut);
-    sheet.body = sheet.appendChild(el('div', 'bsBody'));
-    sheet.key = '';
-    document.body.appendChild(sheet);
-    keepBoxSheet(true);
-    return true;
-  }
-  let boxSheetAt = 0;
-  function keepBoxSheet(now) {
-    const sheet = boxSheet;
-    if (!sheet || (!now && performance.now() - boxSheetAt < 300)) return;
-    boxSheetAt = performance.now();
-    // the containers drawn with what they can hold, whose middles are on the screen
-    const on = thingsDrawn.filter(t => t.box && t.table && (t.table.boxes[t.box.tpl] || t.table.boxForced[t.box.id])).filter(t => {
-      const x = t.x + thingsDX, y = t.y + thingsDY;
-      return x >= 0 && y >= 0 && x <= vw && y <= vh;
-    });
-    const key = on.map(t => t.box.id).sort().join('|') + '#' + lootPrint();
-    if (key === sheet.key) return;
-    sheet.key = key;
-    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-    const body = sheet.body;
-    body.textContent = '';
-    if (!on.length) { body.appendChild(el('div', 'tipNote', T('No containers on the screen: move the map, or zoom out.'))); return; }
-    // by kind (a container with something always put in it, a quest item, is a kind of its own)
-    const kinds = new Map();
-    for (const t of on) {
-      const forced = (t.table.boxForced[t.box.id] || []).length > 0;
-      const k = t.box.tpl + (forced ? '#' + t.box.id : '');
-      let g = kinds.get(k);
-      if (!g) kinds.set(k, g = { tpl: t.box.tpl, table: t.table, boxes: [] });
-      g.boxes.push(t.box);
-    }
-    const names = Object.assign({}, places ? places.names : {});
-    const nameOfTpl = tpl => (names[tpl] || {}).n || (on[0].table.names[tpl] || {}).n || tpl;
-    const list = [...kinds.values()].sort((a, b) => b.boxes.length - a.boxes.length || nameOfTpl(a.tpl).localeCompare(nameOfTpl(b.tpl)));
-    sheet.querySelector('.tipHead strong').textContent = T('What the containers on screen can hold') + ' · ' + TP(on.length, '{n} container', '{n} containers');
-    for (const g of list) {
-      const tn = g.table.names, pool = boxPool(g.table, g.boxes[0]), can = pool.filter(i => kindOn(tn, i[0]))
-        .sort((a, b) => ((tn[b[0]] || {}).p || 0) - ((tn[a[0]] || {}).p || 0));
-      const sec = body.appendChild(el('section', 'bsKind'));
-      const h = sec.appendChild(el('div', 'bsHead'));
-      h.appendChild(el('strong', '', nameOfTpl(g.tpl) + ' ×' + g.boxes.length));
-      const locked = g.boxes.filter(padlocked).length;
-      const chances = g.boxes.map(b => g.table.boxChance[b.id]).filter(c => c !== undefined);
-      const lo = chances.length ? Math.min(...chances) : 1, hi = chances.length ? Math.max(...chances) : 1;
-      const said = [locked ? TP(locked, '{n} padlocked', '{n} padlocked') : '',
-        hi < 1 ? T('There in {p} of raids', { p: lo === hi ? percent(lo) : percent(lo) + '–' + percent(hi) }) : '',
-        TP(can.length, '{n} thing', '{n} things')].filter(Boolean);
-      h.appendChild(el('span', 'more', said.join(' · ')));
-      const rows = sec.appendChild(el('div', 'bsRows'));
-      for (const i of boxSheetAll ? can : can.slice(0, BOX_SHEET_ROWS)) {
-        const t = tn[i[0]] || {}, row = rows.appendChild(el('div', 'tipRow'));
-        const dot = row.appendChild(el('i', 'dot'));
-        dot.style.background = t.p ? worthCol(t.p) : 'transparent';
-        row.appendChild(el('span', 'name', itemSaid(t, i[0]))).title = t.n || '';
-        row.appendChild(el('span', 'chance', percent(i[1])));
-        const w = row.appendChild(el('span', 'worth', t.p ? roubles(t.p) + (t.g === 'money' ? ' ' + T('each') : '') : '—'));
-        if (t.p) w.style.color = worthCol(t.p);
-      }
-      if (!boxSheetAll && can.length > BOX_SHEET_ROWS) sec.appendChild(el('div', 'tipNote', T('…and {n} more', { n: can.length - BOX_SHEET_ROWS }) + ' · ' + T('Every item, at the top, lists them all')));
-      if (pool.length > can.length) sec.appendChild(el('div', 'tipNote', notShown(pool.length - can.length)));
-    }
-  }
+  // how far (pixels) the card may be held off from where it'd be beside what it's about before it shuts
+  const SPAWN_CARD_DRIFT = 120;
 
   // the name and worth of what's pointed at, by the pointer
   function showTip(found, sx, sy) {
@@ -4073,8 +4141,9 @@
       // What it says comes as words with " · " between their parts ("Bitcoin ×2 · 1,520,000 ₽ · quest"). Set out
       // here: the name on the left, then a column each for a chance and a worth, the worth in its colour.
       const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-      const isWorth = t => /^[\d,]+ ₽$/.test(t), isChance = t => /^<?[\d.]+%$/.test(t);
-      const worthOf = t => +t.replace(/[^\d]/g, '') || 0;
+      // (a range, money's "5,500–13,500 ₽": coloured by its middle)
+      const isWorth = t => /^[\d,]+(–[\d,]+)? ₽$/.test(t) || moneyWorths.has(t), isChance = t => /^<?[\d.]+%$/.test(t);
+      const worthOf = t => { if (moneyWorths.has(t)) return moneyWorths.get(t); const v = t.split('–').map(x => +x.replace(/[^\d]/g, '') || 0); return v.length > 1 ? (v[0] + v[1]) / 2 : v[0]; };
       const cells = (row, parts) => {
         for (const part of parts) {
           if (isWorth(part)) { const c = el('span', 'worth', part); c.style.color = worthCol(worthOf(part)); row.appendChild(c); }
@@ -4133,8 +4202,15 @@
         // (as many columns side by side as fit the screen, the rest on rows under them: a container's kinds of loot can
         // be a dozen or more; theirs are wider, bagW, so names aren't cut short)
         const per = found.tip.bagW || 150;
-        cols.style.setProperty('--bags', Math.max(1, Math.min(bags.length, Math.floor((Math.min(vw, 1200) - 16) / per))));
-        if (found.tip.bagW) cols.style.setProperty('--bagW', per + 'px');
+        if (found.tip.bagW) {
+          // a container's: its kinds one after another down newspaper columns, as many as fit (four at most), so a
+          // long kind and a short one don't leave a gap beside the short one (in a grid, each row of kinds was as tall
+          // as its longest, 2026-12-19)
+          const n = Math.max(1, Math.min(bags.length, 4, Math.floor((Math.min(window.innerWidth - 16, 1400) - 2) / per)));
+          cols.classList.add('flow');
+          cols.style.columnCount = n;
+          cols.style.width = n * per + 'px';
+        } else cols.style.setProperty('--bags', Math.max(1, Math.min(bags.length, Math.floor((Math.min(vw, 1200) - 16) / per))));
         for (const lines of bags) { const col = el('div', 'tipCol'); fill(col, lines); cols.appendChild(col); }
         tip.appendChild(cols);
       } else if (side) {
@@ -4146,9 +4222,15 @@
       } else fill(tip, found.tip.lines);
     }
     tip.hidden = false;
-    const w = tip.offsetWidth, h = tip.offsetHeight;
-    tip.style.left = Math.min(sx + 14, vw - w - 8) + 'px';
-    tip.style.top = (sy + 14 + h > vh - 8 ? Math.max(8, sy - h - 10) : sy + 14) + 'px';
+    // (measured where it can be as wide as it likes: measured where it last was, near the screen's right edge, a wide
+    // one came out narrower than it is and was put partly off the screen). Right of the pointer, else left of it, else
+    // wherever it fits; under it, else over it, else from the top; never off the screen.
+    tip.style.left = tip.style.top = '0px';
+    const W = window.innerWidth, H = window.innerHeight, w = tip.offsetWidth, h = tip.offsetHeight;
+    const x = sx + 14 + w <= W - 8 ? sx + 14 : sx - 14 - w >= 8 ? sx - 14 - w : W - w - 8;
+    const y = sy + 14 + h <= H - 8 ? sy + 14 : sy - 10 - h >= 8 ? sy - 10 - h : H - h - 8;
+    tip.style.left = Math.max(8, x) + 'px';
+    tip.style.top = Math.max(8, y) + 'px';
   }
 
   // ---- drawing -------------------------------------------------------------------------------------------------
@@ -4481,7 +4563,16 @@
   // another item's too, "Poster" for 31 posters, "GEN M3" for 14 magazines, or it's a poster's, round's or ammo pack's,
   // "Ritual", "FMJ"); a magazine as one (its short name often says only the gun, "VSS/VAL"), and a dogtag as one (its
   // short name is only the side, "USEC")
+  // An item's name in the lists, boxes and cards: its full name (Settings > Loot > Full item names, off as shipped),
+  // as the game's short names often don't say what a thing is ("T" for an ammo pack of 5.45x39mm T gs, "PR top" for a
+  // handguard's rail, "Test" for a season document); else as itemShort. On the map itself (names by the loot, what's
+  // picked up floating over it) always itemShort: full names there covered each other where loot lies close.
   function itemSaid(n, id) {
+    n = n || {};
+    if (n.n && prefs.fullItemNames) return n.n;
+    return itemShort(n, id);
+  }
+  function itemShort(n, id) {
     n = n || {};
     if (n.n && n.sa) return n.n;
     if (n.s && n.mg) return T('{name} mag', { name: n.s });
@@ -5102,18 +5193,26 @@
     };
     // The crosses drawn once on a tile n by n of them across, laid on the ground as a pattern the area is filled with,
     // as its stripes are: each stroked on its own, Firefox took most of a tenth of a second over Shoreline's scav camp,
-    // at every drawing of a zoom. (n: as many as fit on a tile up to 1024 pixels across; the crosses' little nudges off
-    // the grid come round again every n.)
+    // at every drawing of a zoom. The tile is a fixed piece of ground (n by n crosses, about 56 m across) whatever the
+    // zoom, so every cross keeps its spot: it was as many crosses as fit 1024 pixels, so their number changed as the map
+    // zoomed, the nudges came round at another count, and the crosses jumped about at every zoom (2026-12-19). It's
+    // drawn at a few sharpnesses (pixels a metre, doubled each time), the nearest above what the screen needs, and
+    // scaled the rest of the way; so its crosses are the same ground size, 0.9 m an arm, until they'd be 12 pixels,
+    // after which they keep that size on the screen (drawn again for it, a step of a few percent at a time).
     const ratio = pixelRatio();
-    const n = Math.max(1, Math.min(8, Math.floor(1024 / (gap * zoom * ratio))));
-    const T = Math.ceil(n * gap * zoom * ratio);
-    const key = n + '|' + gap + '|' + T + '|' + arm.toFixed(3) + '|' + ratio;
+    const n = Math.max(1, Math.round(56 / gap));
+    const need = zoom * ratio;
+    const sharp = Math.min(Math.pow(2, Math.ceil(Math.log2(Math.max(need, 0.25)))), 2048 / (n * gap));
+    const T = Math.max(1, Math.round(n * gap * sharp));
+    // (an arm in metres: 0.9, less once that'd be over 12 pixels; kept to steps of 4% so a zoom draws it again seldom)
+    const armM = arm >= 12 ? Math.exp(Math.round(Math.log(12 / zoom) / 0.04) * 0.04) : 0.9;
+    const key = n + '|' + gap + '|' + T + '|' + armM.toFixed(4);
     let tile = mineTiles.get(key);
     if (!tile) {
       if (mineTiles.size > 8) mineTiles.delete(mineTiles.keys().next().value);
       tile = document.createElement('canvas');
       tile.width = tile.height = T;
-      const t = tile.getContext('2d'), per = T / (n * gap), a = arm * ratio;
+      const t = tile.getContext('2d'), per = T / (n * gap), a = armM * per;
       t.beginPath();
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) {
@@ -5129,12 +5228,13 @@
           }
         }
       }
+      // (the dark edge in proportion to the cross, so it's the same on the screen at whatever sharpness it was drawn)
       t.lineCap = 'round';
       t.strokeStyle = 'rgba(20,0,0,0.7)';
-      t.lineWidth = (arm * 0.32 + 1.5) * ratio;
+      t.lineWidth = a * 0.48;
       t.stroke();
       t.strokeStyle = '#ff5a4e';
-      t.lineWidth = arm * 0.32 * ratio;
+      t.lineWidth = a * 0.32;
       t.stroke();
       mineTiles.set(key, tile);
     }
@@ -6352,8 +6452,10 @@
       if (bare && !zoomingNow) { bareSettle = false; marginLater(); }
       else if (bare) bareSettle = true;
       else bareSettle = false;
-      // (a little past the screen: between drawings while it zooms out, this drawing is shrunk to fit, see frame)
-      const lap = Math.round(Math.max(vw, vh) * 0.05);
+      // (a little past the screen: between drawings while it zooms out, this drawing is shrunk to fit, see frame. More
+      // past it while it zooms out: shrunk, a drawing only a little past the screen soon left the edges empty, so a zoom
+      // out from close in was drawn whole at every frame, ever more of it as more of the map came into view)
+      const lap = Math.round(Math.max(vw, vh) * (bare && zoomingNow && zoomTarget < zoom ? ZOOM_OUT_LAP : 0.05));
       underCtx.save();
       zonesQuick = bare;
       try { paintUnder(scale, m, w, h, bare ? { l: m - lap, t: m - lap, r: m + vw + lap, b: m + vh + lap } : { l: 0, t: 0, r: w, b: h }); } finally { underCtx.restore(); zonesQuick = false; }
@@ -8246,7 +8348,12 @@
   }
   const lootWorth = d => { const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null; const p = n ? unitWorth(n, d.tpl) : 0; return p ? p * (d.q || 1) : NaN; };
   // the thing's name: as the game said it, or from the item table (a Fika headless has no game locale, so it says nothing)
-  const lootItemSaid = d => { if (d.i) return d.i; const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null; return n ? itemSaid(n, '') : ''; };
+  // (short: written on the map, see itemSaid; d.i is the game's short name, as the game plugin sent it)
+  const lootItemSaid = (d, short) => {
+    const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null;
+    if (short) return d.i || (n ? itemShort(n, '') : '');
+    return n ? itemSaid(n, '') : d.i || '';
+  };
   // a bot's kind by its profile id: as it is now, or as it was first seen this raid (gone since, or dead); worked out
   // again only when the game has sent the markers anew
   let pidKinds = new Map(), pidKindsOf = null, pidKindsSeen = -1;
@@ -9463,9 +9570,40 @@
   // most every TOUCH_FRAME_MS (30 a second): bots still glide smoothly, at half the work.
   const TOUCH_GESTURE_MS = 250, TOUCH_FRAME_MS = 33;
   const ZOOM_STRETCH = 0.05;
+  // Zooming out, the drawing is shrunk with the map until it's this much smaller, as long as it still covers the
+  // screen (it's drawn ZOOM_OUT_LAP of the screen past each edge then): a zoom out from close in was drawn whole at
+  // every frame, and zoomed out, with all the loot spawns shown, each drawing took longer than a frame.
+  const ZOOM_OUT_STRETCH = 0.15, ZOOM_OUT_LAP = 0.15;
+  // (whether the drawing under the markers, zoomed as it is now, still covers the whole screen; see placeUnder)
+  function underCovers() {
+    const u = underView, k = zoom / u.z, cx = vw / 2, cy = vh / 2;
+    const tx = cx + panX - k * (cx + u.x) + u.m * (1 - k) - u.m, ty = cy + panY - k * (cy + u.y) + u.m * (1 - k) - u.m;
+    return tx + k * (u.m - u.room.l) <= 0 && tx + k * (u.m + vw + u.room.r) >= vw
+      && ty + k * (u.m - u.room.t) <= 0 && ty + k * (u.m + vh + u.room.b) >= vh;
+  }
+  const stretchable = () => {
+    const k = zoom / underView.z;
+    return k >= 1 ? k - 1 < ZOOM_STRETCH : 1 - k < ZOOM_OUT_STRETCH && underCovers();
+  };
   let zoomingNow = false;
   let drawnAt = -1e9, fullAt = -1e9, owedFull = false, owedLive = false, drawLiveOnly = false;
   let zoomSettle = 0;
+  // The map's layer (#layers, see livemap.css) drawn again sharp at the zoom it's at: given up as a layer for a frame
+  // or two, then made one again, now at this zoom. Done a moment after a zoom stops, or once the zoom has been changed
+  // in a step (a map opened, a jump to somebody); a zoom that starts meanwhile takes it back at once.
+  let sharpZoom = 0, sharpening = 0;
+  function sharpen() {
+    sharpZoom = zoom;
+    cancelAnimationFrame(sharpening);
+    layersEl.classList.add('sharp');
+    sharpening = requestAnimationFrame(() => { sharpening = requestAnimationFrame(() => { sharpening = 0; layersEl.classList.remove('sharp'); }); });
+  }
+  function unsharpen() {
+    if (!sharpening) return;
+    cancelAnimationFrame(sharpening);
+    sharpening = 0;
+    layersEl.classList.remove('sharp');
+  }
   function frame(now) {
     playHeld();
     const began = performance.now();
@@ -9659,17 +9797,18 @@
       refreshTiles();
       layersEl.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')' + (turn ? ' rotate(' + -turn + 'deg)' : '');
       keepSpawnCard();
-      keepBoxSheet(false);
       // While it zooms, the pictures as drawn are only stretched (smooth, a little soft); a moment after it stops,
       // drawn again sharp at the size it settled on. (Drawn again at every step of a zoom, the browser stuttered.)
       // That moment is long enough for a zoom stopped and started again (a wheel turned in bursts) to go on as one;
       // and the big pictures are ready by then (fetched while it zoomed, see refreshTiles), so being drawn sharp is
       // all there is to it.
+      // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
       if (zooming) {
-        layersEl.classList.add('zooming');
+        unsharpen();
+        if (!layersEl.classList.contains('zooming')) layersEl.classList.add('zooming');
         clearTimeout(zoomSettle);
-        zoomSettle = setTimeout(() => layersEl.classList.remove('zooming'), 350);
-      }
+        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); sharpen(); }, 350);
+      } else if (zoom !== sharpZoom && !zoomSettle) sharpen();
     }
 
     sinceStatus += dt;
@@ -9703,7 +9842,7 @@
     // again. Their sizes are a hundredth or so off for a frame or two, which can't be seen; drawn whole at every frame,
     // a map thick with them was a frame's work or more each time.
     if (due && full && zoomingNow && !phoneNow && !touching && !prefs.lowPower && map && underView && underView.bare
-      && Math.abs(zoom / underView.z - 1) < ZOOM_STRETCH && underFits(pixelRatio(), prefs.scale * zoomScale(), 'screen')) {
+      && stretchable() && underFits(pixelRatio(), prefs.scale * zoomScale(), 'screen')) {
       full = false;
       underStretch = true;
     } else if (due && full && (phone.matches || touching)) {
@@ -9853,7 +9992,8 @@
       // (thingsDrawn are where they were drawn on #under: on the screen they're thingsDX, thingsDY off that. Without it,
       // the card was kept beside a spot as far off as #under's margin, and hidden when that spot was off the screen:
       // a container near the screen's edge opened no card that could be seen, 2026-12-11)
-      if (near) { openSpawnCard(near.full(), sx, sy, toMap(near.x + thingsDX, near.y + thingsDY)); return; }
+      // (Shift held: a container's card by kind of loot, as the box by the pointer was showing it)
+      if (near) { openSpawnCard(near.full(fullInventory), sx, sy, toMap(near.x + thingsDX, near.y + thingsDY)); return; }
       if (hadCard) return;
     }
     if (mark && mark.c === 'Main Player') setFollow(true);
@@ -9974,7 +10114,15 @@
         if (far <= t.r + 4 + slack && far < best) { best = far; near = t; }
       }
     }
+    // a card open (a spawn point or container pressed): no spawn point's or container's box by the pointer as well,
+    // nor anything's under the card itself; the one pressed already says it all, and another is pressed to see its
+    // (the box showed behind the card, its words through it, 2026-12-19)
+    if (spawnCard && near && (near.full || overCard(sx, sy))) near = null;
     showTip(near, sx, sy);
+  }
+  function overCard(sx, sy) {
+    const r = spawnCard && spawnCard.getBoundingClientRect();
+    return !!r && sx >= r.left && sx <= r.right && sy >= r.top && sy <= r.bottom;
   }
 
   window.addEventListener('keydown', e => {
@@ -10001,10 +10149,9 @@
       case 'ArrowUp': roam(); panY += step; dirty = true; break;
       case 'ArrowDown': roam(); panY -= step; dirty = true; break;
       case 'b': case 'B': if (!e.repeat) revealDown(); break;
-      case 'c': case 'C': if (!e.repeat) boxSheetOpen(); break;
       case ']': case 'PageUp': stepFloor(1); break;
       case '[': case 'PageDown': stepFloor(-1); break;
-      case 'Escape': if (setWin.open) { closeSettings(); break; } if (closeSpawnCard() || boxSheetShut()) break; if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
+      case 'Escape': if (setWin.open) { closeSettings(); break; } if (closeSpawnCard()) break; if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
       default: return;
     }
     e.preventDefault();
@@ -10488,7 +10635,6 @@
     save();
     setTurn(turnFor(map.loc));
   };
-  $('boxSheetBtn').onclick = () => { boxSheetOpen(); };
   for (const [id, key] of [['optBotShape', 'botShape'], ['optMeShape', 'meShape'], ['optContainerStyle', 'containerStyle']]) {
     $(id).value = prefs[key];
     $(id).onchange = e => { prefs[key] = e.target.value; save(); dirty = true; };
@@ -10614,7 +10760,7 @@
       requestAnimationFrame(() => { again = false; findSettings(); });
     }).observe($('setPanes'), { childList: true, subtree: true });
   }
-  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optSpreadNames', 'spreadNames'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
+  for (const [id, key] of [['optItemNames', 'itemNames'], ['optFullNames', 'fullItemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optSpreadNames', 'spreadNames'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
     ['optInsideMine', 'insideMine'], ['optInsideLook', 'insideLook'], ['optPressOpen', 'pressOpen'], ['optEdge', 'edge'], ['optEdgeQuests', 'edgeQuests'], ['optEdgeExits', 'edgeExits'], ['optMyName', 'myName'], ['optRecSign', 'recSign'], ['optShots', 'shots'], ['optHealth', 'health'], ['optFeed', 'feed'], ['optPhoneLight', 'phoneLight'], ['optAwake', 'awake'], ['optLowPower', 'lowPower'], ['optSpeed', 'speed'], ['optFeedMine', 'feedMine'], ['optFeedPmc', 'feedPmc'], ['optFeedBoss', 'feedBoss'], ['optFeedAi', 'feedAi'], ['optOrbitLines', 'orbitLines'], ['optBotLoot', 'botLoot'],
     ['optPeek', 'peek'], ['optFog', 'rosterFog'], ['optRosterDoing', 'rosterDoing'], ['optRosterHp', 'rosterHp'],
     ['optRosterSlim', 'rosterSlim'], ['optHealthAll', 'healthAll'], ['optMapDoing', 'mapDoing'], ['optSquadParts', 'squadParts'], ['optOrbitNames', 'orbitNames'],
@@ -14572,7 +14718,7 @@
     ['onMap', T('On the map'), ['shots', 'lootFloats', 'floatWorth', 'hitFlash', 'killLines', 'grenades', 'switches', 'killKeep', 'trailMs', 'minimap']],
     ['orbit', T('ORBIT on the map'), ['orbitMain', 'orbitRush', 'orbitTactics', 'orbitLines', 'orbitNames', 'orbitFights', 'orbitHear', 'orbitField', 'phobosField']],
     ['floors', T('Floors'), ['floorOnly', 'floorDim', 'floorGrey', 'floorHide', 'otherLoot']],
-    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
+    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'fullItemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
     ['feed', T('Kill feed'), ['feed', 'feedMine', 'feedPmc', 'feedBoss', 'feedAi', 'feedNames', 'feedRows', 'feedKeep', 'feedBox', 'feedTeams', 'feedBg']],
     ['screen', T('Screen'), ['mapLight', 'turns', 'lowPower']],
     ['colours', T('Colours'), ['cols']]];
@@ -15127,7 +15273,7 @@
   }
 
   function blastEvent(e, t) {
-    return { t, pid: e.p, x: e.d.at[0], y: e.d.at[1], name: lootItemSaid(e.d), confirmed: true };
+    return { t, pid: e.p, x: e.d.at[0], y: e.d.at[1], name: lootItemSaid(e.d, true), confirmed: true };
   }
 
   const noSignals = Object.freeze([]);
@@ -16539,7 +16685,7 @@
     lootFloats = lootFloats.filter(f => now - f.at < FLOAT_MS);
     const row = lootFloats.filter(f => Math.hypot(f.x - at[0], f.y - at[1]) < 5).length;
     lootFloats.push({ x: at[0], y: at[1], z: at[2], at: now, row,
-      text: (e.k === 'drop' ? '− ' : '+ ') + lootItemSaid(e.d) + countSaid(e.d.tpl, e.d.q, false) + (e.d.ad === 1 ? ' · ' + T('airdrop') : ''), who: e.d.wk === 'Main Player' || !e.nm ? '' : latin(e.nm),
+      text: (e.k === 'drop' ? '− ' : '+ ') + lootItemSaid(e.d, true) + countSaid(e.d.tpl, e.d.q, false) + (e.d.ad === 1 ? ' · ' + T('airdrop') : ''), who: e.d.wk === 'Main Player' || !e.nm ? '' : latin(e.nm),
       col: e.k === 'drop' ? '#b9bcc8' : e.d.qi ? LAYERS.quest.col : Number.isFinite(worth) ? worthCol(worth) : '#e8e9eb' });
     if (lootFloats.length > 40) lootFloats.shift();
     dirty = true;

@@ -640,7 +640,9 @@ public partial class LiveMapRoute
 
     private static System.Text.RegularExpressions.Regex OpenedCrate() => OpenedCrateRegex;
 
-    private static readonly HashSet<string> FullNameKinds = new(StringComparer.Ordinal) { "Flyer", "Ammo", "AmmoBox" };
+    // (BattlePassDocument: game 1.3's season documents, short names only "Test", "User", "Medical", "PMC" and the like:
+    // "Test" by a loose spawn on Shoreline looked like something left in by mistake)
+    private static readonly HashSet<string> FullNameKinds = new(StringComparer.Ordinal) { "Flyer", "Ammo", "AmmoBox", "BattlePassDocument" };
     // what all money comes from (roubles, dollars, euros, GP coins)
     private const string MoneyNode = "543be5dd4bdc2deb348b4569";
 
@@ -958,7 +960,7 @@ public partial class LiveMapRoute
         }
         // "sa": the page says its full name, not its short one: the short one is another item's too ("Poster" for 31
         // posters, "BEAR" for a dogtag and caps), it's only a kind of item's name ("Keycard": see _kindWords), one of its
-        // family's is (see _fullFamilies), or it's a poster, round or ammo pack (see FullNameKinds)
+        // family's is (see _fullFamilies), or it's a poster, round, ammo pack or season document (see FullNameKinds)
         if (!string.IsNullOrWhiteSpace(shortName) && !string.IsNullOrWhiteSpace(name)
             && (SharedShortNames().Contains(shortName) || KindWord(shortName) || InFullFamily(name) || FullNameKinds.Contains(KindName(id))))
         {
@@ -991,6 +993,16 @@ public partial class LiveMapRoute
 
         if (templates.Items.TryGetValue(mongo, out var item))
         {
+            // "sr": money's stack, [fewest, most]: SPT puts a stack of between StackMinRandom and StackMaxRandom (no more
+            // than StackMaxSize) wherever it spawns money, lying about or in a container (LocationLootGenerator), so a
+            // cash register's roubles are 5,500 to 13,500, not "1 ₽ each"
+            if (KindOf(id) == "money" && item.Properties is { StackMaxSize: > 1 } stack
+                && stack.StackMinRandom is { } fewest && stack.StackMaxRandom is { } most && most > 0)
+            {
+                var cap = stack.StackMaxSize;
+                entry["sr"] = new JsonArray(Math.Min(fewest, cap), Math.Min(Math.Max(fewest, most), cap));
+            }
+
             if (item.Properties?.QuestItem == true)
             {
                 entry["q"] = 1;

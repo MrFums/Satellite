@@ -196,13 +196,13 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
         <label class="row range"><span>Container markers</span><select id="optContainerStyle"><option value="icon">Container icons</option><option value="square">Small squares</option></select></label>
         <label class="row range"><span>Container size <small id="containerScaleText"></small></span><input type="range" id="optContainerScale" min="0.5" max="2" step="0.1"></label>
         <div class="filterGrid" id="boxKinds"></div>
-        <button type="button" class="wide" id="boxSheetBtn" title="One sheet over the map with what every container on the screen can hold, by kind: move the map and it follows. Key: C">What the containers on screen can hold (C)</button>
       </details>
       <details class="group" data-group="lootMore" open>
         <summary>What's shown</summary>
         <div id="filtersLoot" class="filterGrid"></div>
         <label class="row" title="What's in containers, bodies and airdrops, and what bots wear and carry, by the pointer, in the Raid list and in Best loot. Off: you only see what's lying about. Containers then show only up close, all alike."><input type="checkbox" id="optPeek"><span>Show what's inside things</span></label>
         <label class="row" title="The short name of each piece of loose loot, once zoomed in close enough"><input type="checkbox" id="optItemNames"><span>Item names</span></label>
+        <label class="row" title="Items by their full names in the lists, cards and boxes by the pointer (&quot;5.45x39mm T gs ammo pack (120 pcs)&quot;, not &quot;T&quot;). Off: the game's short names. Names written on the map stay short."><input type="checkbox" id="optFullNames"><span>Full item names</span></label>
         <label class="row" title="The name at the top of an item's tooltip in the colour another mod gives it in the game (ODT's Item Info, for one). Worth keeps its own colours."><input type="checkbox" id="optModTints"><span>Mods' name colours</span></label>
         <label class="row range" title="With Rough areas only on, under Loose loot: how big each area is. Its worth is rounded (394,000 is shown as ~400k)."><span>Rough area size <small id="lootCellText"></small></span><input type="range" id="optLootCell" min="20" max="150" step="10"></label>
       </details>

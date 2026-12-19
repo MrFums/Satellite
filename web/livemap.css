@@ -65,11 +65,14 @@ html, body, #stage { cursor: var(--cur); }
   width: 0;
   height: 0;
   transform-origin: 0 0;
-  /* no will-change here: with it the browser keeps the tiles as they were first drawn, at that zoom, and only
-     stretches them after: zoomed in on a small map (the Icebreaker) everything was a blur. Only while it zooms
-     (livemap.js puts "zooming" on it, and takes it off a moment after): stretched then, drawn again sharp after */
+  /* kept as a layer of its own, so a zoom only stretches what's drawn: put on only as a zoom began, the browser drew the
+     whole map again into it there and then, and a zoom started again a moment after the last stopped froze for that.
+     Kept as it was first drawn, though, it's a blur once zoomed in (the Icebreaker), so a moment after the zoom stops,
+     livemap.js puts "sharp" on it for a frame or two (see sharpen): drawn again at the zoom it settled on, while
+     nothing waits for it */
+  will-change: transform;
 }
-#layers.zooming { will-change: transform; }
+#layers.sharp { will-change: auto; }
 /* the map's own tiles, in one box at the map's middle (its tiles are placed from there, as from #layers) */
 #mapTiles { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 #layers img {
@@ -196,7 +199,7 @@ body.floorHide #floorLayer .floorPart.other img { visibility: hidden; }
 #tip {
   position: fixed;
   z-index: 7;
-  max-width: min(320px, calc(100vw - 16px));
+  max-width: min(420px, calc(100vw - 16px));
   padding: 7px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-small);
@@ -220,6 +223,9 @@ body.floorHide #floorLayer .floorPart.other img { visibility: hidden; }
 .tipRow:nth-child(even) { background: rgba(255, 255, 255, 0.03); }
 .tipRow .dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); }
 .tipRow .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+/* (in the box by the pointer, which can't be pointed at to read the rest: a long full name goes on to a second line,
+   not cut short) */
+#tip .tipRow .name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .tipRow .name em { color: var(--bright); font-style: normal; font-weight: 700; }
 #tip .worth, #tip .chance { flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tipRow .worth { min-width: 5.6em; }
@@ -2587,14 +2593,19 @@ table.whyOptions tr.no td { color: var(--dim); }
 .whyBefore small { color: var(--dim); font-variant-numeric: tabular-nums; }
 /* by the followed bot's name over the replay's bar: COMET's move now and why */
 /* a bot's card by the pointer: what it is and its health on the left, its gear and what it carries on the right */
-#tip.cols { max-width: min(600px, calc(100vw - 16px)); }
+#tip.cols { max-width: min(720px, calc(100vw - 16px)); }
 #tip .tipCols { display: grid; grid-template-columns: minmax(170px, auto) minmax(220px, 1fr); }
 #tip .tipCol { min-width: 0; }
 #tip .tipCol + .tipCol { border-left: 1px solid var(--line); }
 /* Shift held over a bot: all it carries, a column for what it wears and one for each bag */
-#tip.full { max-width: min(1200px, calc(100vw - 16px)); }
+#tip.full { max-width: min(1400px, calc(100vw - 16px)); }
 #tip .tipBags { display: grid; grid-template-columns: repeat(var(--bags, 1), minmax(var(--bagW, 150px), max-content)); }
 #tip .tipBags .tipRow .worth { min-width: 4.8em; }
+/* a container's, Shift held: its kinds down newspaper columns (livemap.js sets how many, and the width) */
+#tip .tipBags.flow { display: block; column-gap: 0; column-rule: 1px solid var(--line); }
+#tip .tipBags.flow .tipCol { break-inside: avoid; }
+#tip .tipBags.flow .tipCol + .tipCol { border-left: 0; }
+#tip.full { max-height: calc(100vh - 16px); }
 @media (max-width: 560px) {
   #tip .tipCols { grid-template-columns: minmax(0, 1fr); }
   #tip .tipCol + .tipCol { border-left: 0; border-top: 1px solid var(--line); }
@@ -2650,7 +2661,7 @@ table.whyOptions tr.no td { color: var(--dim); }
 .spawnCard {
   position: fixed;
   z-index: 8;
-  width: min(340px, calc(100vw - 16px));
+  width: min(440px, calc(100vw - 16px));
   max-height: min(560px, 60vh);
   display: flex;
   flex-direction: column;
@@ -2677,6 +2688,23 @@ table.whyOptions tr.no td { color: var(--dim); }
 .scTable .num { text-align: right; font-variant-numeric: tabular-nums; }
 .scTable .chance { color: var(--dim); }
 .spawnCard > .tipNote { border-top: 1px solid var(--line); }
+.spawnCard .scKinds { flex: none; height: 20px; margin-left: 8px; padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--radius-small); background: none; color: var(--dim); font: inherit; font-size: 11px; cursor: pointer; }
+.spawnCard .scKinds:hover { color: var(--bright); }
+.spawnCard .scKinds.on { color: var(--accent); border-color: var(--accent); }
+.scTable tr.scGroup td { position: sticky; top: var(--headH, 0px); z-index: 1; padding: 7px 8px 2px; color: var(--accent); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: #14141c; cursor: pointer; user-select: none; }
+.scTable tr.scGroup td:hover { color: var(--bright); }
+.scTable tr.scGroup.shut td { color: var(--dim); }
+/* a container's card by kind: a chip for each kind, pressed to go to it */
+.spawnCard .scIndex { flex: none; display: flex; flex-wrap: wrap; gap: 3px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.spawnCard .scIndex[hidden] { display: none; }
+.spawnCard .scChip { height: 18px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--dim); font: inherit; font-size: 10.5px; line-height: 16px; cursor: pointer; white-space: nowrap; }
+.spawnCard .scChip:hover { color: var(--bright); }
+.spawnCard .scChip.on { color: var(--accent); border-color: var(--accent); }
+.spawnCard .scChip.shut { opacity: 0.55; }
+/* what an open card is about: ringed, with a thin line from it to the card (moved by livemap.js, keepSpawnCard) */
+.scPin, .scTether { position: fixed; left: 0; top: 0; z-index: 7; pointer-events: none; }
+.scPin { width: 26px; height: 26px; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55); }
+.scTether { width: 1px; height: 2px; margin-top: -1px; transform-origin: 0 50%; background: var(--accent); opacity: 0.8; }
 
 /* ---- the Settings window (2026-12-09): the menu widened, its sections on the left, the one picked on the right, a
    search over them all at the top; on a phone it fills the screen, its sections a list ---- */
@@ -2767,23 +2795,3 @@ html:not(.hist) #bar > #setBtn + #options { margin-left: 0; }
   html:not(.hist) #bar > #options { display: none; }
 }
 
-/* What the containers on screen can hold (C): a sheet over the map, kinds side by side as they fit */
-.boxSheet { position: fixed; z-index: 8; left: 12px; right: 12px; top: 64px; bottom: 12px; display: flex; flex-direction: column;
-  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--panel-solid); box-shadow: var(--shadow);
-  color: var(--text); font-size: 12px; line-height: 1.45; overflow: hidden; }
-.boxSheet .tipHead { align-items: center; }
-.boxSheet .tipHead strong { flex: 1 1 auto; }
-.boxSheet .bsAll { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); cursor: pointer; }
-.boxSheet .scClose { flex: none; margin-left: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-small); background: none; color: var(--dim); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
-.boxSheet .scClose:hover { color: var(--bright); background: rgba(255, 255, 255, 0.08); }
-.boxSheet .bsBody { flex: 1 1 auto; overflow: auto; padding: 6px 10px 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px 14px; align-content: start; }
-.boxSheet .bsKind { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-small); }
-.boxSheet .bsHead { display: flex; flex-direction: column; padding: 5px 8px; background: rgba(255, 255, 255, 0.045); border-bottom: 1px solid var(--line); }
-.boxSheet .bsHead strong { color: var(--bright); }
-.boxSheet .bsRows { padding: 2px 0; }
-.boxSheet .tipRow { display: flex; align-items: baseline; gap: 6px; padding: 1px 8px; }
-.boxSheet .tipRow .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.boxSheet .tipRow .chance { color: var(--dim); min-width: 3.4em; text-align: right; }
-.boxSheet .tipRow .worth { min-width: 5.4em; text-align: right; }
-.boxSheet .tipRow .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
-.boxSheet .tipNote { padding: 2px 8px 5px; color: var(--dim); }

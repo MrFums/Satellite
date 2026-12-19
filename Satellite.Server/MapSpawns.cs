@@ -26,16 +26,27 @@ namespace Satellite.Server;
 //    "names":{tpl:{..}}}                                                   as for api/places
 public partial class LiveMapRoute
 {
-    // what a loose spawn point lists, at most (and every rare one past that)
-    private const int MostAtPoint = 40;
+    // what a loose spawn point lists, at most (and every rare one past that); when that would leave out no more than
+    // WholeTail, all of them ("…and 4 less likely things" was a line the page could as well have listed). The rest of a
+    // longer list is kept here and sent for one point when its card is opened (api/spawnrest).
+    private const int MostAtPoint = 40, WholeTail = 10;
     // worth (roubles) that makes an item rare enough to list at a point however unlikely it is there
     private const double RareWorth = 40000;
     // the raids rolled to work out the chances of the containers in no group (see BoxChances)
     private const int UngroupedRuns = 4000;
 
+    // SPT's loot draw since 5.0 BE ec4e26d (2026-12-18), told apart by its new method: always-spawn points spawn as a
+    // group by id when a roll is under the group's summed chance, a forced point's item is drawn from its distribution
+    // when it has one, the raid's loose count is less the forced items put down, and containers are drawn without one
+    // twice (a group's), or all that passed their roll (in no group). Older builds: the rules described below.
+    private static readonly bool NewDraw = typeof(SPTarkov.Server.Core.Generators.Loot.LocationLootGenerator).GetMethod("ChooseAlwaysSpawnPoints",
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic) != null;
+
     private readonly Lock _spawnsLock = new();
     // made once for each location, and kept packed too: it runs to megabytes
     private readonly Dictionary<string, (Answer Answer, int Flea)> _spawns = new(StringComparer.Ordinal);
+    // what each location's loose points leave out (see MostAtPoint), by the point's place in "loose"
+    private readonly Dictionary<string, Dictionary<int, List<KeyValuePair<string, double>>>> _spawnRests = new(StringComparer.Ordinal);
 
     // What SPT's seasonal events do to loot now (SeasonalEventService). OffItems: the items of the events that aren't
     // on, which SPT's loot leaves out, but only while no event at all is on (then it leaves none out). Christmas and
@@ -144,6 +155,31 @@ public partial class LiveMapRoute
         return answer;
     }
 
+    // What one loose point leaves out (see MostAtPoint), for its card: {"rest":[[tpl,share],..],"names":{..}}, likeliest
+    // first. i: the point's place in api/spawns' "loose".
+    private Answer SpawnRestFor(string location, string at, bool history = false)
+    {
+        location = WithoutSnow(location);
+        if (!int.TryParse(at, out var i) || SpawnsFor(location, history).Text.StartsWith("{\"none\"", StringComparison.Ordinal))
+        {
+            return new Answer("{\"rest\":[]}", null);
+        }
+
+        List<KeyValuePair<string, double>>? rest;
+        lock (_spawnsLock)
+        {
+            rest = _spawnRests.TryGetValue(location, out var all) && all.TryGetValue(i, out var found) ? found : null;
+        }
+
+        var list = new JsonArray();
+        foreach (var (tpl, share) in rest ?? [])
+        {
+            list.Add(new JsonArray(tpl, Math.Round(share, 5)));
+        }
+
+        return new Answer(new JsonObject { ["rest"] = list, ["names"] = Names((rest ?? []).Select(r => r.Key).ToHashSet(StringComparer.Ordinal)) }.ToJsonString(), null);
+    }
+
     private string MakeSpawns(string location)
     {
         // a version a mod swapped in ("Interchange~backport") has the location's own tables
@@ -164,6 +200,7 @@ public partial class LiveMapRoute
 
         var named = new HashSet<string>(StringComparer.Ordinal);
         var loose = new JsonArray();
+        var rests = new Dictionary<int, List<KeyValuePair<string, double>>>();
         // an item searched for even when it's unlikely at a point: a key, a valuable, an intel item, or worth a lot
         var rare = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool Rare(string tpl)
@@ -182,7 +219,7 @@ public partial class LiveMapRoute
         var looseLoot = found.LooseLoot?.Value;
         // each point drawn as it is, its number (a weight, 1: always), whether it's forced, its id and its place, to work
         // its chance out after (the server goes by both: see below)
-        var drawn = new List<(JsonArray Entry, double Weight, bool Forced, string Id, string Place)>();
+        var drawn = new List<(JsonArray Entry, double Weight, bool Forced, bool Always, string Id, string Place)>();
         if (looseLoot != null)
         {
             // the points this location's entry in configs/location.json "looseLootBlacklist" takes out of the draw
@@ -190,13 +227,15 @@ public partial class LiveMapRoute
             // forced: the map's forced points, and the points marked to spawn always (the server takes both out of the
             // draw). Christmas's points only while it's on, the Scourge's forced ones only while that is.
             bool Christmassy(Spawnpoint s) => !season.Christmas && s.Template?.Id?.StartsWith("christmas", StringComparison.OrdinalIgnoreCase) == true;
-            var points = (looseLoot.Spawnpoints ?? []).Where(s => !Christmassy(s))
-                .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 0d, Forced: s.Template?.IsAlwaysSpawn == true, s.LocationId))
+            // (since ec4e26d the Scourge's loose points too)
+            bool Scourgy(Spawnpoint s) => !season.Scourge && s.Template?.Id?.Contains("scourge", StringComparison.OrdinalIgnoreCase) == true;
+            var points = (looseLoot.Spawnpoints ?? []).Where(s => !Christmassy(s) && !(NewDraw && Scourgy(s)))
+                .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? (s.Template?.IsAlwaysSpawn == true ? 1d : 0d),
+                    Forced: s.Template?.IsAlwaysSpawn == true, Always: s.Template?.IsAlwaysSpawn == true, s.LocationId))
                 .Where(s => s.Forced || !leftOut.Contains(s.Template?.Id ?? ""))
-                .Concat((looseLoot.SpawnpointsForced ?? []).Where(s => !Christmassy(s)
-                        && (season.Scourge || s.Template?.Id?.Contains("scourge", StringComparison.OrdinalIgnoreCase) != true))
-                    .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 1d, Forced: true, s.LocationId)));
-            foreach (var (template, distribution, chance, isForced, place) in points)
+                .Concat((looseLoot.SpawnpointsForced ?? []).Where(s => !Christmassy(s) && !Scourgy(s))
+                    .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 1d, Forced: true, Always: false, s.LocationId)));
+            foreach (var (template, distribution, chance, isForced, isAlways, place) in points)
             {
                 if (template?.Items == null)
                 {
@@ -204,10 +243,10 @@ public partial class LiveMapRoute
                 }
 
                 var shares = new Dictionary<string, double>(StringComparer.Ordinal);
-                if (isForced)
+                if (isForced && (!NewDraw || distribution == null))
                 {
-                    // a forced point puts its first item down, whatever its distribution says (GetForcedDynamicLoot);
-                    // nothing when that's an event's item out of season
+                    // a forced point puts its first item down, whatever its distribution says (GetForcedDynamicLoot;
+                    // since ec4e26d only when it has none); nothing when that's an event's item out of season
                     var first = template.Items.FirstOrDefault();
                     if (first != null && !season.OffItems.Contains(first.Template.ToString()))
                     {
@@ -247,7 +286,7 @@ public partial class LiveMapRoute
                 if (shares.Count == 0)
                 {
                     // nothing it can spawn: still drawn by the server, so it's counted below, but not shown
-                    drawn.Add((new JsonArray(0, 0, 0, 0.0, new JsonArray()), Math.Max(0, chance), isForced, template.Id ?? "", place ?? template.Id ?? ""));
+                    drawn.Add((new JsonArray(0, 0, 0, 0.0, new JsonArray()), Math.Max(0, chance), isForced, isAlways, template.Id ?? "", place ?? template.Id ?? ""));
                     continue;
                 }
 
@@ -255,6 +294,15 @@ public partial class LiveMapRoute
                 // the likeliest, and every rare one however unlikely (so a search finds a key where it can be)
                 var ranked = shares.OrderByDescending(s => s.Value).ToList();
                 var listed = ranked.Take(MostAtPoint).Concat(ranked.Skip(MostAtPoint).Where(s => Rare(s.Key))).ToList();
+                if (ranked.Count - listed.Count <= WholeTail)
+                {
+                    listed = ranked;
+                }
+                else
+                {
+                    rests[loose.Count] = ranked.Except(listed).ToList();
+                }
+
                 foreach (var (tpl, share) in listed)
                 {
                     named.Add(tpl);
@@ -271,7 +319,7 @@ public partial class LiveMapRoute
                 }
 
                 loose.Add(entry);
-                drawn.Add((entry, Math.Max(0, chance), isForced, template.Id ?? "", place ?? template.Id ?? ""));
+                drawn.Add((entry, Math.Max(0, chance), isForced, isAlways, template.Id ?? "", place ?? template.Id ?? ""));
             }
 
             // How the server fills a raid: so many points (its count, times the map's loose loot multiplier), the ones
@@ -279,7 +327,15 @@ public partial class LiveMapRoute
             // so: 1 - e^(-weight x t), with t such that the chances add up to the points drawn.
             var multiplier = MapMultiplier(config?.LooseLootMultiplier, "looseLootMultiplier", id);
 
-            var wanted = multiplier * Convert.ToDouble(looseLoot.SpawnpointCount?.Mean ?? 0);
+            // Forced points the server puts down once for each id, at one of them by their numbers; since ec4e26d an id's
+            // always-spawn points only when a roll is under their numbers together (a Scourge one always), and the
+            // raid's count is less the forced items put down
+            double GroupChance(List<(JsonArray Entry, double Weight, bool Forced, bool Always, string Id, string Place)> g) =>
+                !NewDraw || !g.Any(d => d.Always) ? 1
+                : g[0].Id.Contains("scourge", StringComparison.OrdinalIgnoreCase) ? 1 : Math.Min(1, g.Sum(d => d.Weight));
+            var forcedGroups = drawn.Where(d => d.Forced).GroupBy(d => d.Id, StringComparer.Ordinal).Select(g => g.ToList()).ToList();
+            var forcedPut = NewDraw ? forcedGroups.Sum(GroupChance) : 0;
+            var wanted = multiplier * Convert.ToDouble(looseLoot.SpawnpointCount?.Mean ?? 0) - forcedPut;
             var sure = drawn.Count(d => !d.Forced && d.Weight >= 1);
             var others = drawn.Where(d => !d.Forced && d.Weight < 1 && d.Weight > 0).ToList();
             var left = wanted - sure;
@@ -306,7 +362,7 @@ public partial class LiveMapRoute
                 t = (low + high) / 2;
             }
 
-            foreach (var (entry, weight, forced, _, _) in drawn)
+            foreach (var (entry, weight, forced, _, _, _) in drawn)
             {
                 entry[3] = forced || weight >= 1 ? 1 : 0;
             }
@@ -339,11 +395,11 @@ public partial class LiveMapRoute
             }
 
             // Forced ones the server places once for each id: a quest item listed at several places is put at one of
-            // them, drawn by their numbers
-            foreach (var group in drawn.Where(d => d.Forced).GroupBy(d => d.Id, StringComparer.Ordinal))
+            // them, drawn by their numbers (times the group's chance, since ec4e26d)
+            foreach (var list in forcedGroups)
             {
-                var list = group.ToList();
-                if (list.Count < 2)
+                var there = GroupChance(list);
+                if (list.Count < 2 && there >= 1)
                 {
                     continue;
                 }
@@ -351,7 +407,7 @@ public partial class LiveMapRoute
                 var sum = list.Sum(d => d.Weight);
                 foreach (var d in list)
                 {
-                    d.Entry[3] = Math.Round(sum > 0 ? d.Weight / sum : 1.0 / list.Count, 4);
+                    d.Entry[3] = Math.Round(there * (sum > 0 ? d.Weight / sum : 1.0 / list.Count), 4);
                 }
             }
         }
@@ -418,6 +474,11 @@ public partial class LiveMapRoute
                 named.Add(tpl);
                 list.Add(tpl);
             }
+        }
+
+        lock (_spawnsLock)
+        {
+            _spawnRests[location] = rests;
         }
 
         return new JsonObject
@@ -498,7 +559,19 @@ public partial class LiveMapRoute
         {
             if (groupId == "")
             {
-                Ungrouped(members, chance);
+                if (NewDraw)
+                {
+                    // since ec4e26d every one that passed its roll is there (all of them drawn, none twice)
+                    foreach (var (boxId, p) in members)
+                    {
+                        chance[boxId] = Math.Min(99, Math.Floor(Math.Clamp(p * 100, 0, 100))) / 99;
+                    }
+                }
+                else
+                {
+                    Ungrouped(members, chance);
+                }
+
                 continue;
             }
 
@@ -511,6 +584,20 @@ public partial class LiveMapRoute
             int low = (int)Math.Round((size.MinContainers ?? 0) * lowTimes), high = (int)Math.Round((size.MaxContainers ?? 0) * highTimes);
             int[] counts = high <= low ? [low] : Enumerable.Range(low, high - low + 1).ToArray();
             var sum = members.Sum(m => m.P);
+            if (NewDraw)
+            {
+                // since ec4e26d drawn without one twice: a member's chance of being among n, 1 - e^(-p x t) with t such
+                // that the chances add up to n (as the loose points)
+                var ps = members.Select(m => m.P).ToList();
+                var ts = counts.ToDictionary(n => n, n => n <= 0 ? 0 : n >= members.Count ? double.PositiveInfinity : SolveT(ps, n));
+                foreach (var (boxId, p) in members)
+                {
+                    chance[boxId] = counts.Average(n => n <= 0 ? 0 : double.IsPositiveInfinity(ts[n]) ? 1 : 1 - Math.Exp(-p * ts[n]));
+                }
+
+                continue;
+            }
+
             foreach (var (boxId, p) in members)
             {
                 chance[boxId] = counts.Average(n => n <= 0 ? 0 : n > members.Count ? 1 : sum > 0 ? 1 - Math.Pow(1 - p / sum, n) : 0);
@@ -524,6 +611,25 @@ public partial class LiveMapRoute
         }
 
         return answer;
+    }
+
+    // t with sum(1 - e^(-w x t)) = n, for a draw of n by weights w without one twice
+    private static double SolveT(List<double> weights, double n)
+    {
+        double low = 0, high = 1;
+        while (weights.Sum(w => 1 - Math.Exp(-w * high)) < n && high < 1e9)
+        {
+            high *= 2;
+        }
+
+        for (var i = 0; i < 60; i++)
+        {
+            var mid = (low + high) / 2;
+            if (weights.Sum(w => 1 - Math.Exp(-w * mid)) < n) low = mid;
+            else high = mid;
+        }
+
+        return (low + high) / 2;
     }
 
     // The containers in no group: each rolled on its chance (SPT's GetChance100: a whole number from 1 to 99 at most

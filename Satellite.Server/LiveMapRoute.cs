@@ -32,6 +32,7 @@ namespace Satellite.Server;
 //   /satellite/api/lan                   this PC's addresses on its network, for opening the page on a phone (see Lan)
 //   /satellite/api/places, api/things    where things stand on a location, and what lies about in a raid
 //   /satellite/api/spawns?loc=           where loot can spawn on a location, and what (the server's loot tables)
+//   /satellite/api/spawnrest?loc=&i=     what loose point i of api/spawns leaves out, for its card
 //   /satellite/api/quests[?session=]     that player's started quests and where they send them
 //   /satellite/api/history               the raids recorded, to play back (see Recorder)
 //   POST /satellite/api/push             what the game plugin reports
@@ -215,6 +216,9 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     return;
                 case "api/spawns":
                     await SendJson(context, SpawnsFor(query["loc"].ToString(), query["h"].ToString() == "1"), cancellationToken);
+                    return;
+                case "api/spawnrest":
+                    await SendJson(context, SpawnRestFor(query["loc"].ToString(), query["i"].ToString(), query["h"].ToString() == "1"), cancellationToken);
                     return;
                 case "api/things" when post:
                     await SaveThings(sessionId, context, cancellationToken);
