@@ -544,13 +544,6 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         const bool slow = false;
 #endif
         var answer = new StringBuilder(160).Append("{\"w\":").Append(slow ? 1 : watchers).Append(slow ? ",\"slow\":1" : "").Append(offAnswer);
-#if RECORDING
-        // COMET's decisions, for the raid's recording (see CometRecord)
-        if (CometAsked(session) is var comet and > 0)
-        {
-            answer.Append(",\"cm\":").Append(comet);
-        }
-#endif
         if (location != null)
         {
             answer.Append(",\"loc\":").Append(JsonSerializer.Serialize(location));
@@ -701,10 +694,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         return text;
     }
 
-    // An update never overwrites the owner's config, so what a newer version adds would never be in it. Each option (and
-    // each section) the shipped config has and theirs hasn't is written into theirs, with its comment, where it belongs;
-    // nothing of theirs is changed. Once, for a config from before configVersion 3: "history": "comet" false is made
-    // true (it shipped false in 1.1.0 beta 2 only until it was tried in raids).
+    // Add missing sections and options with their comments, preserving the owner's existing values.
     private static void AddMissing(string file, string shipped, Action<string> info, Action<string> warn)
     {
         try
@@ -718,7 +708,6 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
             var nl = text.Contains("\r\n") ? "\r\n" : "\n";
             var added = new List<string>();
-            var old = !theirs.ContainsKey("configVersion");
             foreach (var (name, value) in ours)
             {
                 if (!theirs.ContainsKey(name))
@@ -756,23 +745,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 }
             }
 
-            var comet = false;
-            if (old)
-            {
-                var (start, end) = Section(text, "history");
-                if (start >= 0)
-                {
-                    var part = text.Substring(start, end - start);
-                    var turned = Regex.Replace(part, @"(""comet""\s*:\s*)false", "${1}true");
-                    if (turned != part)
-                    {
-                        text = text.Substring(0, start) + turned + text.Substring(end);
-                        comet = true;
-                    }
-                }
-            }
-
-            if (added.Count == 0 && !comet)
+            if (added.Count == 0)
             {
                 return;
             }
@@ -783,10 +756,6 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 info("[Satellite] Added the new options of this version to config.jsonc (your own settings are kept): " + string.Join(", ", added) + ".");
             }
 
-            if (comet)
-            {
-                info("[Satellite] COMET's decisions are now recorded with each raid for its replay (config.jsonc: history.comet). Set it to false to stop.");
-            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
@@ -982,7 +951,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
     // A report with what config.jsonc turns off taken out. A full report loses those markers, and their ids are kept so
     // the fast reports until the next full one lose them too; it also says which kinds are off, for the page.
-    private static readonly string[] BrainFields = ["df", "ps", "ly", "gh", "ob", "cm", "bg", "sq", "og", "os", "ch"];
+    private static readonly string[] BrainFields = ["df", "ps", "ly", "dc", "med", "gh", "ob", "cm", "bg", "sq", "og", "os", "ch"];
 
     // ---- what happened in the raid --------------------------------------------------------------------------------
     // A full report may bring events: "rid" the raid they belong to, "clk" its clock now (ms), "ev" the ones since the
@@ -1015,7 +984,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         {
             if (events[i] is not JsonObject one || one["n"] is not JsonValue n || !n.TryGetValue<long>(out _)
                 || one["k"] is not JsonValue k || !k.TryGetValue<string>(out var kind)
-                || (noBrains && kind.StartsWith("comet.", StringComparison.Ordinal))
+                || (noBrains && (kind.StartsWith("sain.", StringComparison.Ordinal) || kind.StartsWith("comet.", StringComparison.Ordinal)))
                 || (noBrains && kind.StartsWith("orbit.", StringComparison.Ordinal))
                 || !EventKept(one, kind, off))
             {

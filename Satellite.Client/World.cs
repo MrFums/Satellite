@@ -54,19 +54,19 @@ namespace Satellite.Client
             // own name doesn't already say it ("scav (PMC)")
             public string MainName;
             // a bot: how hard it is ("easy" to "impossible"), SAIN's personality for it, the brain layer deciding
-            // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move COMET
+            // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move SAIN
             // has it making in a fight
             public string Difficulty;
             public string Personality;
             public string Layer;
             public string Decision;
+            public string Treatment;
             public bool Ghost;
             public string Objective;
             // why ORBIT has it leaving the raid ("loot ≥ 400k₽"): null while it isn't
             public string Leaving;
-            public string Tactic;
-            public Brains.Squad Squad;
             public int Band;
+            public SainSquads.Role? Squad;
             public bool HasHeading;
             public float HeadingX;
             public float HeadingY;
@@ -178,7 +178,7 @@ namespace Satellite.Client
         internal static readonly Dictionary<string, long> Ids = new Dictionary<string, long>();
         internal static readonly Dictionary<string, float> Born = new Dictionary<string, float>();
 
-        // What the last full report spent asking the bot mods (ORBIT's news, COMET's squads) and reading each bot, and
+        // What the last full report spent asking the bot mods (ORBIT's news, SAIN's squads) and reading each bot, and
         // how many came into the raid since the last report: for the plugin's meter.
         internal static double ModsMs, ThinkMs;
         internal static int Arrived;
@@ -290,8 +290,9 @@ namespace Satellite.Client
                 }
 
                 dot.Layer = Brains.Layer(bot);
-                dot.Decision = Brains.Decision(player, bot);
                 dot.Ghost = Brains.Ghost(player.ProfileId);
+                dot.Treatment = dot.Ghost || dot.Was != null ? null : Brains.CurrentTreatment(bot);
+                dot.Decision = Brains.SampleDecision(player, bot, dot.Layer, dot.Ghost);
                 dot.Objective = Brains.Objective(player.ProfileId);
                 dot.Leaving = string.IsNullOrEmpty(dot.Objective) ? null : Brains.Leaving(player.ProfileId);
                 // the moment ORBIT has it leave, and why: an event ("orbit.leave", {"why":...}), once for each reason
@@ -308,8 +309,7 @@ namespace Satellite.Client
                     });
                 }
 
-                dot.Tactic = Brains.Tactic(player.ProfileId);
-                dot.Squad = Brains.SquadOf(player.ProfileId);
+                dot.Squad = SainSquads.Sample(player.ProfileId, player.Profile?.Nickname, dot.Ghost);
                 dot.HasHeading = Brains.Heading(player.ProfileId, out dot.HeadingX, out dot.HeadingY, out dot.HeadingZ);
                 // QuestingBots or Phobos, for a bot ORBIT says nothing about
                 dot.ObjectiveBy = null;
@@ -1396,7 +1396,6 @@ namespace Satellite.Client
             var began = Meter.Elapsed.TotalMilliseconds;
             if (!BrainsOff)
             {
-                Brains.Sort();
                 Ghosts.Tick();
             }
 
@@ -1598,7 +1597,7 @@ namespace Satellite.Client
             }
 
             // a bot. "df": how hard; "ps": SAIN's personality; "ly": the brain layer deciding for it; "gh": parked
-            // by ORBIT as a ghost; "ob": what ORBIT has it heading for; "cm": the move COMET has it making
+            // by ORBIT as a ghost; "ob": what ORBIT has it heading for; "cm": the current tactical action
             if (!BrainsOff && dot.Player != null)
             {
                 if (!string.IsNullOrEmpty(dot.Difficulty))
@@ -1626,6 +1625,12 @@ namespace Satellite.Client
                     Text(to, dot.Decision);
                 }
 
+                if (dot.Treatment != null)
+                {
+                    to.Append(",\"med\":");
+                    Text(to, dot.Treatment);
+                }
+
                 if (dot.Ghost)
                 {
                     to.Append(",\"gh\":1");
@@ -1644,13 +1649,13 @@ namespace Satellite.Client
                     Text(to, dot.Leaving);
                 }
 
-                if (!string.IsNullOrEmpty(dot.Tactic))
+                if (dot.Squad is SainSquads.Role role)
                 {
-                    to.Append(",\"cm\":");
-                    Text(to, dot.Tactic);
+                    to.Append(",\"sq\":");
+                    role.Write(to);
                 }
 
-                // "bg": the band of bots it goes about with; "sq": what COMET has that squad doing together
+                // "bg": the band of bots it goes about with
                 if (dot.Band != 0)
                 {
                     to.Append(",\"bg\":").Append(dot.Band);
@@ -1686,11 +1691,6 @@ namespace Satellite.Client
                     to.Append(']');
                 }
 
-                if (dot.Squad != null)
-                {
-                    to.Append(",\"sq\":");
-                    Brains.Write(to, dot.Squad, null);
-                }
             }
 
             to.Append('}');

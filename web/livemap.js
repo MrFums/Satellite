@@ -4397,12 +4397,17 @@
     if (q.f === 'S03' && q.r === 'unassigned') return T('No role assigned');
     if (squadOver(q)) return T('Over');
     if (q.f === 'S03') return q.r === 'support' ? (q.x ? T('Suppressing') : T('Supporting')) : q.r === 'rear' ? T('Watching the rear') : q.s === 'moving' ? T('Flanking') : T('Holding the flank');
+    if (q.f === 'S06' && q.r === 'rear') return T('Holding position');
     if (q.f === 'S06') return q.a ? T('Going in') : T('Getting ready');
     if (q.f === 'S10') return q.r === 'throw' ? T('Throwing a grenade') : T('Holding an angle');
     if (q.f === 'S11') return T('Watching a way out');
+    if (q.f === 'S05' && q.r === 'trade' && q.s === 'engaged') return T('Attacker identified');
     if (q.f === 'S05') return q.r === 'push' ? T('Pushing the killer') : q.s === 'moving' ? T('Moving to watch') : T('Watching where they fell');
     if (q.f === 'S04') return q.s === 'moving' ? T('Going to cover {who}', { who: q.m ? latin(q.m) : T('a teammate') }) : T('Covering {who}', { who: q.m ? latin(q.m) : T('a teammate') });
-    if (q.f === 'S02') return SQUAD_DOOR[q.u] || SQUAD_ANGLE[q.s] || T('Second way in');
+    if (q.f === 'S02') {
+      const phase = q.s === 'holding' ? 'watching' : q.s;
+      return SQUAD_DOOR[q.u] || SQUAD_DOOR[phase] || SQUAD_ANGLE[q.s] || T('Second way in');
+    }
     return SQUAD_ANGLE[q.s] || T('Crossfire');
   }
   const squadSaid = q => squadTactic(q) + ' · ' + squadPart(q) + (q.a || squadOver(q) ? '' : ' (preparing)');
@@ -4432,10 +4437,39 @@
     return st === 'Looting' || st === 'Extracting' ? words[1] : words[0];
   }
   function brainOf(m) {
-    if (m.gh) return { by: 'ORBIT', text: m.ob ? orbitGoal(m.ob) : T('Idle'), ghost: true };
+    const brain = brainOwner(m);
+    if (!m.med || m.gh || m.was || (!brain && m.ly)) return brain;
+    const caption = treatmentCaption(m.med);
+    if (!caption) return brain;
+    return { ...(brain || { by: 'EFT' }), text: caption, medical: true };
+  }
+  function treatmentCaption(treatment) {
+    if (!cometActionEnabled(treatment)) return '';
+    switch (treatment) {
+      case 'PerformingSurgery': return T('Performing surgery');
+      case 'UsingFirstAid': return T('Using first aid');
+      case 'UsingStim': return T('Using a stim');
+      default: return '';
+    }
+  }
+  function orbitActivity(label) {
+    switch (label) {
+      case 'AwaitingObjective (None)': return T('Waiting for an objective');
+      case 'SelectingLoot (None)': return T('Looking for loot in the area');
+      case 'NoReachableObjective (None)': return T('Looking for a reachable objective');
+      default: return orbitGoal(label);
+    }
+  }
+  function brainOwner(m) {
+    if (m.gh) return { by: 'ORBIT', text: m.ob ? orbitActivity(m.ob) : T('Idle'), ghost: true };
     const layer = m.ly || '';
+    if (isMagazineRecoveryLayer(layer)) {
+      const by = layer === 'COMET : Recover magazine' ? 'COMET' : 'SAIN';
+      if (!modOn(by)) return null;
+      return { by, text: magazineRecoveryCaption(m.dc), magazine: true };
+    }
     // COMET makes its moves through SAIN's layers and two of its own, so only then is the move still the bot's
-    if (/^COMET/i.test(layer) && !modOn('COMET')) return null;
+    if (/^COMET/i.test(layer) && !(modOn('SAIN') || modOn('COMET'))) return null;
     if (/^SAIN/i.test(layer) && !m.cm && !modOn('SAIN')) return null;
     if (/^Orbit/i.test(layer) && !modOn('ORBIT')) return null;
     if (/^COMET/i.test(layer) || (m.cm && /^SAIN/i.test(layer))) {
@@ -4446,7 +4480,9 @@
       const name = layer.replace(/^SAIN\s*:\s*/i, '');
       return { by: 'SAIN', text: SAIN_LAYERS[name] || name, fight: name === 'Combat Layer' || name === 'Squad Layer' };
     }
-    if (/^Orbit/i.test(layer)) return { by: 'ORBIT', text: m.ob ? orbitGoal(m.ob) : T('Going about the map') };
+    if (/^Orbit/i.test(layer)) {
+      return { by: 'ORBIT', text: orbitActivity(m.ob) || T('No active objective') };
+    }
     // QuestingBots or Phobos sending it somewhere ("os": which)
     if (m.os && m.ob) return { by: m.os, text: m.ob };
     return layer ? { by: 'EFT', text: gameLayer(layer) } : null;
@@ -4487,14 +4523,13 @@
   const PMC_KINDS = ['Main Player', 'Friendly Player', 'Enemy Player'];
   const wasPmc = m => { const e = killOf(m); return PMC_KINDS.includes(m.was) || !!(e && PMC_KINDS.includes(e.d.vk)); };
   const likeOf = m => [DIFFICULTY[m.df] || m.df, m.ps].filter(Boolean).join(' · ');
-  const hasDetails = m => prefs.botDetails && !!(m.df || m.ps || m.ly || m.gh);
+  const hasDetails = m => prefs.botDetails && !!(m.df || m.ps || m.ly || m.gh || m.med);
   // What bots are like and are up to has a switch for each mod that says it: SAIN (personality, and that it's in a
   // fight), ORBIT (going about the map, or parked as a ghost), COMET (its move in a fight, and what its squad is doing
   // together). A switch is greyed, and can't be pressed, while the game hasn't that mod (remembered, so it's right
   // out of a raid too). With any of them on, a bot's difficulty and the game's own brain are shown as well.
   const BOT_MODS = { SAIN: "Each bot's SAIN personality, and when SAIN has it in a fight (a red ring round its marker).",
-    ORBIT: 'What ORBIT has each bot heading for, and the bots it has parked as ghosts, far from every player.',
-    COMET: "The move COMET has each bot making in a fight, and what its squad is doing together: tags in the Raid list, lines on the map to where each is sent, and the squad's events under the list." };
+    ORBIT: 'What ORBIT has each bot heading for, and the bots it has parked as ghosts, far from every player.' };
   // the line saying who killed a body, or '' when that's not known
   function killerLine(m) {
     const by = killedBy(m);
@@ -4514,7 +4549,7 @@
     return killTipKept;
   }
   const MOD_OPTIONS = [['optOrbitLines', 'ORBIT'], ['optOrbitTactics', 'ORBIT'], ['optOrbitMain', 'ORBIT'], ['optOrbitRush', 'ORBIT'], ['optOrbitField', 'ORBIT'], ['optOrbitNames', 'ORBIT'], ['optOrbitFights', 'ORBIT'], ['optOrbitHear', 'ORBIT'],
-    ['optRosterGhosts', 'ORBIT'], ['optSquadParts', 'COMET'], ['optTacticWords', 'COMET'], ['optPhobosField', 'Phobos']];
+    ['optRosterGhosts', 'ORBIT'], ['optSquadParts', 'SAIN'], ['optTacticWords', 'SAIN'], ['optPhobosField', 'Phobos']];
   const modHere = n => (prefs.brains || []).includes(n);
   // (in a replay always: what SAIN, COMET and ORBIT had the bots doing is what a replay is watched for)
   const modOn = n => modHere(n) && (HIST || prefs['bot' + n] !== false);
@@ -4553,7 +4588,7 @@
     if (!modOn('SAIN')) delete m.ps;
     // (a bot ORBIT parked is drawn as a ghost whenever ORBIT is in the game, its details switch or not)
     if (!modOn('ORBIT') && !m.os) { if (!modHere('ORBIT')) delete m.gh; delete m.ob; delete m.og; }
-    if (!modOn('COMET')) { delete m.cm; delete m.sq; }
+    if (!(modOn('SAIN') || modOn('COMET'))) { delete m.cm; delete m.sq; }
   }
   // what a living bot wears and carries, when asked for (off unless switched on): its worth, and the dearest first
   // Each thing is [template, how many, slot]: the slot it's worn in ("Headwear", "Backpack"), when the game's plugin
@@ -4833,7 +4868,7 @@
 
     const bot = isMapBot(m, kind);
     const effects = replay && bot && m.pid && !prefs.hpNoEvents;
-    const hop = effects && !m.gh && prefs.hpGestures !== false && modOn('COMET')
+    const hop = effects && !m.gh && prefs.hpGestures !== false && (modOn('SAIN') || modOn('COMET'))
       ? markerHop(gestureTrack(replay, m.pid, chased === m.id), replay.at, r) : 0;
     if (hop > 0) {
       ctx.save();
@@ -5097,23 +5132,31 @@
     }
     // what it's doing, under its name ("What each bot is doing"): as a mod has it, not the game's own brain
     if (prefs.mapDoing && brain && !inArea(m)) {
-      const said = brain.by === 'EFT' ? '' : currentAction(m, brain, true);
+      const said = brain.by === 'EFT' && !brain.medical ? '' : currentAction(m, brain, true);
       const context = mapContext(m, brain);
-      if (said) lines.push({ text: said.length > 30 ? said.slice(0, 29) + '…' : said, px: 9.5 * scale * prefs.doingScale,
-        col: brain.ghost ? '#c2c5ca' : DOING_COL[brain.by] || '#dadcdf', alpha,
-        objective: brain.by === 'ORBIT' ? said : null });
+      if (said) {
+        const secondLine = doorCaptionBreak(said, m.dc, brain);
+        const style = { px: 9.5 * scale * prefs.doingScale,
+          col: brain.ghost ? '#c2c5ca' : DOING_COL[brain.by] || '#dadcdf', alpha,
+          objective: brain.by === 'ORBIT' ? said : null };
+        if (secondLine > 0) lines.push({ ...style, text: said.slice(0, secondLine) }, { ...style, text: said.slice(secondLine + 3) });
+        else { style.text = said.length > 30 ? said.slice(0, 29) + '…' : said; lines.push(style); }
+      }
       if (context && context !== said) lines.push({ text: context.length > 40 ? context.slice(0, 39) + '…' : context,
         px: 9 * scale * prefs.doingScale, col: '#b4d5df', alpha });
     }
     const role = m.sq;
-    if (bot && !m.gh && role?.a && prefs.tacticWords !== false && modOn('COMET') && !squadOver(role)
+    if (bot && !m.gh && role?.a && prefs.tacticWords !== false && (modOn('SAIN') || modOn('COMET')) && !squadOver(role)
         && role.u !== 'declined' && role.u !== 'interrupted') {
       lines.unshift({ tactic: true, text: tacticWord(role), px: 9.5 * scale, col: '#ffc56e', alpha });
     }
     if (lines.length && x >= 0 && x <= vw && y >= 0 && y <= vh) botLabels.push({ marker: m, id: m.id, x, y, r, top, width: 0, height: 0, lines,
       priority: m.id === chased ? 2 : m.id === rosterOver ? 1 : 0 });
-    if (replay && bot && m.pid && prefs.hpGestures !== false && !prefs.hpNoEvents && !inArea(m) && modOn('COMET'))
-      drawGestures(m, replay, x, y - r * 2.5 - 10 * scale, scale);
+    if (bot && m.pid && prefs.hpGestures !== false && !prefs.hpNoEvents && !inArea(m) && (modOn('SAIN') || modOn('COMET')))
+    {
+      liveTactics.at = performance.now();
+      drawGestures(m, replay || liveTactics, x, y - r * 2.5 - 10 * scale, scale);
+    }
     if (bot && m.pid && (!replay || effects) && prefs.actionIcons !== false) {
       const calls = replay?.signals.voices.get(m.pid);
       const voice = replay ? (calls && calls[lastAt(calls, replay.at)]) : liveVoices.get(m.pid);
@@ -5747,7 +5790,8 @@
   // Where ORBIT has a bot heading ("og" on its marker): a thin blue line to the place, and a circle there. For the
   // one pointed at, followed or under the pointer in the Raid list; for every bot with "Lines to where all are heading".
   function drawHeadings(scale) {
-    drawGhostEvents(scale);
+    drawGhostHearing(scale);
+    drawGhostFights(scale);
     const focus = [pointed, rosterOver, chased];
     let labelled;
     for (const m of live) {
@@ -5905,79 +5949,120 @@
     write(T('Airdrop plane'), 10 * scale, at[0], at[1] + r * 1.6, '#f2f3f4', 0.95);
   }
   // ---- what ORBIT's ghosts do ----
-  // A fight ORBIT worked out between ghosts: crossed marks where it was, for FIGHT_MS. What a ghost heard: a ring
-  // as wide as it hears, round where it was, and a line to the noise, for HEAR_MS.
+  // Hearing records describe one listener per event. Several listeners can share a source.
   const FIGHT_MS = 30000, HEAR_MS = 5000;
-  let ghostMarks = [];
-  function drawGhostEvents(scale) {
-    if (!ghostMarks.length) return;
+  let ghostFights = [], liveHearing = [];
+  function hearingPoint(p) {
+    return Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+  }
+  function drawGhostHearing(scale) {
+    if (!replay && !liveHearing.length) return;
+    const now = replay ? replay.at : performance.now();
+    if (!replay && now - liveHearing[0].t >= HEAR_MS) liveHearing = liveHearing.filter(h => now - h.t < HEAR_MS);
+    if (!prefs.orbitHear || !modOn('ORBIT') || (HIST && (prefs.hpNoPeople || prefs.hpNoEvents))) return;
+    const heard = replay ? recentSignals(replay.signals.hearing, now, HEAR_MS) : liveHearing;
+    if (!heard.length) return;
+    const sources = new Set(), listeners = new Set();
+    const visible = (a, b) => a >= -30 && b >= -30 && a <= vw + 30 && b <= vh + 30;
+    // Keep glyphs in screen space. The reported range is the bot's hearing limit in metres.
+    const unit = Math.min(1.35, Math.max(.85, scale));
+    for (let i = heard.length - 1; i >= 0; i--) {
+      const { t, event } = heard[i], { l, s, inv } = event.d;
+      if (!pidShown(event.p) || offFloor(...l) || offFloor(...s)) continue;
+      const source = s.join(','), listener = event.p || l.join(',');
+      if (listeners.has(listener)) continue;
+      listeners.add(listener);
+      const [x, y] = toScreen(l[0], l[1]), [sx, sy] = toScreen(s[0], s[1]);
+      if (!visible(x, y) && !visible(sx, sy)) continue;
+      const fade = Math.min(1, (HEAR_MS - (now - t)) / 900);
+      const distance = Math.hypot(sx - x, sy - y) / unit;
+      const tint = inv ? '#7fffc1' : '#8cdcff';
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.atan2(sy - y, sx - x));
+      ctx.scale(unit, unit);
+      ctx.lineCap = ctx.lineJoin = 'round';
+      if (distance > 35) {
+        ctx.beginPath();
+        ctx.moveTo(23, 0);
+        ctx.lineTo(distance - 11, 0);
+        ctx.setLineDash([2, 6]);
+        ctx.strokeStyle = tint;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = fade * .65;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = fade;
+      ctx.beginPath();
+      for (const r of [12, 17]) {
+        if (inv) {
+          ctx.moveTo(r - 2, -4);
+          ctx.lineTo(r + 2, 0);
+          ctx.lineTo(r - 2, 4);
+        } else {
+          ctx.moveTo(r * Math.cos(.48), -r * Math.sin(.48));
+          ctx.arc(0, 0, r, -.48, .48);
+        }
+      }
+      ctx.strokeStyle = '#09151e';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = tint;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      if (sources.has(source) || !visible(sx, sy)) continue;
+      sources.add(source);
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.PI / 4);
+      ctx.beginPath();
+      ctx.rect(-4 * unit, -4 * unit, 8 * unit, 8 * unit);
+      ctx.fillStyle = '#ffd36e';
+      ctx.fill();
+      ctx.strokeStyle = '#221705';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (!replay) dirty = true;
+  }
+  function drawGhostFights(scale) {
+    if (!ghostFights.length) return;
     const now = performance.now();
-    ghostMarks = ghostMarks.filter(g => now < g.until);
-    if (!modOn('ORBIT')) return;
-    for (const g of ghostMarks) {
-      // each has its switch: the fights, and the (big) circles of what a ghost could hear
-      if (g.k === 'fight' ? prefs.orbitFights === false : !prefs.orbitHear) continue;
+    ghostFights = ghostFights.filter(g => now < g.until);
+    if (!modOn('ORBIT') || prefs.orbitFights === false) return;
+    for (const g of ghostFights) {
       const left = Math.min(1, (g.until - now) / 1500);
       ctx.save();
       ctx.globalAlpha = left;
-      if (g.k === 'fight') {
-        const a = toScreen(g.a[0], g.a[1]), b = toScreen(g.b[0], g.b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, r = 9 * scale;
-        ctx.beginPath();
-        ctx.moveTo(a[0], a[1]);
-        ctx.lineTo(b[0], b[1]);
-        ctx.setLineDash([3 * scale, 5 * scale]);
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ff8d84';
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.arc(mx, my, r, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(214, 58, 50, 0.85)';
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#000';
-        ctx.stroke();
-        ctx.restore();
-        write('⚔', 12 * scale, mx, my - 7 * scale, '#fff', left);
-        write(T('Ghost fight') + (g.n ? ' · ' + T('{n} dead', { n: g.n }) : ''), 10 * scale, mx, my + r + 2 * scale, '#ff8d84', left);
-        continue;
-      }
-      const l = toScreen(g.l[0], g.l[1]), s = toScreen(g.s[0], g.s[1]);
+      const a = toScreen(g.a[0], g.a[1]), b = toScreen(g.b[0], g.b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, r = 9 * scale;
       ctx.beginPath();
-      ctx.arc(l[0], l[1], Math.max(6 * scale, g.r * zoom), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(111, 188, 255, 0.06)';
-      ctx.fill();
-      ctx.lineWidth = 1.3;
-      ctx.strokeStyle = 'rgba(111, 188, 255, 0.8)';
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(l[0], l[1]);
-      ctx.lineTo(s[0], s[1]);
-      ctx.setLineDash([2 * scale, 5 * scale]);
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.setLineDash([3 * scale, 5 * scale]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ff8d84';
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(s[0], s[1], 3.5 * scale, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffe9a8';
+      ctx.arc(mx, my, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(214, 58, 50, 0.85)';
       ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#000';
+      ctx.stroke();
       ctx.restore();
-      write(T('Heard shots'), 9 * scale, l[0], l[1] + 7 * scale, '#9fd8ff', left * 0.9);
-      // going to look: an ear by it
-      if (g.inv) {
-        ctx.save();
-        ctx.globalAlpha = left;
-        ctx.font = Math.round(15 * scale) + 'px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('👂', l[0] + 12 * scale, l[1] - 12 * scale);
-        ctx.restore();
-      }
+      write('⚔', 12 * scale, mx, my - 7 * scale, '#fff', left);
+      write(T('Ghost fight') + (g.n ? ' · ' + T('{n} dead', { n: g.n }) : ''), 10 * scale, mx, my + r + 2 * scale, '#ff8d84', left);
     }
     dirty = true;
   }
 
   function drawSquads(scale) {
-    if (!modOn('COMET')) return;
+    if (!(modOn('SAIN') || modOn('COMET'))) return;
     const focus = new Set();
     for (const id of [pointed, rosterOver, chased]) {
       const m = id !== null && id !== undefined ? liveById.get(id) : null;
@@ -8039,11 +8124,46 @@
   }
   let liveShares = [];
   const liveVoices = new Map();
+  const liveTactics = { gestures: new Map(), hasGestures: true, at: 0 };
+  const liveActivities = new Map();
+  const liveActivitySequence = new Map();
   let squadEvents = [], eventsRaid = '', eventsSeen = new Set(), squadLogOpen = false;
   function addEvents(list, fresh, clock) {
     let added = false, killed = false, others = false;
     for (const e of list || []) {
       if (!e || !Number.isFinite(e.n) || eventsSeen.has(e.n) || !e.d) continue;
+      if (e.k === 'sain.mag' || e.k === 'comet.mag') {
+        const previous = magNow.get(e.d.id);
+        if (e.d.id && (!previous || previous.n < e.n)) {
+          magNow.set(e.d.id, e);
+          dirty = true;
+        }
+        // Native magazine events also feed the live bot captions below.
+        if (e.k === 'comet.mag') { eventsSeen.add(e.n); continue; }
+      }
+      if (e.k === 'sain.gesture' || e.k === 'sain.activity' || e.k === 'sain.mag') {
+        eventsSeen.add(e.n);
+        if (!e.p || replay) continue;
+        if (e.k === 'sain.activity' && ACTIVITY_LABELS.has(e.d.action)) {
+          const key = e.p + '/' + e.d.action;
+          if ((liveActivitySequence.get(key) ?? -1) < e.n) {
+            liveActivitySequence.set(key, e.n);
+            if (!liveActivities.has(e.p)) liveActivities.set(e.p, new Set());
+            const active = liveActivities.get(e.p);
+            if (e.d.active) active.add(e.d.action); else active.delete(e.d.action);
+          }
+        }
+        const now = performance.now(), age = clock - e.t;
+        if (fresh && age >= 0 && age < GESTURE_MS) {
+          const one = indexGestures([{ ...e, rt: now - age, performedAt: null }], 0, true).get(e.p);
+          if (one) {
+            const kept = (liveTactics.gestures.get(e.p) || []).filter(g => now - g.t < GESTURE_MS);
+            liveTactics.gestures.set(e.p, kept.concat(one).sort((a, b) => a.t - b.t));
+          }
+        }
+        dirty = true;
+        continue;
+      }
       if (e.k === 'bot.share' || e.k === 'bot.voice' || e.k === 'grenade.blast') {
         eventsSeen.add(e.n);
         const age = clock - e.t, now = performance.now();
@@ -8099,20 +8219,27 @@
           if (doors.length > 200) { const old = new Set(doors.slice(0, doors.length - 200)); otherEvents = otherEvents.filter(x => !old.has(x)); }
           if (otherEvents.length > 600) otherEvents.splice(0, otherEvents.length - 600);
         }
-        if (fresh && e.k === 'orbit.fight' && Array.isArray(e.d.a) && Array.isArray(e.d.b)) ghostMarks.push({ k: 'fight', a: e.d.a, b: e.d.b, n: e.d.n, until: performance.now() + FIGHT_MS });
-        if (fresh && e.k === 'orbit.hear' && Array.isArray(e.d.l) && Array.isArray(e.d.s)) ghostMarks.push({ k: 'hear', l: e.d.l, s: e.d.s, r: e.d.r || 0, inv: !!e.d.inv, until: performance.now() + HEAR_MS });
+        if (fresh && e.k === 'orbit.fight' && Array.isArray(e.d.a) && Array.isArray(e.d.b)) ghostFights.push({ a: e.d.a, b: e.d.b, n: e.d.n, until: performance.now() + FIGHT_MS });
+        if (!replay && fresh && e.k === 'orbit.hear' && hearingPoint(e.d.l) && hearingPoint(e.d.s)) {
+          const age = Number.isFinite(clock - e.t) ? Math.max(0, clock - e.t) : 0;
+          if (age < HEAR_MS) {
+            const now = performance.now();
+            liveHearing = liveHearing.filter(h => now - h.t < HEAR_MS);
+            liveHearing.push({ t: now - age, event: e });
+            liveHearing.sort((a, b) => a.t - b.t);
+            dirty = true;
+          }
+        }
         others = true;
         continue;
       }
       // (a room's light switch, as an older plugin told them too: left out)
       if (e.k === 'switch') { eventsSeen.add(e.n); if (e.d.id && !lightSwitch(e.d)) switchNow.set(e.d.id, e); dirty = true; continue; }
-      // a magazine dropped in a quick reload, and a bot going back for it (COMET): the latest of each
-      if (e.k === 'comet.mag') { eventsSeen.add(e.n); if (e.d.id) magNow.set(e.d.id, e); dirty = true; continue; }
       if (e.k === 'orbit.main') { eventsSeen.add(e.n); orbitMain = e; orbitReceivedAt = performance.now(); dirty = true; continue; }
       if (e.k === 'orbit.field') { eventsSeen.add(e.n); orbitField = e; dirty = true; continue; }
       if (e.k === 'phobos.field') { eventsSeen.add(e.n); phobosField = e; dirty = true; continue; }
       if (e.k === 'drop') { eventsSeen.add(e.n); if (fresh) floatLoot(e); continue; }
-      if (e.k !== 'comet.squad') continue;
+      if ((e.k !== 'sain.squad' && e.k !== 'comet.squad')) continue;
       eventsSeen.add(e.n);
       squadEvents.push(e);
       added = true;
@@ -8135,10 +8262,12 @@
     showRaidTime();
     if (rid !== eventsRaid) {
       eventsRaid = rid;
+      liveTactics.gestures.clear(); liveActivities.clear(); liveActivitySequence.clear();
       liveSightUntil.clear(); liveLastSight.clear(); liveVoices.clear(); liveShares = [];
       squadEvents = [];
       otherEvents = [];
-      ghostMarks = [];
+      ghostFights = [];
+      liveHearing = [];
       killEvents = [];
       switchNow = new Map();
       padlockOff = new Set();
@@ -8331,8 +8460,8 @@
   // the last dozen, the newest first, shut until asked for; pressing one goes to that bot, when it's still on the map
   // what's picked up, and what ORBIT's ghosts do: the other events the panel lists
   let otherEvents = [];
-  const EVENT_KINDS = [['all', 'All'], ['tactic', 'Tactic', 'What each squad is doing together (COMET). Press one, or a bot in one, to see its members.'], ['squad', 'Squads'], ['loot', 'Loot'], ['door', 'Doors', 'Doors opened, shut and unlocked, and by whom (the one nearest the door).'], ['orbit', 'ORBIT']];
-  const eventKind = e => e.k === 'comet.squad' ? 'squad' : e.k === 'loot' ? 'loot' : e.k === 'door' ? 'door' : 'orbit';
+  const EVENT_KINDS = [['all', 'All'], ['tactic', 'Tactic', 'What each squad is doing together (SAIN). Press one, or a bot in one, to see its members.'], ['squad', 'Squads'], ['loot', 'Loot'], ['door', 'Doors', 'Doors opened, shut and unlocked, and by whom (the one nearest the door).'], ['orbit', 'ORBIT']];
+  const eventKind = e => (e.k === 'sain.squad' || e.k === 'comet.squad') ? 'squad' : e.k === 'loot' ? 'loot' : e.k === 'door' ? 'door' : 'orbit';
   // a door opened, shut or unlocked (the game's plugin says by whom: the one nearest it)
   // (a recording from before the plugin knew how a door last stood says "Interacting" for before: shut then could be
   // an unlock as well, so it isn't guessed)
@@ -8370,7 +8499,7 @@
   // whoever it was is shown (or isn't known): not of a kind switched off, nor shown only as a rough area
   const pidShown = pid => { const c = pid ? kindOfPid(pid) : null; return !c || (!isHidden(c) && !prefs.areaKinds.includes(c)); };
   // the events the panel can list
-  const EVENT_KEPT = new Set(['comet.squad', 'loot', 'door', 'orbit.wake', 'orbit.fight', 'orbit.hear']);
+  const EVENT_KEPT = new Set(['sain.squad', 'comet.squad', 'loot', 'door', 'orbit.wake', 'orbit.fight', 'orbit.hear']);
   // (least: what loot must be worth to be told of; the map's Worth at least unless said)
   function eventListed(e, tab, least = prefs.worth) {
     const kind = eventKind(e);
@@ -8378,7 +8507,7 @@
     // What a bot did (with its squad, or as one of ORBIT's ghosts) is told only while its kind is shown, so a kind
     // switched off isn't given away here either. Not knowing whose it is (a ghost fight): only while some bot is shown.
     if (kind === 'squad' || kind === 'orbit') {
-      if (!(kind === 'squad' ? modOn('COMET') && !prefs.areaKinds.includes('Enemy Player') : modOn('ORBIT'))) return false;
+      if (!(kind === 'squad' ? (modOn('SAIN') || modOn('COMET')) && !prefs.areaKinds.includes('Enemy Player') : modOn('ORBIT'))) return false;
       const c = e.p ? kindOfPid(e.p) : null;
       return c ? !isHidden(c) && !prefs.areaKinds.includes(c) : !ROSTER.every(k => k === 'Main Player' || k === 'Friendly Player' || isHidden(k));
     }
@@ -8392,7 +8521,7 @@
   }
   function eventSaid(e) {
     const d = e.d;
-    if (e.k === 'comet.squad') return ['', squadSaid(d), '#ffc56e'];
+    if ((e.k === 'sain.squad' || e.k === 'comet.squad')) return ['', squadSaid(d), '#ffc56e'];
     if (e.k === 'loot') {
       const worth = lootWorth(d);
       return ['', T('Picked up {item}', { item: lootItemSaid(d) }) + countSaid(d.tpl, d.q) + (Number.isFinite(worth) ? ' · ' + roubles(worth) : '') + (d.qi ? ' · ' + T('quest item') : '')
@@ -8449,13 +8578,13 @@
       }
     }
     const shownOk = m => m.c !== 'Corpse' && !inArea(m) && !isHidden(m.c || 'None');
-    const set = tacticOf && modOn('COMET') ? live.filter(m => shownOk(m) && bandKey(m) === tacticOf.key) : [];
+    const set = tacticOf && (modOn('SAIN') || modOn('COMET')) ? live.filter(m => shownOk(m) && bandKey(m) === tacticOf.key) : [];
     const pids = new Set(set.map(m => m.pid).filter(Boolean));
     const events = squadEvents.filter(e => pids.has(e.p)).slice(-8).reverse();
     const sqPrint = m => m.sq ? [m.sq.f, m.sq.s, m.sq.u, m.sq.r, m.sq.a, m.sq.x, m.sq.c].join('.') : '';
     // none picked: every squad with a tactic going, each a card that opens it
     const squads = new Map();
-    if (!set.length && modOn('COMET')) {
+    if (!set.length && (modOn('SAIN') || modOn('COMET'))) {
       for (const m of live) {
         if (!shownOk(m) || m.c === 'Main Player' || !(m.sq || m.g || m.bg)) continue;
         const k = bandKey(m);
@@ -8682,7 +8811,7 @@
       button.id = 'squadBtn';
       button.type = 'button';
       button.textContent = T('Events');
-      button.title = T('What has happened in the raid, in a panel beside this list: what squads did together (COMET), what was picked up, and what ORBIT\'s ghosts did.');
+      button.title = T('What has happened in the raid, in a panel beside this list: what squads did together (SAIN), what was picked up, and what ORBIT\'s ghosts did.');
       button.onclick = () => { prefs.squadPane = !prefs.squadPane; save(); squadPanePrint = ''; showSquadPane(); };
       $('sideSort').before(button);
       pane = document.createElement('aside');
@@ -8718,7 +8847,7 @@
     pane.hidden = !open;
     if (!open) return;
     // the tabs of a mod this game hasn't (or that's switched off) are left out; one left on such a tab sees All
-    const tabOk = v => v === 'tactic' || v === 'squad' ? modOn('COMET') : v === 'orbit' ? modOn('ORBIT') : true;
+    const tabOk = v => v === 'tactic' || v === 'squad' ? (modOn('SAIN') || modOn('COMET')) : v === 'orbit' ? modOn('ORBIT') : true;
     for (const b of $('squadKinds').children) b.hidden = !tabOk(b.dataset.v);
     // (the tab picked is kept, so it's back once the mod is: before the game has said which mods it has, say)
     const kind = tabOk(prefs.eventsKind) ? prefs.eventsKind : 'all';
@@ -8744,7 +8873,7 @@
     showSquadPane();
     if (!phone.matches || prefs.areaKinds.includes('Enemy Player')) return;
     const told = squadEvents.filter(e => eventListed(e, 'squad'));
-    if (!modOn('COMET') || !told.length) return;
+    if (!(modOn('SAIN') || modOn('COMET')) || !told.length) return;
     const log = document.createElement('details');
     log.className = 'squadLog';
     log.open = squadLogOpen;
@@ -11230,7 +11359,8 @@
     if (replay) leaveReplay();
     const times = [], lines = [], full = [], events = [], loot = [];
     // (where each of the raid's containers stood, as it loaded: see addMore; an older recording has none)
-    let spots = null, hasGestures = false;
+    let spots = null, hasGestures = false, nativeTactics = false, hasSampledTreatment = false;
+    const sampledActions = new Map();
     for (let from = 0; from < text.length;) {
       let end = text.indexOf('\n', from);
       if (end < 0) end = text.length;
@@ -11243,15 +11373,18 @@
         }
         else if (Number.isFinite(t) && line.startsWith('{"t":"f')) {
           const whole = line.startsWith('{"t":"full"');
+          if (whole && !hasSampledTreatment) hasSampledTreatment = line.includes('"med":"');
+          if (whole && !nativeTactics) nativeTactics = line.includes('"sainReplay":1');
           if (whole && !hasGestures) hasGestures = line.includes('"gestures":1');
           let fine = true;
-          if (whole && line.includes('"ev":[')) {
+          if (whole && (nativeTactics || line.includes('"ev":['))) {
             try {
               const report = JSON.parse(line);
+              if (nativeTactics) rememberActions(sampledActions, report.markers, t);
               for (const e of report.ev || []) if (e && e.d && Number.isFinite(e.n)) {
                 // A gesture may have waited for the next full report. Both clocks include the loading screen here.
                 e.rt = t;
-                if ((e.k === 'bot.sight' || e.k === 'bot.share' || e.k === 'bot.voice' || e.k === 'grenade.blast' || e.k === 'comet.gesture' || e.k === 'comet.activity' || e.k === 'comet.mag' || e.k === 'orbit.main' || e.k === 'loot' || e.k === 'drop') && Number.isFinite(e.t) && Number.isFinite(report.clk))
+                if ((e.k === 'sain.decision' || e.k === 'bot.sight' || e.k === 'bot.share' || e.k === 'bot.voice' || e.k === 'grenade.blast' || (e.k === 'sain.gesture' || e.k === 'comet.gesture') || (e.k === 'sain.activity' || e.k === 'comet.activity') || (e.k === 'sain.mag' || e.k === 'comet.mag') || e.k === 'orbit.main' || e.k === 'orbit.hear' || e.k === 'loot' || e.k === 'drop') && Number.isFinite(e.t) && Number.isFinite(report.clk))
                   e.performedAt = Math.max(0, t - Math.max(0, report.clk - e.t));
                 events.push(e);
               }
@@ -11292,9 +11425,11 @@
         if (!firstHunts.has(key)) firstHunts.set(key, t);
       }
     }
+    const legacyTactics = events.some(e => typeof e.k === 'string' && e.k.startsWith('comet.'));
+    const actionEvents = nativeTactics && legacyTactics ? mergeTacticalEvents(events) : events;
     whyOf.clear();
     const r = replay = { about, lead, times, lines, full, events, total: Math.max(1, times[times.length - 1]), at: 0, playing: false, speed: REPLAY_SPEEDS.includes(prefs.hpSpeed) ? prefs.hpSpeed : 1,
-      next: 0, mainTimes, firstHunts, sightings: indexSightings(events, lead), signals: indexMapSignals(events, lead), hasGestures, gestures: indexGestures(events, lead, hasGestures), activities: indexActivities(events, lead), scan: null, names: null, loot, lootAt: '', lootBaseAt: -2, lootBase: null, picks: null, spots };
+      next: 0, sampledActions, mainTimes, firstHunts, sightings: indexSightings(events, lead), signals: indexMapSignals(events, lead), nativeTactics, legacyTactics, hasGestures, gestures: indexGestures(actionEvents, lead, hasGestures), activities: indexActivities(actionEvents, lead), hasSampledTreatment, scan: null, names: null, loot, lootAt: '', lootBaseAt: -2, lootBase: null, picks: null, spots };
     // (Raid history's places and loot spawns: it may show layers the live map keeps off)
     loadPlaces(true);
     loadSpawns();
@@ -11355,9 +11490,24 @@
     }
     return 0;
   }
+  function readReplayFrame(r, i) {
+    const frame = JSON.parse(r.lines[i]);
+    if (r.hasSampledTreatment || !frame.markers || !r.activities.bots.size) return frame;
+    // Older clients sometimes recorded treatment start/end events but no treatment on the marker.
+    for (const m of frame.markers) {
+      if (!m.pid || !m.ly || m.gh || m.was || m.med) continue;
+      const tracks = r.activities.bots.get(m.pid);
+      if (!tracks) continue;
+      for (const [action, track] of tracks) {
+        if (action !== 'UsingFirstAid' && action !== 'PerformingSurgery' && action !== 'UsingStim') continue;
+        if (activityInProgress(track, r.times[i])) { m.med = action; break; }
+      }
+    }
+    return frame;
+  }
   function feedReplay(i) {
     glideAt = replay.times[i];
-    try { take({ sid: REPLAY_SID, name: replay.about.name || '', age: 0, rp: 1, d: JSON.parse(replay.lines[i]) }, true); } catch (e) { /* a line cut short */ }
+    try { take({ sid: REPLAY_SID, name: replay.about.name || '', age: 0, rp: 1, d: readReplayFrame(replay, i) }, true); } catch (e) { /* a line cut short */ }
     glideAt = -1;
   }
   // To a moment of the raid: the last full report before it, the fast ones since, and what had happened by then.
@@ -11391,7 +11541,7 @@
     killEvents = [];
     otherEvents = [];
     squadEvents = [];
-    ghostMarks = [];
+    ghostFights = [];
     lootFloats = [];
     switchNow = new Map();
     padlockOff = new Set();
@@ -11743,7 +11893,7 @@
         if (r.full[s.i]) {
           try {
             const counts = GROUPS.map(() => 0), t = r.times[s.i];
-            const d = JSON.parse(r.lines[s.i]);
+            const d = readReplayFrame(r, s.i);
             shotsOf(d.sh, t);
             if (Array.isArray(d.brains)) s.mods = d.brains;
             if (Array.isArray(d.has) && d.has.length) s.has = d.has;
@@ -12685,9 +12835,126 @@
     return 'movement';
   }
   const spaced = s => String(s).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+  const DOOR_PLANS = new Map([
+    ['Peek', T('Door peek')], ['Trap', T('Door trap')], ['Ambush', T('Door ambush')],
+    ['JumpPeek', T('Door jump peek')], ['GroundPeek', T('Door peek on foot')],
+    ['Overwatch', T('Door overwatch')], ['RearGuard', T('Door rear guard')], ['Clear', T('Room clear')], ['Entry', T('Door entry')]
+  ]);
+  const DOOR_STEPS = new Map([
+    ['MoveToStack', T('Moving into position')], ['MoveToOverwatch', T('Moving to the lookout')],
+    ['OpenDoorFromSide', T('Opening the door')], ['PeekOut', T('Peeking out')], ['PeekBack', T('Returning from the peek')],
+    ['JumpOut', T('Jumping out')], ['JumpBack', T('Jumping back')],
+    ['FakeNadeDraw', T('Faking a grenade throw')], ['FakeNadeHolster', T('Putting the grenade away')],
+    ['FakeHealStart', T('Faking a heal')], ['FakeHealCancel', T('Putting the meds away')], ['Hold', T('Holding the doorway')],
+    ['StepPeekOut', T('Stepping out to peek')], ['StepPeekBack', T('Stepping back')],
+    ['RunByAcross', T('Running past the doorway')], ['RunByTurn', T('Turning around')],
+    ['RunByBack', T('Returning past the doorway')], ['RunBySettle', T('Settling into position')],
+    ['ClearFakeDraw', T('Faking a grenade throw')], ['ClearFakeHolster', T('Putting the grenade away')],
+    ['ClearThrow', T('Preparing a grenade throw')], ['ClearWait', T('Waiting for the grenade')], ['ClearDash', T('Entering the room')],
+    ['Approaching', T('Approaching the door')], ['Interacting', T('Interacting with the door')],
+    ['Breached', T('Door kicked open')], ['Crossing', T('Entering through the door')]
+  ]);
+  const nativeActionFilters = {
+    'Combat step': 'CombatStep',
+    'Pause to fire': 'PausedToFire',
+    'Corner peek': 'CornerPeek',
+    'Combat lean': 'MovedHeadInCombat',
+    'Corner pursuit': 'ChasedAroundCorner',
+    'Prefire': 'Prefire',
+    'Watching approach': 'WatchApproach',
+    'Opening an angle': 'SteppedToWidenAngle',
+    'Retreat': 'Zigzag',
+    'Tactical jump': 'TacticalJump',
+    'Relocation': 'ChoseOutdoorCover',
+    'Cover feint': 'CoverFeint',
+    'Movement recovery': 'MovementRecovery',
+    'Exposed cover': 'LeftExposedCover',
+    'Squadmate down': 'SquadmateDown',
+    'Surgery': 'PerformingSurgery',
+    'Opening shot': 'OpeningShot',
+    'Suppression': 'SuppressionBurst',
+    'Sidearm': 'DrewPistol',
+    'Weapon switch': 'SwitchedPrimary',
+    'Quick reload': 'QuickReload',
+    'Magazine recovery': 'MagazineRecovery',
+    'First aid': 'UsingFirstAid',
+    'Squad support': 'CoveringSquadmate',
+    'Friendly fire': 'WithheldFriendlyShot',
+    'Firing lane': 'WaitedForFriendlyFireLane',
+    'Clearing firing lane': 'SteppedClearOfFriendlyFire',
+    'Grenade throw': 'ReleasedGrenade',
+    'Grenade escape': 'ScatteredFromGrenade',
+    'Grenade reaction': 'FledGrenade',
+    'Gas exposure': 'InsideGas',
+    'Pushing': 'PushContext',
+    'Squad assault': 'AdvancingWithSquad',
+    'Squad rearguard': 'StayedBackFromAssault',
+    'Squad siege': 'WatchingBuildingExit',
+    'Squad throw': 'CoverSquadThrow',
+    'Crossfire': 'SquadCrossfire',
+    'Secondary entrance': 'SquadSecondaryEntrance',
+    'Squad maneuver': 'SquadManeuver',
+    'After combat': 'AfterCombat',
+    'Moving to cover': 'FacedThreatToCover',
+    'Moving': 'LoweredSightsMoving',
+    'Breaking contact': 'BreakContact'
+  };
+  function isMagazineRecoveryLayer(layer) {
+    return layer === 'Recover magazine' || layer === 'SAIN : Recover magazine' || layer === 'COMET : Recover magazine';
+  }
+  function magazineRecoveryCaption(dc) {
+    if (!cometActionEnabled('MagazineRecovery')) return '';
+    if (dc === 'SAIN:Action:Magazine recovery:Reached magazine' || dc === 'SAIN:Action:Magazine recovery:Picking up magazine' ||
+        dc === 'SAIN:Action:Magazine recovery:Magazine recovered') return nativeAction(dc, true);
+    return T('Searching for dropped magazine');
+  }
+  function nativeAction(dc, recovering = false) {
+    const parts = /^SAIN:Action:([A-Z][A-Za-z0-9 -]{0,41}):([A-Z][A-Za-z0-9 -]{0,41})$/.exec(dc);
+    if (!parts) return '';
+    if (parts[1] === 'Magazine recovery' && !recovering &&
+        ['Returning for magazine', 'Reached magazine', 'Picking up magazine'].includes(parts[2])) return '';
+    const filter = nativeActionFilters[parts[1]];
+    if (!filter || !cometActionEnabled(filter)) return '';
+    return T(parts[1]) + ' · ' + T(parts[2]);
+  }
+  const doorLabels = new Map();
+  function doorAction(dc) {
+    if (typeof dc !== 'string' || !dc.startsWith('SAIN:Door:')) return '';
+    const cached = doorLabels.get(dc);
+    if (cached) return cached;
+    const parts = /^SAIN:Door:([A-Z][A-Za-z0-9]{0,31}):([A-Z][A-Za-z0-9]{0,31})$/.exec(dc);
+    if (!parts || parts[1] === 'None' || parts[2] === 'None') return '';
+    const label = (DOOR_PLANS.get(parts[1]) || spaced(parts[1])) + ' · ' + (DOOR_STEPS.get(parts[2]) || spaced(parts[2]));
+    if (DOOR_PLANS.has(parts[1]) && DOOR_STEPS.has(parts[2])) doorLabels.set(dc, label);
+    return label;
+  }
+  function doorCaptionBreak(label, dc, brain) {
+    if (label.length > 30 && !brain.ghost && brain.by !== 'ORBIT' && (doorAction(dc) === label || (typeof dc === 'string' && dc.startsWith('SAIN:Action:') && nativeAction(dc, brain.magazine) === label)))
+      return label.indexOf(' · ');
+    return -1;
+  }
   // [sort, what it says]
   function behaviourOf(m) {
-    const dc = m.dc || '', layer = m.ly || '';
+    if (m.med) {
+      const brain = brainOf(m);
+      if (brain?.medical) return ['medical', brain.text];
+    }
+    let dc = typeof m.dc === 'string' ? m.dc : '';
+    const layer = m.ly || '';
+    if (!m.gh && isMagazineRecoveryLayer(layer)) {
+      const brain = brainOf(m);
+      return brain && brain.text ? ['combat', brain.text] : ['idle', ''];
+    }
+    if (dc.startsWith('SAIN:Action:')) {
+      const action = !m.gh && /^SAIN/i.test(layer) && modOn('SAIN') && nativeAction(dc);
+      if (action) return ['combat', action];
+      dc = '';
+    }
+    if (dc.startsWith('SAIN:Door:')) {
+      const door = !m.gh && /^SAIN/i.test(layer) && doorAction(dc);
+      if (door) return ['combat', door];
+      dc = '';
+    }
     if (dc.startsWith('QB:')) return ['quest', dc.slice(3)];
     if (dc.startsWith('LootingBots:')) return ['loot', spaced(dc.slice(12))];
     if (dc.startsWith('BL:')) return ['movement', spaced(dc.slice(3))];
@@ -12701,7 +12968,7 @@
     if (layer !== 'LootPatrol' && /Loot/.test(layer)) return ['loot', spaced(layer)];
     if (/Follower|Regroup/.test(layer)) return ['movement', spaced(layer)];
     if (m.os === 'QuestingBots' && m.ob) return ['quest', m.ob];
-    if (m.ob) return [goalSort(m.ob), (m.os || 'ORBIT') + ' · ' + m.ob];
+    if (m.ob) return [goalSort(m.ob), (m.os || 'ORBIT') + ' · ' + orbitActivity(m.ob)];
     if (/^Orbit/i.test(layer)) return ['orbit', 'ORBIT'];
     if (dc) return [BEH_OF[plain] || 'patrol', spaced(plain)];
     // (a recording from before decisions were kept: the layer alone)
@@ -12842,6 +13109,8 @@
   const ACTION_RADIUS = 5.4;
   const ACTION_COL = { sight: '#baf4ff', voice: '#ffda8d', share: '#e1b8ff', push: '#e0483f', back: '#3d8bff', reload: '#e0a63a', heal: '#3fbf5f', grenade: '#ff8a1c', cover: '#7d8796' };
   function actionOf(m) {
+    if (m.med && brainOf(m)?.medical) return 'heal';
+    if (typeof m.dc === 'string' && m.dc.startsWith('SAIN:Door:') && !m.gh && /^SAIN/i.test(m.ly || '') && modOn('SAIN')) return null;
     const sain = modOn('SAIN') && typeof m.dc === 'string' && m.dc.startsWith('SAIN:') ? ACTION_OF_SAIN[m.dc.slice(5)] : null;
     // (reloading, healing and a grenade say most, whatever the move is)
     if (sain === 'reload' || sain === 'heal' || sain === 'grenade') return sain;
@@ -14243,7 +14512,7 @@
         rows.push({ t: e.rt, who: name, kind: 'Other AI', act: 'ghost', text: T('Woke') + ' · ' + [d.c, d.by ? T('by {who}', { who: latin(d.by) }) : '', d.m ? d.m + ' m' : ''].filter(Boolean).join(' · '), at: null, id: e.p ? idOf(e.p) : null });
       } else if (e.k === 'orbit.fight') {
         rows.push({ t: e.rt, who: 'ORBIT', kind: 'Other AI', act: 'ghost', text: T('Ghost fight') + (d.n ? ' · ' + TP(d.n, '{n} dead', '{n} dead') : ''), at: d.a, id: null });
-      } else if (e.k === 'comet.mag') {
+      } else if ((e.k === 'sain.mag' || e.k === 'comet.mag')) {
         // a magazine dropped in a quick reload, and going back for it (COMET)
         rows.push({ t: e.rt, who: name, kind: '', act: 'mag', text: (MAG_SAID[d.st] || d.st || '') + (d.i ? ' · ' + d.i : ''), at: d.at, id: e.p ? idOf(e.p) : null });
       }
@@ -14644,7 +14913,7 @@
     for (const b of hpTabs.children) b.classList.toggle('on', b.dataset.k === prefs.hpTab);
     const folds = [...hpSide.querySelectorAll('.hpSec')];
     // (one with nothing in this raid isn't there at all)
-    const hasOf = k => k === 'cometDebug' || k === 'cometReports' ? prefs.hpDebug
+    const hasOf = k => k === 'cometDebug' || k === 'cometReports' ? prefs.hpDebug && (!r.nativeTactics || r.legacyTactics)
       : k === 'hear' || k === 'orbit' ? orbit
       : k === 'switches' ? (r.hasSwitch !== undefined ? r.hasSwitch : (r.hasSwitch = switchFlipped(r)))
       : k === 'fields' ? r.events.some(e => e.k === 'orbit.field' || e.k === 'phobos.field')
@@ -14699,7 +14968,7 @@
   // in groups. Each is the menu's own control, mirrored: changed through it, so both pages keep the same, with its
   // name and its explanation as the menu has them. Made once; brought up to date each time it's shown.
   const SIDE_SETTINGS = [
-    ['cometActions', T('COMET actions'), []],
+    ['cometActions', T('Combat tactics'), []],
     ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optSpreadNames', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
     ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optSightIcons', 'optShareIcons', 'optVoiceIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
     ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
@@ -14927,12 +15196,45 @@
 
   // where ORBIT's ghosts heard somebody from (the live map's own switch)
   function sideHear(box, r) {
-    if (box.childElementCount) return;
-    const heard = r.events.filter(e => e.k === 'orbit.hear').length;
+    if (box.dataset.raid !== r.about.id) {
+      box.replaceChildren();
+      box.dataset.raid = r.about.id;
+    }
+    if (box.childElementCount) {
+      const rows = box.querySelector('.hearEvents');
+      if (rows) markHeard(rows, r);
+      return;
+    }
+    const heard = r.signals.hearing.length;
     sideCount(box, heard);
     if (!heard) { sideNone(box, T('No ghost heard anyone in this raid.')); return; }
-    sideCheck(box, 'orbitHear', T('Show on map'), false, T('Where ORBIT\'s parked bots heard somebody, as an ear on the map.'));
-    box.appendChild(mk('p', 'winNote', TP(heard, 'A ghost heard somebody {n} time.', 'Ghosts heard somebody {n} times.')));
+    sideCheck(box, 'orbitHear', T('Show on map'), false, titleOf($('optOrbitHear').closest('label')));
+    const key = mk('div', 'hearKey');
+    key.append(mk('span', 'hearSource', '◆ ' + T('Source')), mk('span', 'hearListen', ')) ' + T('Heard')),
+      mk('span', 'hearLook', '» ' + T('Investigating')));
+    const rows = mk('div', 'whyBefore hearEvents');
+    for (const { t, event } of r.signals.hearing) {
+      const go = mk('button', '');
+      go.type = 'button';
+      const line = mk('span', '');
+      line.append(mk('b', event.d.inv ? 'hearLook' : 'hearListen', latin(event.nm || '') || T('A ghost')),
+        mk('small', '', eventSaid(event)[1]));
+      go.append(mk('i', '', clockText(t)), line);
+      go.onclick = () => {
+        seekReplay(t);
+        replayShown = '';
+        showReplay();
+      };
+      rows.appendChild(go);
+    }
+    box.append(key, rows);
+    markHeard(rows, r);
+  }
+  function markHeard(rows, r) {
+    const track = r.signals.hearing;
+    for (const b of rows.querySelectorAll('[aria-current]')) b.removeAttribute('aria-current');
+    for (let i = lastAt(track, r.at); i >= 0 && r.at - track[i].t < HEAR_MS; i--)
+      rows.children[i].setAttribute('aria-current', 'time');
   }
 
   // the bots QuestingBots had on a quest at the moment shown: who, and the quest
@@ -14985,7 +15287,7 @@
       name.className = 'sentCell';
       name.append(dot, m.t || ONE[m.c] || m.c);
       name.appendChild(mk('small', '', (ONE[m.c] || m.c) + ' · ' + (m.os || 'ORBIT')));
-      name.appendChild(mk('span', 'sentGoal', m.ob + (m.gh ? ' · ' + T('Ghost') : '')));
+      name.appendChild(mk('span', 'sentGoal', orbitActivity(m.ob) + (m.gh ? ' · ' + T('Ghost') : '')));
       row.title = T('Follow on the map');
       row.onclick = () => watch(m);
     }
@@ -15049,11 +15351,38 @@
   // it's followed. COMET's own words for its reasons are shown as it says them, in English.
   const whyOf = new Map();
   let whyPrint = '';
+  function rememberActions(index, markers, t) {
+    for (const m of markers || []) {
+      if (!m.pid || m.was || !m.ly) continue;
+      const dc = typeof m.dc === 'string' && m.dc.startsWith('SAIN:') ? m.dc : '';
+      const track = index.get(m.pid) || [];
+      const prev = track[track.length - 1]?.d;
+      if (prev && prev.ly === m.ly && prev.dc === dc && prev.ob === m.ob && prev.med === m.med && prev.gh === m.gh) continue;
+      track.push({ t, d: { ly: m.ly, dc, ob: m.ob, med: m.med, gh: m.gh } });
+      if (!prev) index.set(m.pid, track);
+    }
+  }
+  function nativeEvidence(r, pid) {
+    const seen = new Set(), lead = r.lead || 0;
+    const ev = (r.sampledActions?.get(pid) || []).map(x => ({ t: Math.max(0, x.t - lead), d: x.d }));
+    for (const e of r.events || []) {
+      if (e.p !== pid || e.k !== 'sain.decision' || !e.d?.action || seen.has(e.n)) continue;
+      seen.add(e.n);
+      ev.push({ t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), d: e.d, choice: true });
+    }
+    ev.sort((a, b) => a.t - b.t);
+    return { state: 'native', ev };
+  }
   function whyLoad(r, pid) {
+    if (r.nativeTactics && !r.legacyTactics) {
+      const key = 'native|' + pid;
+      if (!whyOf.has(key)) whyOf.set(key, nativeEvidence(r, pid));
+      return whyOf.get(key);
+    }
     const raid = r.about.id, key = raid + '|' + pid;
     // (a load that failed is tried again, 10 s on)
     const had = whyOf.get(key);
-    if (had && !(had.state === 'error' && performance.now() > had.retryAt)) return had;
+    if (had && (!had.retryAt || performance.now() <= had.retryAt)) return had;
     const got = { state: 'loading', ev: [] };
     whyOf.set(key, got);
     fetch('api/history/comet?id=' + encodeURIComponent(raid) + '&p=' + encodeURIComponent(pid)).then(a => {
@@ -15065,7 +15394,14 @@
         .map(e => ({ t: Math.max(0, e.t - r.lead), d: e.d })).sort((x, y) => x.t - y.t) : [];
       got.choices = got.ev.filter(e => e.d.stage === 'selected' && /^A\d\d$/.test(e.d.feature) && e.d.decision);
       got.state = j && j.none ? 'none' : got.ev.length ? 'ok' : 'empty';
-    }).catch(() => { got.state = 'error'; got.retryAt = performance.now() + 10000; }).then(() => { if (replay === r) { whyPrint = ''; dirty = true; hpSideShow(); if (prefs.hpActions) showActionOverlay(r); } });
+    }).catch(() => { got.state = 'error'; got.retryAt = performance.now() + 10000; }).then(() => {
+      // A mixed raid can have COMET history for only some of its bots.
+      if (r.nativeTactics && got.state !== 'ok') {
+        const native = nativeEvidence(r, pid);
+        if (native.ev.length) Object.assign(got, native);
+      }
+      if (replay === r) { whyPrint = ''; dirty = true; hpSideShow(); if (prefs.hpActions) showActionOverlay(r); }
+    });
     return got;
   }
   // COMET's word for a reason ("zzap-ranked-selection", "native-push:incompletePath") as plain words
@@ -15121,15 +15457,24 @@
     if (reason === 'visible-contact-handoff') return T('Switched to a visible target');
     return codeSaid(reason);
   }
-  const SAMPLED_SAIN_ACTIONS = { 'SAIN:Reload': T('Reloading'), 'SAIN:RushEnemy': T('Pushing') };
+  const SAMPLED_SAIN_ACTIONS = { 'SAIN:FirstAid': T('Preparing first aid'), 'SAIN:Reload': T('Reloading'), 'SAIN:SeekCover': T('Taking cover'), 'SAIN:RushEnemy': T('Pushing') };
   function currentAction(m, brain, compact = false) {
     if (!brain) return '';
+    if (brain.medical) return brain.text;
     if (brain.by === 'ORBIT') {
       if (m.ob === 'Synthetic (Moving)') return T('Moving');
       if (m.ob === 'AmbushHotspot (Moving)') return T('Ambush') + ' · ' + T('Moving to it');
-      return brain.ghost ? (m.ob || T('Ghost')) : brain.text;
+      return brain.ghost ? (orbitActivity(m.ob) || T('Ghost')) : brain.text;
     }
-    const dc = m.dc || '';
+    if (brain.magazine) return brain.text;
+    const dc = typeof m.dc === 'string' ? m.dc : '';
+    if (dc.startsWith('SAIN:Action:')) {
+      return (!brain.ghost && /^SAIN/i.test(m.ly || '') && modOn('SAIN') && nativeAction(dc)) || brain.text;
+    }
+    if (dc.startsWith('SAIN:Door:')) {
+      const door = !brain.ghost && /^SAIN/i.test(m.ly || '') && modOn('SAIN') && doorAction(dc);
+      return door || brain.text;
+    }
     if (!brain.ghost && /^(SAIN|COMET)/i.test(m.ly || '') && modOn('SAIN') && /^SAIN:(?!None$|Peace$).+/.test(dc))
       return dc === 'SAIN:SeekCover' ? T((m.still || 0) >= 3 ? 'Holding cover' : 'Taking cover') : SAMPLED_SAIN_ACTIONS[dc] || cometMove(dc.slice(5));
     if (brain.fight && brain.by === 'SAIN') return 'SAIN · ' + T('Combat');
@@ -15168,8 +15513,10 @@
     return active ? orbitGoalName(active) : '';
   }
   function mapContext(m, brain) {
-    const activity = replay && m.pid && modOn('COMET') && activityAt(replay, m.pid);
+    const activity = m.pid && (modOn('SAIN') || modOn('COMET')) && (replay ? activityAt(replay, m.pid) :
+      Array.from(liveActivities.get(m.pid) || []).filter(cometActionEnabled).map(a => ACTIVITY_LABELS.get(a)).join(' · '));
     const context = movementContext(m, brain);
+    if (brain?.medical && activity === brain.text) return context;
     return activity ? (context ? activity + ' · ' + context : activity) : context;
   }
   function extractReason(reason) {
@@ -15178,9 +15525,10 @@
   function movementContext(m, brain) {
     if (!brain) return '';
     const q = m.sq;
-    if (q && q.f === 'S06' && q.a && modOn('COMET') && !brain.ghost && !squadOver(q) &&
+    if (q && q.f === 'S06' && q.a && cometActionEnabled('PushContext') && (modOn('SAIN') || modOn('COMET')) && !brain.ghost && !squadOver(q) &&
         q.u !== 'interrupted' && q.u !== 'declined' && (brain.by === 'SAIN' || brain.by === 'COMET')) {
-      if (q.why === 'hurt') return T('Target looks badly hurt');
+      if (q.why === 'opportunity') return T('Heard an opening');
+      if (q.why === 'hurt') return T('Target looks injured');
       if (q.why === 'extract') return T('Target is extracting');
       if (q.why === 'reload') return T('Target is reloading');
       if (q.why === 'heal') return T('Target is healing');
@@ -15217,7 +15565,7 @@
     ['MovedHeadInCombat', T('Moved head in combat')],
     ['PausedToFire', T('Stopped to take a shot')],
     ['StartedQuietApproach', T('Started a quiet approach')],
-    ['FacedThreatToCover', T('Facing the threat on the way to cover')],
+    ['FacedThreatToCover', T('Faced the threat while moving to cover')],
     ['LoweredSightsMoving', T('Lowered sights while moving')],
     ['ChoseOutdoorCover', T('Chose new outdoor cover')],
     ['FinishedCoverHold', T('Finished holding new cover')],
@@ -15226,7 +15574,15 @@
     ['WaitedForFriendlyFireLane', T("Waited for an ally's line of fire to clear")],
     ['SteppedClearOfFriendlyFire', T("Moved out of an ally's line of fire")],
     ['WithheldFriendlyShot', T('Held fire to protect a teammate')],
+    ['ReleasedGrenade', T('Grenade throw')],
+    ['PushContext', T('Why a bot is pushing')],
+    ['AdvancingWithSquad', T('Advancing with the squad')],
     ['StayedBackFromAssault', T('Stayed back from the squad assault')],
+    ['WatchingBuildingExit', T('Watching exit')],
+    ['CoverSquadThrow', T('Squad throw')],
+    ['SquadCrossfire', T('Crossfire')],
+    ['SquadSecondaryEntrance', T('Secondary entrance')],
+    ['SquadManeuver', T('Squad maneuver')],
     ['EngagedFromFlank', T('Engaged from the flank')],
     ['FiredFromCrossfireAngle', T('Fired from the crossfire angle')],
     ['CornerPeek', T('Corner peek')], ['Prefire', T('Prefire')], ['Zigzag', T('Zigzag')],
@@ -15241,6 +15597,7 @@
     ['StoppedHeavyBleed', T('Stopped heavy bleeding')], ['StoppedLightBleed', T('Stopped light bleeding')], ['TreatedFracture', T('Treated fracture')],
     ['SprintedPastDoor', T('Sprinted past doorway')], ['ThrewIntoRoom', T('Threw grenade into room')],
     ['ScatteredFromGrenade', T('Split from squad · grenade')], ['FledGrenade', T('Fled grenade')], ['DroppedProneGrenade', T('Went prone · grenade')],
+    ['SwitchedDevicesOn', T('Switched tactical devices on')],
     ['SwitchedDevicesOff', T('Switched tactical devices off')]
   ]);
   const AVOIDANCE_REASONS = new Map([
@@ -15254,10 +15611,11 @@
   ]);
   const GESTURE_MS = 3000, reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function indexMapSignals(events, lead) {
-    const shares = [], voices = new Map(), blasts = [], seen = new Set();
+    const shares = [], voices = new Map(), blasts = [], hearing = [], seen = new Set();
     for (const e of events) {
-      if ((e.k !== 'bot.share' && e.k !== 'bot.voice' && e.k !== 'grenade.blast') || seen.has(e.n)) continue;
+      if ((e.k !== 'bot.share' && e.k !== 'bot.voice' && e.k !== 'grenade.blast' && e.k !== 'orbit.hear') || seen.has(e.n)) continue;
       const t = e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead);
+      if (e.k === 'orbit.hear' && hearingPoint(e.d.l) && hearingPoint(e.d.s)) hearing.push({ t, event: e });
       if (e.k === 'bot.share' && e.p && e.d.to && e.p !== e.d.to) shares.push({ t, from: e.p, to: e.d.to });
       if (e.k === 'bot.voice' && e.p && e.d.phrase) {
         if (!voices.has(e.p)) voices.set(e.p, []);
@@ -15268,8 +15626,9 @@
     }
     shares.sort((a, b) => a.t - b.t);
     blasts.sort((a, b) => a.t - b.t);
+    hearing.sort((a, b) => a.t - b.t);
     for (const calls of voices.values()) calls.sort((a, b) => a.t - b.t);
-    return { shares, voices, blasts };
+    return { shares, voices, blasts, hearing };
   }
 
   function blastEvent(e, t) {
@@ -15315,12 +15674,38 @@
   const MAGAZINE_LABELS = new Map([
     ['DroppedMagazine', T('Dropped magazine')], ['RecoveredMagazine', T('Recovered magazine')]
   ]);
+  // A transitional replay may contain the same action from both producers.
+  // Match one historical copy to one native copy, keeping repeats from a single producer.
+  function mergeTacticalEvents(events) {
+    const native = new Map(), seen = new Set();
+    function key(e) {
+      return JSON.stringify([e.p, e.k.slice(e.k.indexOf('.') + 1), e.d.action, e.d.active,
+        e.d.st, e.d.reason, e.d.id, e.performedAt ?? e.rt]);
+    }
+    for (const e of events) {
+      if (!e.d || !['sain.gesture', 'sain.mag', 'sain.activity'].includes(e.k) || seen.has(e.n)) continue;
+      seen.add(e.n);
+      const k = key(e);
+      native.set(k, (native.get(k) || 0) + 1);
+    }
+    const historical = new Set();
+    return events.filter(e => {
+      if (!e.d || !['comet.gesture', 'comet.mag', 'comet.activity'].includes(e.k)) return true;
+      if (historical.has(e.n)) return false;
+      historical.add(e.n);
+      const k = key(e), left = native.get(k) || 0;
+      if (!left) return true;
+      native.set(k, left - 1);
+      return false;
+    });
+  }
+
   function indexGestures(events, lead, hasGestures) {
     const tracks = new Map(), seen = new Set(), mags = new Set();
     for (const e of events) {
       if (!e.p || !e.d || seen.has(e.n)) continue;
       let action = e.d.action, name;
-      if (e.k === 'comet.gesture') {
+      if ((e.k === 'sain.gesture' || e.k === 'comet.gesture')) {
         name = GESTURE_LABELS.get(e.d.action);
         if (e.d.action === 'LetEnemyPass' || e.d.action === 'BreakContact') {
           if (action === 'BreakContact' && e.d.reason === 'withdrawal-resumed') continue;
@@ -15328,23 +15713,23 @@
           if (reason) name += ' · ' + reason;
         }
       }
-      else if (e.k === 'comet.activity' && e.d.active === true) name = DOOR_ACTIVITY_LABELS.get(e.d.action);
-      else if (hasGestures && e.k === 'comet.mag') {
-        action = e.d.st === 'queued' ? 'DroppedMagazine' : e.d.st === 'completed' ? 'RecoveredMagazine' : null;
+      else if ((e.k === 'sain.activity' || e.k === 'comet.activity') && e.d.active === true) name = DOOR_ACTIVITY_LABELS.get(e.d.action);
+      else if (hasGestures && (e.k === 'sain.mag' || e.k === 'comet.mag')) {
+        const { id, st } = e.d;
+        // Even a silent update changes item state. The bot picking it up can differ from the one dropping it.
+        seen.add(e.n);
+        if (id && st === 'queued') {
+          if (mags.has(id)) continue;
+          mags.add(id);
+        } else if (id && (st === 'completed' || st === 'unavailable')) mags.delete(id);
+        action = st === 'queued' ? 'DroppedMagazine' : st === 'completed' ? 'RecoveredMagazine' : null;
         name = MAGAZINE_LABELS.get(action);
-        if (name && e.d.id) {
-          const key = e.p + '/' + e.d.id;
-          if (e.d.st === 'queued') {
-            if (mags.has(key)) continue;
-            mags.add(key);
-          } else mags.delete(key);
-        }
       }
       if (!name) continue;
       seen.add(e.n);
       if (!tracks.has(e.p)) tracks.set(e.p, []);
       tracks.get(e.p).push({ t: e.performedAt == null ? e.rt : Math.max(0, e.performedAt - lead), action, name,
-        jump: e.k === 'comet.gesture' && (e.d.action === 'TacticalJump' || e.d.action === 'DoorwayJump') });
+        jump: (e.k === 'sain.gesture' || e.k === 'comet.gesture') && (e.d.action === 'TacticalJump' || e.d.action === 'DoorwayJump') });
     }
     for (const track of tracks.values()) track.sort((a, b) => a.t - b.t);
     return tracks;
@@ -15362,7 +15747,9 @@
     ['TreatingLightBleed', T('Treating light bleeding')], ['FlashAffected', T('Blinded by flash')], ['InsideGas', T('Inside CS gas')]
   ]);
   function cometActionEnabled(action) {
-    return prefs.hpCometActions?.[action] ?? (action !== 'LoweredSightsMoving' && action !== 'MovedHeadInCombat');
+    return prefs.hpCometActions?.[action] ??
+      (action !== 'LoweredSightsMoving' && action !== 'MovedHeadInCombat' &&
+       action !== 'SwitchedDevicesOn' && action !== 'SwitchedDevicesOff');
   }
 
   let visibleGestureTracks = new WeakMap();
@@ -15392,8 +15779,9 @@
     filter.placeholder = T('Filter by name…');
     filter.setAttribute('aria-label', filter.placeholder);
     group.appendChild(clearable(filter));
-    const actions = [...GESTURE_LABELS, ...ACTIVITY_LABELS, ...MAGAZINE_LABELS]
-      .sort((a, b) => a[1].localeCompare(b[1]));
+    const options = new Map([...GESTURE_LABELS, ...ACTIVITY_LABELS, ...MAGAZINE_LABELS]);
+    for (const [label, key] of Object.entries(nativeActionFilters)) if (!options.has(key)) options.set(key, T(label));
+    const actions = [...options].sort((a, b) => a[1].localeCompare(b[1]));
     for (const [action, label] of actions) {
       const row = mk('label', 'row'), tick = mk('input');
       tick.type = 'checkbox';
@@ -15412,7 +15800,7 @@
   function indexActivities(events, lead) {
     const bots = new Map(), times = [], seen = new Set();
     for (const e of events) {
-      if (e.k !== 'comet.activity' || !e.p || !ACTIVITY_LABELS.has(e.d.action) || typeof e.d.active !== 'boolean' || seen.has(e.n)) continue;
+      if ((e.k !== 'sain.activity' && e.k !== 'comet.activity') || !e.p || !ACTIVITY_LABELS.has(e.d.action) || typeof e.d.active !== 'boolean' || seen.has(e.n)) continue;
       seen.add(e.n);
       if (!bots.has(e.p)) bots.set(e.p, new Map());
       const tracks = bots.get(e.p), action = e.d.action;
@@ -15425,15 +15813,18 @@
     for (const tracks of bots.values()) for (const track of tracks.values()) track.sort(order);
     return { bots, times: times.sort(order) };
   }
+  function activityInProgress(track, at) {
+    const i = lastAt(track, at);
+    // Both edges are needed to know how long the recorded action lasted.
+    return i >= 0 && track[i].on && track[i + 1]?.on === false;
+  }
   function activityAt(r, pid) {
     const tracks = r.activities.bots.get(pid);
     if (!tracks) return '';
     let label = '';
     for (const [action, track] of tracks) {
       if (!cometActionEnabled(action)) continue;
-      const i = lastAt(track, r.at);
-      // Require both recorded edges. An incomplete archive cannot establish how long this lasted.
-      if (i >= 0 && track[i].on && track[i + 1]?.on === false) {
+      if (activityInProgress(track, r.at)) {
         const next = ACTIVITY_LABELS.get(action);
         label = label ? label + ' · ' + next : next;
       }
@@ -15462,6 +15853,7 @@
       let repeated = false;
       for (let k = i + 1; k <= last; k++) if (track[k].name === track[i].name) { repeated = true; break; }
       if (repeated) continue;
+      if (track[i].action === 'FacedThreatToCover' && r.at - track[i].t >= 450) continue;
       const age = (r.at - track[i].t) / GESTURE_MS;
       const rise = reducedMotion.matches ? 0 : 15 * age;
       write(track[i].name, 12 * scale, x, y - (rise + row * 16) * scale, '#ffd17c', Math.min(1, (1 - age) * 3));
@@ -15545,7 +15937,7 @@
     observer.observe(actionDock); observer.observe(actionBox);
   }
   const overlayBot = m => m && m.pid && isMapBot(m, KINDS[m.c] || OTHER) && !isHidden(m.c) && !inArea(m);
-  const activeRole = m => !m.gh && modOn('COMET') && m.sq && m.sq.a && !squadOver(m.sq) &&
+  const activeRole = m => !m.gh && (modOn('SAIN') || modOn('COMET')) && m.sq && m.sq.a && !squadOver(m.sq) &&
     m.sq.u !== 'interrupted' && m.sq.u !== 'declined' ? m.sq : null;
 
   function showActionOverlay(r) {
@@ -15560,9 +15952,10 @@
       actionFrame = null;
       return;
     }
-    const track = (modOn('COMET') && gestureTrack(r, m.pid, true)) || [];
+    const track = ((modOn('SAIN') || modOn('COMET')) && gestureTrack(r, m.pid, true)) || [];
     const last = lastAt(track, r.at), recent = [];
     for (let i = last; i >= 0 && r.at - track[i].t < GESTURE_MS; i--) {
+      if (track[i].action === 'FacedThreatToCover' && r.at - track[i].t >= 450) continue;
       if (!recent.some(a => a.name === track[i].name)) recent.push(track[i]);
     }
     const printTime = Math.floor(r.at / 1000) + '/' + lastAt(r.activities.times, r.at) + '/' + recent.map(a => a.t).join(',');
@@ -15630,7 +16023,8 @@
       bot && bot.cm, bot && bot.ob, bot && bot.xr, bot && bot.gh, Math.floor(at / 1000)].join('|');
     if (print === whyPrint && box.childElementCount) return;
     whyPrint = print;
-    const detailsOpen = box.dataset.pid === (bot && bot.pid) && !!box.querySelector('.whyDetails[open]');
+    const detailsOpen = box.dataset.raid === r.about.id && box.dataset.pid === (bot && bot.pid) && !!box.querySelector('.whyDetails[open]');
+    box.dataset.raid = r.about.id;
     box.dataset.pid = bot ? bot.pid : '';
     box.textContent = '';
     if (!bot) { sideNone(box, T('Follow a bot (press it on the map or in the list) to see why it does what it does.')); return; }
@@ -15657,10 +16051,45 @@
       line(T('In control'), (WHY_OWNERS[c.owner] || codeSaid(c.owner)) + (c.layer ? ' · ' + spaced(c.layer) : ''));
     }
     // ORBIT
-    if (bot.ob && brain && brain.by !== 'ORBIT') line('ORBIT', bot.ob);
+    if (bot.ob && brain && brain.by !== 'ORBIT') line('ORBIT', orbitActivity(bot.ob));
     if (bot.xr && bot.xr !== context) line(T('Leaving'), bot.xr, 'hot');
     if (!got || got.state === 'loading') { box.appendChild(mk('p', 'hpNone', T('Loading…'))); return; }
-    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.') : got.state === 'none' ? T('COMET\'s decisions weren\'t recorded in this raid. To record them, set "comet": true under "history" in the server\'s config.jsonc.') : T('No decision details recorded.')); return; }
+    if (got.state === 'native') {
+      let count = 0, previous = action;
+      const history = mk('details', 'whyDetails');
+      history.appendChild(mk('summary', '', T('Recent decisions and actions')));
+      history.open = detailsOpen;
+      const rows = mk('div', 'whyBefore');
+      for (let i = last; i >= 0 && count < 7; i--) {
+        const { t, d, choice } = got.ev[i];
+        let text;
+        if (choice) {
+          if (!modOn('SAIN')) continue;
+          const state = d.result === 'accepted' ? T('Selected') : T('Rejected');
+          const contact = d.contact === 'visible' ? T('Enemy visible') : T('Enemy out of sight');
+          text = state + ' · ' + cometMove(d.action) + ' · ' + contact;
+          if (d.result && d.result !== 'accepted') text += ' · ' + codeSaid(d.result);
+          if (d.score != null) text += ' · ' + T('Score') + ' ' + d.score;
+        } else {
+          const owner = brainOf(d);
+          text = currentAction(d, owner);
+          if (!text || text === previous) continue;
+          previous = text;
+        }
+        count++;
+        const go = mk('button', '');
+        go.append(mk('i', '', clockText(t)), mk('span', '', text));
+        go.type = 'button';
+        go.onclick = () => { seekReplay(t); replayShown = ''; showReplay(); whyPrint = ''; };
+        rows.appendChild(go);
+      }
+      if (count) {
+        history.appendChild(rows);
+        box.appendChild(history);
+      }
+      return;
+    }
+    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.') : T('No decision details recorded.')); return; }
     const { event: move, choice } = recentMove(got.ev, last, at);
     const d = move && move.d, selected = choice && choice.d;
     const decision = d && (d.decision || (selected && selected.decision));
@@ -15938,7 +16367,7 @@
           }
         }
         if (reports && !rows.length || !reports && (!rows.length || rows.every(e => e.d.schema == null)))
-          results.appendChild(mk('p', 'winNote', T('For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.')));
+          results.appendChild(mk('p', 'winNote', T('This archive contains a summary of the original recording.')));
       } catch (err) {
         if (controller.signal.aborted || box.cometInspector !== state) return;
         results.replaceChildren(cometButton(T('Retry'), load));

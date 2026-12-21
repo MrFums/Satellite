@@ -331,6 +331,8 @@ namespace Satellite.Client
             {
                 var who = __instance.ProfileId;
                 var now = Time.realtimeSinceStartup;
+                if (added && SainReplay.TrackingMagazines)
+                    SainReplay.InventoryAdded(who,__instance.Profile?.Nickname,item.Id.ToString(),now);
                 // not what it came into the raid with
                 if (!World.Born.TryGetValue(who, out var born) || now - born < 10f)
                 {

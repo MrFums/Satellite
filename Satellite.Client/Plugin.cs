@@ -140,9 +140,9 @@ namespace Satellite.Client
 
             try
             {
+                Events.Tick(World.InRaid());
                 _pushLink.Tick(Time.unscaledDeltaTime);
                 _thingsLink.Tick(Time.unscaledDeltaTime);
-                CometLog.Tick(Time.unscaledDeltaTime);
                 Things.Tick(this, _watchers > 0 && !_failed);
 
                 _wait -= Time.unscaledDeltaTime;
@@ -273,7 +273,6 @@ namespace Satellite.Client
             var to = _report;
             to.Length = 0;
             var raid = World.InRaid();
-            Events.Tick(raid);
             World.Watched = watched && raid;
             var location = raid ? World.Location() : null;
             // out of a raid, once: everything that's looked up by name in the other mods, so no raid pays for it
@@ -386,7 +385,7 @@ namespace Satellite.Client
                 }
 
                 to.Append(']');
-                if (Brains.GestureEvents) to.Append(",\"gestures\":1");
+                if (SainReplay.Connected) to.Append(",\"gestures\":1,\"sainReplay\":1");
             }
 
             if (raid)
@@ -395,7 +394,7 @@ namespace Satellite.Client
                 World.Me(to);
                 to.Append(",\"markers\":");
                 World.FullMarkers(to);
-                // what happened since the last full report (after the markers: making those reads what COMET said)
+                // what happened since the last full report (including events observed while sampling markers)
                 Events.Take(to);
                 Shots.Take(to);
                 Planes.Take(to);
@@ -450,8 +449,6 @@ namespace Satellite.Client
                     var read = JObject.Parse(answer);
                     _watchers = read.Value<int?>("w") ?? 0;
                     _slow = (read.Value<int?>("slow") ?? 0) > 0;
-                    // COMET's decisions, for the raid's recording (see CometLog)
-                    CometLog.Mode = read.Value<int?>("cm") ?? 0;
                     // the kinds of marker the server's config keeps off the page
                     if (read["off"] is JArray off)
                     {

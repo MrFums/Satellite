@@ -21,7 +21,7 @@ A live map of your raid in the browser, for SPT 4.1. Use it on a second monitor,
 - Shows the floor you're on when you walk into a building
 - Shows minefields, claymores and sniper zones
 - Lists everyone in the raid, with a kill feed and raid events
-- Shows what each bot is doing if you run SAIN, ORBIT or COMET
+- Shows what each bot is doing if you run SAIN or ORBIT
 - Points to players and bosses off the edge of the screen
 - Lets you search for loot, keys and quests
 - Works on your phone (scan the code in Settings > About), in 10 languages
@@ -103,15 +103,17 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
   does); `"server": { "quietLogs": false }` in it brings them back.
 - F12 > Fums-Satellite: the key that opens the map, and how often it updates.
 
-With COMET's Essential replay data enabled on the AI host, the normal replay shows bots preparing, faking and crossing doorways, covering the entry team, holding fire for teammates, moving to cover and ending a search. Select a bot or watch its marker at the time of the action. A door role appears when it starts, and stays visible for the interval when the recording also contains its end.
+## Bot actions
 
-In the replay map's **Settings > COMET actions**, choose which actions appear above bot markers and in the followed bot's overlay. All actions are enabled by default except **Lowered sights while moving** and **Moved head in combat**. Changes apply immediately and are saved in your browser.
+With a SAIN build that publishes tactical events on the AI host, Satellite shows short actions on the live map and saves them in the raid recording. A bot can kick a door, peek or recover its magazine between two marker updates. The replay shows the action at the time it happened. Activities such as guarding a doorway or treating a fracture stay visible between their recorded start and end.
 
-## COMET replay diagnostics
+In the replay map's **Settings > Combat tactics**, choose which actions appear above bot markers and in the followed bot's overlay. **Lowered sights while moving**, **Moved head in combat**, **Switched tactical devices on**, and **Switched tactical devices off** are hidden by default. Changes apply immediately and are saved in your browser.
 
-In a recorded raid, choose **Debug > Bots** to open the **COMET event inspector** or **COMET raid reports**. The inspector starts with the followed bot if one is selected. Search by bot, feature, stage or reason, or choose **From playhead** to read from the current moment. Each event links back to the map.
+Turn on **Ghost hearing** to see how ORBIT bots react to a sound. A gold diamond marks its source. Blue arcs show who heard it and green arrows show who decided to investigate.
 
-For a full capture, enable **Extended replay data** in COMET and set `history.cometDebug` to `true` in Satellite before the raid. Restart the SPT server after changing its config. Existing recordings can show the data they already contain. Essential works with the normal replay settings.
+## Older COMET recordings
+
+Satellite no longer records events from standalone COMET. For raids with a saved COMET archive, choose **Debug > Bots** to open the **COMET event inspector** or **COMET raid reports**. The inspector starts with the followed bot if one is selected. Search by bot, feature, stage or reason, or choose **From playhead** to read from the current moment. Each event links back to the map.
 
 ## Build
 

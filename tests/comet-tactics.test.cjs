@@ -24,6 +24,51 @@ const view = replayView({ prefs: {} });
 const gesture = (n, rt, action) => ({ n, rt, p: 'bot-a', k: 'comet.gesture', d: { action } });
 const role = (n, rt, action, active, p = 'bot-a') => ({ n, rt, p, k: 'comet.activity', d: { action, active } });
 
+test('SAIN squad states and legacy COMET phases describe the same squad actions', () => {
+  const say = vm.runInNewContext(block('  const SQUAD_TACTICS =', '  function squadFoe(') + '\nsquadSaid', { T: key => key });
+  const entrance = { f: 'S02', r: 'flank', a: 1 };
+  assert.equal(say({ ...entrance, s: 'moving' }), 'Second way in · Moving to it');
+  assert.equal(say({ ...entrance, s: 'holding' }), 'Second way in · Watching it');
+  assert.equal(say({ ...entrance, s: 'entering' }), 'Second way in · Going in');
+  assert.equal(say({ ...entrance, s: 'holding', u: 'opening' }), 'Second way in · Opening it');
+  const down = { f: 'S05', a: 1 };
+  assert.equal(say({ ...down, s: 'engaged', r: 'trade' }), "Answering a teammate's death · Attacker identified");
+  assert.match(say({ ...down, s: 'holding', r: 'hold' }), /Watching where they fell$/);
+  assert.match(say({ ...down, s: 'engaged', r: 'push' }), /Pushing the killer$/);
+});
+
+test('a later drop counts after another bot recovers the magazine or it becomes unavailable', () => {
+  for (const k of ['sain.mag', 'comet.mag']) {
+    const mag = (n, st, p = 'a') => ({ k, n, p, rt: n * 100, d: { id: 'm', st } });
+    const tracks = view.indexGestures([
+      mag(1, 'queued'), mag(2, 'failed'), mag(3, 'queued'), mag(4, 'completed', 'b'),
+      mag(5, 'queued'), mag(6, 'unavailable'), mag(7, 'queued'),
+      mag(6, 'unavailable'), mag(8, 'queued')
+    ], 0, true);
+    assert.deepEqual(Array.from(tracks.get('a'), e => [e.t, e.action]), [
+      [100, 'DroppedMagazine'], [500, 'DroppedMagazine'], [700, 'DroppedMagazine']
+    ]);
+    assert.deepEqual(Array.from(tracks.get('b'), e => [e.t, e.action]), [[400, 'RecoveredMagazine']]);
+  }
+});
+
+test('device on and off gestures are independently opt-in on the map and replay', () => {
+  const prefs = {};
+  const ui = replayView({ prefs });
+  const events = ['SwitchedDevicesOn', 'SwitchedDevicesOff'].map((action, i) =>
+    ({ ...gesture(i + 1, 200 + i, action), k: 'sain.gesture' }));
+  const track = ui.indexGestures(events, 0, true).get('bot-a');
+  const shown = () => Array.from(ui.visibleGestures(track), item => item.name);
+  assert.deepEqual(shown(), []);
+  ui.setCometActionEnabled('SwitchedDevicesOn', true);
+  assert.deepEqual(shown(), ['Switched tactical devices on']);
+  ui.setCometActionEnabled('SwitchedDevicesOff', true);
+  assert.deepEqual(shown(), ['Switched tactical devices on', 'Switched tactical devices off']);
+  ui.setCometActionEnabled('SwitchedDevicesOn', false);
+  assert.deepEqual(shown(), ['Switched tactical devices off']);
+  assert.deepEqual(Array.from(replayView({ prefs }).visibleGestures(track), item => item.name), shown());
+});
+
 test('accepted avoidance pulses show the motive on the right marker and replay clock', () => {
   const avoid = (n, p, action, reason) => ({ ...gesture(n, 9000, action), p, performedAt: 1500 + n, d: { action, reason } });
   const wait = avoid(1, 'rat', 'LetEnemyPass', 'valuable-cargo');
@@ -145,4 +190,11 @@ test('archived evidence and modern reports use the same per-action setting', () 
   assert.equal(viewer.gestureTrack(replay, 'bot-a', false).length, 0);
   viewer.setCometActionEnabled('DoorwayJump', true);
   assert.equal(viewer.gestureTrack(replay, 'bot-a', false)[0].name, 'Doorway jump');
+});
+
+test('squad events from SAIN and historical recordings both appear in the replay log', () => {
+  const declaration = block('  const EVENT_KEPT =', '  // (least:');
+  const kept = vm.runInNewContext(declaration + '\nEVENT_KEPT');
+  assert.ok(kept.has('sain.squad'));
+  assert.ok(kept.has('comet.squad'));
 });

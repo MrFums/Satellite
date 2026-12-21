@@ -7,7 +7,7 @@ namespace Satellite.Client
 {
     // Things that happen in a raid, each said once, beside the report of where everybody is (which only says how the
     // raid is now). Every one has the raid it belongs to, its number in that raid, when on the raid's clock it
-    // happened, its kind and whose it is: {"n":12,"t":83400,"k":"comet.squad","p":"<profile id>","nm":"<name>","d":{...}}.
+    // happened, its kind and whose it is: {"n":12,"t":83400,"k":"sain.gesture","p":"<profile id>","nm":"<name>","d":{...}}.
     // They ride the next full report (",\"rid\":\"...\",\"clk\":83950,\"ev\":[...]") and the server keeps the raid's
     // latest for a page opened later. Nothing is kept here while nobody is looking.
     internal static class Events
@@ -37,7 +37,7 @@ namespace Satellite.Client
                 return;
             }
 
-            if (!raid && !World.BrainsOff) Brains.Sort();
+            if (!raid) SainReplay.Stop();
             _in = raid;
             // out of the raid: what happened in its last moments (how it ended) still goes out, with the next report.
             // The raid left is kept even with nothing waiting: the game may say how it ended a moment after
@@ -51,17 +51,13 @@ namespace Satellite.Client
             }
 
             Waiting.Clear();
-            _number = 0;
+            if (raid) _number = 0;
             _raid = raid ? Guid.NewGuid().ToString("N") : "";
             _began = Time.realtimeSinceStartup;
-            Brains.Forget();
+            SainSquads.Clear();
             ContactSharing.Forget();
             Recorded.ForgetSights();
-            if (raid) CometLog.RaidStarted(_raid, _began);
-            else
-            {
-                CometLog.RaidLeft();
-            }
+            if (raid) SainReplay.Start();
         }
 
         // the raid things said now belong to, and when its clock began: the one going on, else the one just left

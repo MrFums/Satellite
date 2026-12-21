@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Satellite.Server;
 
 // A Fika raid is shown from its host's game: the headless, or the player hosting it. Only the host has the raid's real
-// bots (what each one is, what SAIN, ORBIT and COMET have it doing, who killed whom); a player who joined has copies
+// bots (what each one is, what SAIN and ORBIT have it doing, who killed whom); a player who joined has copies
 // kept in step from the host. So for a player in a raid with a host that reports ("fh":1), the page gets the host's
 // report, with that player's own part from their own game: where they are, their extracts, the map and its season.
 //
@@ -223,7 +223,7 @@ public partial class LiveMapRoute
         {
             own["me"] = me.DeepClone();
         }
-        foreach (var field in new[] { "rid", "clk", "ev", "sh", "plane" })
+        foreach (var field in new[] { "rid", "clk", "ev", "sainReplay", "gestures", "sh", "plane" })
         {
             own.Remove(field);
             if (node[field] is { } value)
