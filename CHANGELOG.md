@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 - Money is said in its own currency: dollars as $45–100, euros as €35–90, GP coins as 8–22 GP (was every one turned into roubles, "5,490–12,200 ₽" for a stack of dollars). What it's worth in roubles still picks its colour.
 - A light switch's box by the pointer no longer has the line under its name repeat it in the game's words ("switch custom Light"): that line is shown only when it says something the name doesn't.
@@ -18,8 +18,6 @@
 - Minefields' crosses stay put as the map zooms: they jumped about. They're one picture of the ground repeated over the field, and that picture was as many crosses across as fit 1024 pixels, so as the map zoomed (sooner on a screen scaled up, or a browser zoomed in) their number changed and every cross moved to another spot, by a metre and a half or more. Now the picture is the same piece of ground at every zoom (about 56 m across), drawn sharper as it's zoomed in, so each cross keeps its spot and only grows.
 - Zooming out fast from close in is smoother: the loot and zones were drawn again at every frame of it, ever more of them as more of the map came into view (on Shoreline with every loot spawn shown, each drawing took longer than a frame). Zooming out, they're now drawn a little past the screen and shrunk with the map between drawings: about half as many drawings in a zoom out from close in.
 - Zooming again just after a zoom stops goes on smoothly: the map no longer freezes for a moment as the second zoom starts. The browser kept the map as a layer of its own only while it zoomed, and made that layer again from the whole map at the start of every zoom. Now it keeps the layer all the time, and draws it again sharp a moment after each zoom stops, while nothing is waiting on it. The big map pictures that arrive after a zoom wait while another zoom is going on.
-
-## 2.0.0
 
 For SPT 5.0. (Satellite 1.x is for SPT 4.1.) Everything in 1.1.1 is in it.
 
