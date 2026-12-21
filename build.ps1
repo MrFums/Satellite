@@ -3,9 +3,9 @@
 #   .\build.ps1 -SPTPath D:\SPT
 #   .\build.ps1 -SPTPath D:\SPT -NoInstall      (build and zip only)
 #   .\build.ps1 -SPTPath D:\SPT -NoMaps         (only the zip without maps: quicker, for trying a change)
-#   .\build.ps1 -SPTPath D:\SPT -Recording      (with raid recording: the server's Recorder, the History tab and
-#                                               replays. Without it, none of that is built or on the page: it isn't
-#                                               in public releases yet)
+#   .\build.ps1 -SPTPath D:\SPT -NoRecording    (without raid recording: no Recorder, History tab or replays.
+#                                               Raid history is in every release since 1.1.0, so it's built by
+#                                               default; -Recording is still accepted and changes nothing)
 #   .\build.ps1 -Addons Factory-Classic,Laboratory-Halloween2026
 #                                               (only those add-on zips, by the name in the zip's; nothing else is
 #                                               built, zipped or installed, so the other zips stay as released)
@@ -29,6 +29,7 @@ param(
     [switch] $NoInstall,
     [switch] $NoMaps,
     [switch] $Recording,
+    [switch] $NoRecording,
     [string[]] $Addons = @(),
     [string] $AddonVersion = '',
     [string[]] $SkipAddons = @()
@@ -74,7 +75,7 @@ if (-not $NoMaps) {
 
 $dist = Join-Path $root 'dist'
 if (-not $addonsOnly) {
-    & $dotnet build $serverProject -c Release --nologo "-p:Recording=$(if ($Recording) { 'true' } else { 'false' })"
+    & $dotnet build $serverProject -c Release --nologo "-p:Recording=$(if ($NoRecording) { 'false' } else { 'true' })"
     if ($LASTEXITCODE -ne 0) { throw 'Server build failed.' }
     $serverDll = Join-Path $root "$name.Server\bin\Release\$name.Server.dll"
 
@@ -100,7 +101,7 @@ if (-not $addonsOnly) {
     New-Item -ItemType Directory -Force $mod | Out-Null
     Copy-Item -LiteralPath $serverDll -Destination $mod
     Copy-Item -LiteralPath (Join-Path $root 'web') -Destination $mod -Recurse
-    if (-not $Recording) {
+    if ($NoRecording) {
         # the page without raid recording (see RECORDING in livemap.js)
         $page = Join-Path $mod 'web\livemap.js'
         $text = [IO.File]::ReadAllText($page)

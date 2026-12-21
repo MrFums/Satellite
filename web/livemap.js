@@ -93,7 +93,9 @@
   const stage = $('stage');
   const layersEl = $('layers');
   const canvas = $('markers');
-  const ctx = canvas.getContext('2d');
+  const markersCtx = canvas.getContext('2d');
+  // (let: the loot and spawn points are drawn into a canvas of their own, kept between drawings, see drawUnder)
+  let ctx = markersCtx;
   const RAD = Math.PI / 180;
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font') || 'sans-serif';
 
@@ -131,7 +133,7 @@
   // the game's names for its locations
   const PLACES = {
     bigmap: T('Customs'), factory4_day: T('Factory'), factory4_night: T('Factory (night)'), Woods: T('Woods'), Shoreline: T('Shoreline'),
-    Interchange: T('Interchange'), RezervBase: T('Reserve'), laboratory: T('The Lab'), Lighthouse: T('Lighthouse'),
+    Interchange: T('Interchange'), RezervBase: T('Reserve'), laboratory: T('The Lab'), laboratory_dark: T('The Lab (dark)'), Lighthouse: T('Lighthouse'),
     TarkovStreets: T('Streets of Tarkov'), Sandbox: T('Ground Zero'), Sandbox_high: T('Ground Zero (21+)'), Labyrinth: T('The Labyrinth'),
     // (SageSPT's Tutorial-Backport: the 1.0 tutorial as a location of its own)
     Sandbox_start: T('Tutorial')
@@ -197,7 +199,7 @@
     'Other AI': { name: T('Other AI'), col: '#6f7684', shape: 'arrow', size: 0.95, order: 2 },
     'Scav': { name: T('Scavs'), col: '#f2e24a', shape: 'arrow', size: 1, order: 2 },
     'Smuggler': { name: T('Smugglers'), col: '#5b9bf0', shape: 'arrow', size: 1, order: 3 },
-    'Raider': { name: T('Raiders'), col: '#ff7a45', shape: 'arrow', size: 1.05, order: 4 },
+    'Raider': { name: T('Raiders'), col: '#ff8c00', shape: 'arrow', size: 1.05, order: 4 },
     'Rogue': { name: T('Rogues'), col: '#b8e04a', shape: 'arrow', size: 1.05, order: 4 },
     'Black Division': { name: T('Black Division'), col: '#36393f', shape: 'arrow', size: 1.05, order: 5 },
     'RUAF': { name: 'RUAF', col: '#7da35f', shape: 'arrow', size: 1.05, order: 5 },
@@ -248,6 +250,9 @@
   const LAYERS = {
     quest: { name: T('Quest items'), col: '#ffbf00', server: 'loose' },
     questZones: { name: T('Quest places'), col: '#ffbf00', server: null },
+    // the main story's (the game's story chapters): apart from the traders' quests (2026-12-09)
+    story: { name: T('Story items'), col: '#5ec8ff', server: 'loose' },
+    storyZones: { name: T('Story places'), col: '#5ec8ff', server: null },
     firItems: { name: T('Found-in-raid needs'), col: '#f5a3ff', server: 'loose' },
     btrRoad: { name: T('BTR road and stops'), col: '#a3c45c', server: null },
     loose: { name: T('Loose loot'), col: '#6fd38f', server: 'loose' },
@@ -309,6 +314,14 @@
   const switchKind = w => w.light ? [T('Light switch'), 'Light switch']
     : (SWITCH_KINDS.find(k => k[0].test((w.nm || '') + ' ' + w.id)) || [null, T('Switch'), 'Switch']).slice(1);
   const switchPlain = w =>String(w.nm && !/^switch$/i.test(w.nm) ? w.nm : w.id || '').replace(/[_\s]*\(?\d+\)?$/, '').replace(/_+/g, ' ').trim().slice(0, 48);
+  // (said under its name only when it says more than that: a light switch's "switch custom Light", a lever's
+  // "autoId 00632 EXFIL" say nothing the name doesn't, 2026-12-19)
+  const SWITCH_NOISE = /^(switch(er)?|custom|light|lights|autoid|node|lever|button|power|electric|door|gates?|exfil|extract|alarm|keycard|panel|\d+)$/i;
+  const switchNote = (w, label) => {
+    const plain = switchPlain(w), words = plain.split(/\s+/).filter(x => x && !SWITCH_NOISE.test(x));
+    const said = label.toLowerCase();
+    return words.length && !words.every(x => said.includes(x.toLowerCase())) ? plain : '';
+  };
   const SPAWN_LETTER = { spawnPmc: 'P', spawnScav: 'S', spawnBoss: 'B' };
   // what they're called in English too, for a search
   const SPAWN_EN = { spawnPmc: 'PMC spawn', spawnScav: 'Scav spawn', spawnBoss: 'Boss spawn' };
@@ -342,12 +355,12 @@
   // myQuests: only quest items and places of the quests the player has started
   // (what a page starts with, the first time it's opened, is how the mod ships: the author's own page as of 1.0.0)
   const prefs = Object.assign({ follow: true, autoZoom: false, spanIn: 120, spanOut: 400, scale: 1, zoom: 0.32, map: '',
-    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, spreadNames: false, tacticWords: true, floorGrey: true, keyStates: false,
+    hide: [], show: [], player: null, floor: 'auto', worth: 0, wishOnly: false, heat: false, lootFloats: true, trails: true, killLines: true, floorOnly: false, hitFlash: true, switches: true, orbitMain: HIST, orbitRush: HIST, orbitTactics: HIST, recSign: true, orbitField: false, squadMarks: true, grenades: true, phobosField: false, minimap: true, killKeep: false, trailMs: 60000, itemNames: true, fullItemNames: false, modTints: false, names: 'all', closeSpan: 250, myExits: true, goneExits: false, secretExits: false, allCorpses: true, botKills: false, lootSprees: true, edgeExits: true, doorEvents: true, teamNames: true, squadCols: false, actionIcons: true, sightIcons: true, shareIcons: true, voiceIcons: true, mapDifficulty: true, mapPersonality: true, spreadNames: false, tacticWords: true, floorGrey: true, keyStates: false,
     myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
-    orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5,
+    orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5, feedTeams: true,
     feedPos: 'free', feedAt: { l: false, t: false, x: 0.143, y: 0.0064 }, eventsPos: { x: 0.135, y: 0.039, v: 2 }, keepZoom: true, feedKeep: true, feedFolded: false, feedBox: true, textScale: 0.9, mapLight: 100, alertSound: false, seenDead: true,
-    alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], containerStyle: 'icon', containerScale: 1, peek: true, rosterFog: false,
+    alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], allBoxes: true, spawnPoints: true, containerStyle: 'icon', containerScale: 1, peek: true, rosterFog: false,
     latin: true, botShape: 'arrow', meShape: 'arrow', hpTab: 'events', hpEventsAll: true, hpActions: false, hpGestures: true, floatWorth: 0, chaseRing: true, nameScale: .8, doingScale: 1, tipGear: true, tipCarry: true, secureShown: false, wishMarks: true, modTeams: true, worldScale: false, sizeByKind: false,
     // the menu's groups, open or folded
     groups: { labels: true, show: true, key: true, quests: true, view: true, loot: true, alerts: true, roster: true, lootKinds: true, lootMore: true, lootKey: true,
@@ -630,6 +643,10 @@
   let panX = 0, panY = 0;
   let zoomAt = null;            // the screen point a zoom holds still
   let dirty = true;
+  // Only moving markers changed (a glide, the map following someone, what fades by the clock): drawn again over the
+  // loot and spawn points kept from the last full drawing (see drawUnder), not all of it again. Anything else that
+  // changes what's shown sets dirty, and the whole map is drawn.
+  let moved = false;
 
   let sid = '';                 // whose game
   let streamFor = null;         // the game the server is asked to pass on ('' : every game)
@@ -669,6 +686,7 @@
   let thingsWanted = 0, thingsHave = -1, thingsAsking = false, thingsTriedAt = 0;
   let thingsDrawn = [];         // what of it is on the screen, to point at: { x, y, r, tip }
   let thingsPut = [];
+  let thingsDX = 0, thingsDY = 0; // how far the map has moved since thingsDrawn and thingsPut were (see drawUnder)
   let corpsesNow = null;        // the corpses, each marker with the body it left (see drawThings); null: markers only
   let tipFor = null;
   // the player's started quests: { sid, list: [{ id, name, trader, loc, goals }], zones: { zone id: quest name }, names }
@@ -688,18 +706,27 @@
   let find = '';                // what the search box asks for, lower case; '' for nothing
   // The menu: one panel with a tab each for the raid, its loot, the quests, the map and the settings.
   // (raid history has a page of its own, with its own settings: the live map's menu has no tab for it)
-  const TABS = ['raid', 'loot', 'quests', 'map', 'presets', 'settings'];
-  let tab = TABS.includes(prefs.tab) ? prefs.tab : 'raid';
+  // (2026-12-09: Presets and Settings are in the Settings window now, see openSettings; the Map tab is the legend)
+  // (the Raid tab went 2026-12-09: its list is its own panel, its settings in the Settings window)
+  const TABS = ['loot', 'quests', 'map'];
+  // the Settings window: open or not, the section shown, and whether the menu was shut before it opened
+  const setWin = { open: false, built: false, cat: null, wasShut: false };
+  let tab = TABS.includes(prefs.tab) ? prefs.tab : 'loot';
   // A phone, upright or on its side: the menu is a sheet (from the bottom, or down the right), and the map's buttons
   // are round ones down its right edge (see placeQuick).
   const phone = window.matchMedia('(max-width: 700px), (max-height: 520px)');
+  // (kept as it changes: asked of the media query each time, the pixel ratio, wanted thousands of times a frame by
+  // every marker's picture, cost more than drawing some of them)
+  let phoneNow = phone.matches;
+  if (phone.addEventListener) phone.addEventListener('change', e => { phoneNow = e.matches; });
+  else if (phone.addListener) phone.addListener(e => { phoneNow = e.matches; });
   // (the map picker says "Connecting…" at once: see mapBtnSays)
   if (!HIST) document.getElementById('mapBtnText').textContent = T('Connecting…');
   // how many pixels are drawn to a point of the screen. A phone's has three or four, and drawing every one each
   // frame is slow there: two at most, unless "Lighter drawing on a phone" is off
   const pixelRatio = () => {
     const real = window.devicePixelRatio || 1;
-    return phone.matches && prefs.phoneLight !== false ? Math.min(2, real) : real;
+    return phoneNow && prefs.phoneLight !== false ? Math.min(2, real) : real;
   };
   // how much of the screen that sheet covers, in pixels: what's followed is kept in the middle of the rest
   let cover = { r: 0, b: 0 };
@@ -713,7 +740,9 @@
     keepFollowZoom();
     roaming = true;
     roamFrom = me ? [me.x, me.y] : null;
-    dirty = true;
+    // (nothing under the markers changes with it: only they are drawn again. Drawn whole, the first moment of every
+    // drag was a whole drawing of the map, a frame's work or more on Streets)
+    moved = true;
   }
   // Somebody else followed: a bot pressed on the map or in the Raid list. Kept until the map is dragged, something
   // else is pressed, or they're gone from the raid; then the map goes back to following the player (when it does).
@@ -813,7 +842,7 @@
     if (Math.abs(nx - panX) < 0.6 && Math.abs(ny - panY) < 0.6) return;
     panX = nx;
     panY = ny;
-    dirty = true;
+    moved = true;
   }
   function setZoomLimits() {
     if (!map) return;
@@ -932,8 +961,9 @@
     const base = typeof raw.base === 'string' && raw.base ? raw.base : baseOf(raw.loc);
     const version = noSnow(raw.loc).split('~')[1];
     // a version known only by its scenes is kept by their hash (8 hex digits)
-    const vname = typeof raw.vname === 'string' && raw.vname ? raw.vname
-      : /^[0-9a-f]{8}$/.test(version || '') ? T('another version') : version || '';
+    // (a location's own map, the game's, has none, whatever it was captured with: "Customs", never "Customs (Vanilla)")
+    const vname = !version ? '' : typeof raw.vname === 'string' && raw.vname ? raw.vname
+      : /^[0-9a-f]{8}$/.test(version) ? T('another version') : version;
     const title = PLACES[base] || (typeof raw.name === 'string' && raw.name ? T(raw.name) : base);
     // (MapVariants names a version after its map, "Customs - Classic": said as Customs (Classic))
     const short = variantShort(title, vname);
@@ -1072,6 +1102,9 @@
     return inside;
   }
   const inBox = (box, x, y) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
+  const nearBox = (box, x, y, d) => x >= box.x0 - d && x <= box.x1 + d && y >= box.y0 - d && y <= box.y1 + d;
+  // how far off a floor's part the stairs up to it may start, in metres (see buildingFloor)
+  const STAIR_REACH = 6;
   // the ground loops cover, in square metres (a hole's loop runs the other way round, so it takes its area off)
   function loopsArea(loops) {
     let a = 0;
@@ -1104,8 +1137,16 @@
     if (!b) return 0;
     const under = list => list.reduce((best, p) => p.h <= z + 1 && (!best || p.h > best.h) ? p : best, null);
     const here = under(b.parts.filter(p => inBox(p.box, x, y) && inLoops(p.l, x, y)));
-    // over its ceiling is on the roof
-    if (here) return z >= here.t - 0.1 ? 0 : here.n;
+    if (here) {
+      if (z < here.t - 0.1) return here.n;
+      // Over its ceiling is on the roof, unless a floor over it (a few metres up, and off) starts within reach: then it's
+      // the stairs up. Their landing halfway lies on no floor (the dorms on Customs: floor 1 and floor 3 there, not
+      // floor 2), and the map went to the whole map, as if they'd left the building, till the floor after took over.
+      // (the highest of those come up to, as on a floor; or, short of them all, still the floor below)
+      const ups = b.parts.filter(p => p.h > here.h && p.h <= z + 4 && p.h - here.t < 4 && nearBox(p.box, x, y, STAIR_REACH));
+      const on = under(ups);
+      return on ? on.n : ups.length ? here.n : 0;
+    }
     // on no floor's part: in a doorway, on the stairs, on a ledge over a hall
     const near = under(b.parts);
     if (near) return z >= Math.max(...b.parts.map(p => p.t)) - 0.1 ? 0 : near.n;
@@ -1120,6 +1161,8 @@
 
   // ---- kinds of loot, names ------------------------------------------------------------------------------------
   // The kinds loot can be switched by, as the server sorts items by the game's handbook ("g" in an item's names entry).
+  // (a kind of loot's place in LOOT_KINDS; one it doesn't name goes with "Anything else")
+  const lootKindAt = g => { const i = LOOT_KINDS.findIndex(k => k[0] === g); return i < 0 ? LOOT_KINDS.length - 1 : i; };
   const LOOT_KINDS = [['weapons', T('Weapons')], ['mods', T('Weapon parts')], ['ammo', T('Ammo')], ['gear', T('Gear')], ['meds', T('Medical')],
     ['food', T('Provisions')], ['keys', T('Keys')], ['valuables', T('Valuables')], ['electronics', T('Electronics')], ['tools', T('Tools, materials')],
     ['household', T('Household, other')], ['info', T('Info, maps')], ['money', T('Money')], ['special', T('Special')], ['other', T('Anything else')]];
@@ -1326,7 +1369,12 @@
   let tilesAhead = '';
   // big pictures arrived, waiting to be swapped in: six a frame
   const swapsDue = [];
-  function swapSome() { for (const f of swapsDue.splice(0, 6)) f(); if (swapsDue.length) requestAnimationFrame(swapSome); }
+  // (none while the map zooms: each one swapped in makes the browser draw the map's layer again there, and a zoom started
+  // again just after one stopped stuttered while the rest went in; they wait for it to settle)
+  function swapSome() {
+    if (!layersEl.classList.contains('zooming')) for (const f of swapsDue.splice(0, 6)) f();
+    if (swapsDue.length) requestAnimationFrame(swapSome);
+  }
   const aheadImgs = new Map();
   // Every tile shows its small picture; the ones in view show the big one once the map is close enough to tell.
   // A picture is swapped once the new one has arrived, so nothing flickers.
@@ -2207,8 +2255,39 @@
       ctx.stroke();
       ctx.restore();
     }
+  }
+  // The building pointed at is drawn on a canvas of its own (hoverCv), under the loot's (#under): drawn on that one,
+  // every building the pointer went over had all the loot and spawn points drawn again, a frame's work or more each
+  // time where they're thick on the ground. This one is only a building's outline, drawn with the markers.
+  const hoverCv = document.createElement('canvas');
+  hoverCv.id = 'hoverLayer';
+  hoverCv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0;display:none';
+  const hoverCtx = hoverCv.getContext('2d');
+  let hoverDrawn = false;
+  function drawHoverLayer() {
+    const list = map && map.floors && map.floors.buildings;
     const b = hovered && list ? list[hovered - BUILDING] : null;
-    if (!b) return;
+    if (!b) {
+      if (hoverDrawn) { hoverDrawn = false; hoverCv.style.display = 'none'; }
+      return;
+    }
+    if (!hoverCv.parentNode) canvas.parentNode.insertBefore(hoverCv, under);
+    const ratio = pixelRatio();
+    if (hoverCv.width !== Math.round(vw * ratio) || hoverCv.height !== Math.round(vh * ratio)) {
+      hoverCv.width = Math.round(vw * ratio);
+      hoverCv.height = Math.round(vh * ratio);
+      hoverCv.style.width = vw + 'px';
+      hoverCv.style.height = vh + 'px';
+    }
+    hoverCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    hoverCtx.clearRect(0, 0, vw, vh);
+    if (!hoverDrawn) { hoverDrawn = true; hoverCv.style.display = ''; }
+    hoverCv.style.transform = '';
+    const was = ctx;
+    ctx = hoverCtx;
+    try { drawHoveredOne(b); } finally { ctx = was; }
+  }
+  function drawHoveredOne(b) {
     ctx.save();
     ctx.beginPath();
     for (const loop of b.l) {
@@ -2232,6 +2311,11 @@
 
   function showMap(next, keepPlace) {
     if (!next || next === map) return;
+    // the list of a container or a spawn point open, and what's said by the pointer, are the last map's: shut with it
+    if (map && !sameMap(map.loc, next.loc)) {
+      closeSpawnCard();
+      showTip(null);
+    }
     map = next;
     layersEl.textContent = '';
     tiles = [];
@@ -2303,13 +2387,14 @@
   // when a map is shown, and again now and then while there are none.
   async function loadPlaces(force) {
     if (!map) return;
-    const loc = map.loc, now = performance.now();
-    if (!force && placesAsked === loc && (places || placesNone || now - placesAskedAt < 15000)) return;
-    placesAsked = loc;
+    // (a replay's are Raid history's: it may show layers the live map keeps off)
+    const loc = map.loc, now = performance.now(), hist = !!replay, asked = loc + (hist ? '#h' : '');
+    if (!force && placesAsked === asked && (places || placesNone || now - placesAskedAt < 15000)) return;
+    placesAsked = asked;
     placesAskedAt = now;
     try {
-      const answer = await (await fetch('api/places?loc=' + encodeURIComponent(loc))).json();
-      if (!map || map.loc !== loc) return;
+      const answer = await (await fetch('api/places?loc=' + encodeURIComponent(loc) + (hist ? '&h=1' : ''))).json();
+      if (!map || map.loc !== loc || !!replay !== hist) return;
       placesNone = !!(answer && answer.none);
       places = answer && !answer.none ? readPlaces(answer) : null;
       addMore();
@@ -2319,21 +2404,47 @@
   }
   const list = v => Array.isArray(v) ? v : [];
   // a container of a sort switched off under Loot > Filters > Kinds of container
+  // The containers with a padlock on (Tarkov 1.3's: shot or blown off to open the crate), by map, from padlocks.js
+  // (made from the game's level files by tools/padlocks.py; the server's places don't say). One map's are the same in
+  // every season and version of it.
+  const PADLOCKS = new Map(Object.entries(window.SATELLITE_PADLOCKS || {}).map(([loc, ids]) => [loc, new Set(ids)]));
+  const padlocked = b => { const ids = map && PADLOCKS.get(baseOf(map.loc)); return !!ids && ids.has(b.id); };
   const boxHidden = b => prefs.boxOff.length > 0 && prefs.boxOff.includes(((places && places.names || {})[b.tpl] || {}).c || 'crate');
   // what one of a thing that can spawn is worth; money comes in stacks of no set size, so its price is said to be for one
-  const canWorth = (tn, tpl) => roubles((tn[tpl] || {}).p || 0) + ((tn[tpl] || {}).g === 'money' ? ' ' + T('each') : '');
+  // Money's worth where it can spawn: the server puts a stack of between "sr" [fewest, most] wherever it spawns money
+  // (a cash register's roubles: 5,500 to 13,500), so its worth is that range ("5,500–13,500 ₽"); without "sr" (an older
+  // server) what one is worth. moneyMid: the middle of the range, to sort and colour it by.
+  const moneyRange = t => t && t.g === 'money' && Array.isArray(t.sr) && t.sr[1] > 1 ? [(t.p || 0) * t.sr[0], (t.p || 0) * t.sr[1]] : null;
+  const moneyMid = t => { const r = moneyRange(t); return r ? (r[0] + r[1]) / 2 : (t && t.p) || 0; };
+  // (in its own money: "$45–100", "€35–90", "8–22 GP", roubles "5,500–13,500 ₽"; coloured by what it's worth in
+  // roubles, see moneyWorths. All said in roubles, a stack of dollars read as if it were roubles.)
+  const CURRENCY = { '5449016a4bdc2d6f028b456f': [' ₽', ''], '5696686a4bdc2da3298b456a': ['', '$'], '569668774bdc2da2298b4568': ['', '€'], '5d235b4d86f7742e017bc88a': [' GP', ''] };
+  const grouped = v => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const moneyWorths = new Map();
+  const moneySaid = (t, tpl) => {
+    const r = moneyRange(t), cur = CURRENCY[tpl];
+    if (r && cur && t.sr) {
+      const said = cur[1] + (t.sr[0] === t.sr[1] ? grouped(t.sr[0]) : grouped(t.sr[0]) + '–' + grouped(t.sr[1])) + cur[0];
+      moneyWorths.set(said, (r[0] + r[1]) / 2);
+      return said;
+    }
+    if (r) return r[0] === r[1] ? roubles(r[0]) : roubles(r[0]).replace(' ₽', '') + '–' + roubles(r[1]);
+    return roubles((t && t.p) || 0) + (t && t.g === 'money' ? ' ' + T('each') : '');
+  };
+  const canWorth = (tn, tpl) => moneySaid(tn[tpl] || {}, tpl);
   const at3 = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
-  // Where loot can spawn on the map shown, and what: asked for once the layer is switched on. Nothing to do with a
-  // raid: it's what the server rolls each raid's loot from.
+  // Where loot can spawn on the map shown, and what: asked for while what can spawn is shown (the spawn points, or
+  // what containers can hold: either may be on without the other). Nothing to do with a raid: it's what the server
+  // rolls each raid's loot from.
   async function loadSpawns() {
-    if (!map || isHidden('Layer lootSpawns')) return;
-    const loc = map.loc, now = performance.now();
-    if (lootAsked === loc && (lootTable || lootNone || now - lootAskedAt < 15000)) return;
-    lootAsked = loc;
+    if (!map || !lootCan()) return;
+    const loc = map.loc, now = performance.now(), hist = !!replay, asked = loc + (hist ? '#h' : '');
+    if (lootAsked === asked && (lootTable || lootNone || now - lootAskedAt < 15000)) return;
+    lootAsked = asked;
     lootAskedAt = now;
     try {
-      const answer = await (await fetch('api/spawns?loc=' + encodeURIComponent(loc))).json();
-      if (!map || map.loc !== loc) return;
+      const answer = await (await fetch('api/spawns?loc=' + encodeURIComponent(loc) + (hist ? '&h=1' : ''))).json();
+      if (!map || map.loc !== loc || !!replay !== hist) return;
       lootNone = !!(answer && answer.none);
       lootTable = answer && !answer.none ? readSpawns(answer, map) : null;
       bestPrint = bestCanPrint = null;
@@ -2344,15 +2455,17 @@
   //  boxChance:{containerId:chance}, names}: each point with what it can spawn, its dearest first ("best": that one's worth)
   function readSpawns(raw, on) {
     const names = raw.names || {};
-    const worth = tpl => (names[tpl] || {}).p || 0;
+    // (money by the stack it spawns as, see moneyRange)
+    const worth = tpl => moneyMid(names[tpl]);
     // the ground the map's picture covers: a point off it is in no part of the map there is to show (Factory's loot
     // table has a hundred-odd south-east of the building, drawn over nothing)
     const inside = !on || !on.min || !(on.tile > 0) ? () => true
       : (x, y) => x >= on.min.x - 2 && y >= on.min.y - 2 && x <= on.min.x + on.cols * on.tile + 2 && y <= on.min.y + on.rows * on.tile + 2;
-    const points = list(raw.loose).filter(p => Array.isArray(p) && p.length >= 5 && [p[0], p[1], p[2], p[3]].every(Number.isFinite) && Array.isArray(p[4]))
+    // (at: its place in the server's list, to ask for what it leaves out, see api/spawnrest)
+    const points = list(raw.loose).map((p, at) => [p, at]).filter(([p]) => Array.isArray(p) && p.length >= 5 && [p[0], p[1], p[2], p[3]].every(Number.isFinite) && Array.isArray(p[4]))
       // (a point at 0 never spawns: one the server can't reach, as a second point under another's id)
-      .filter(p => !(p[3] <= 0) && inside(p[0], p[1]))
-      .map(p => ({ x: p[0], y: p[1], z: p[2], chance: p[3], items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])),
+      .filter(([p]) => !(p[3] <= 0) && inside(p[0], p[1]))
+      .map(([p, at]) => ({ x: p[0], y: p[1], z: p[2], chance: p[3], at, items: p[4].filter(i => Array.isArray(i) && typeof i[0] === 'string').sort((a, b) => worth(b[0]) - worth(a[0])),
         // (the server lists a point's likeliest 40 and every rare one: what that leaves out, how many and their shares together)
         more: Array.isArray(p[5]) && p[5][0] > 0 ? { n: +p[5][0] || 0, share: +p[5][1] || 0 } : null }));
     // each point's kind: the kind of loot that's at least half of what it spawns, else "mixed"; and of each kind, how
@@ -2369,6 +2482,8 @@
       pt.kind = most >= 0.5 && SPAWN_KINDS[top] ? top : 'mixed';
       // a point that spawns nothing but quest items is a quest item's: drawn and switched as those are
       pt.quest = pt.items.length > 0 && pt.items.every(i => !!(names[i[0]] || {}).q);
+      // (one the main story sends you for: drawn in the story's colour, with its own switch)
+      pt.story = pt.quest && pt.items.every(i => !!(names[i[0]] || {}).sq);
       if (pt.quest) pt.kind = 'quest';
       let k = kinds.get(pt.kind);
       if (!k) kinds.set(pt.kind, k = { kind: pt.kind, count: 0, items: new Map() });
@@ -2503,7 +2618,7 @@
       // of a kind's points, only what is of that kind: a money point can also spawn a few rounds, which aren't money
       const own = [...k.items].filter(([tpl]) => !SPAWN_KINDS[k.kind] || k.kind === 'mixed' || ((tn[tpl] || {}).g || 'other') === k.kind);
       usual.textContent = T('Here mostly:') + ' ' + (own.length ? own : [...k.items]).sort((a, b) => b[1] - a[1]).slice(0, 6)
-        .map(([tpl]) => (tn[tpl] || {}).s || (tn[tpl] || {}).n || tpl).join(', ');
+        .map(([tpl]) => itemSaid(tn[tpl], tpl)).join(', ');
       row.append(count, name, about, usual);
       list.appendChild(row);
     }
@@ -2757,7 +2872,7 @@
   // Where the BTR stops inside a sniper's ground (the train depot on Woods), the yard it brings you to is free to walk
   // about, while the roads in through the minefields stay covered. So, near a stop, a sniper zone isn't drawn when it
   // holds the stop or the yard's containers (two or more); the ones over the roads in, with nothing to loot, are.
-  // The map's zones are sorted again once its places (with the stops and containers) are in.
+  // The map's zones are sorted again once its places (with the stops, containers and extracts) are in.
   function placeZones() {
     if (!map) return;
     const here = places && sameMap(places.loc, map.loc) ? places : null;
@@ -2779,7 +2894,18 @@
     const within = (p, z) => kills(z).some(loop => inside(p, loop));
     const yard = z => z.k === 'sniper' && stops.some(s => near(s.p, z, 120))
       && (stops.some(s => within(s.p, z)) || boxes.filter(b => within(b.p, z)).length >= 2);
-    map.zones = zoneAreas(map.rawZones.filter(z => !yard(z)));
+    // A sniper zone that spares whoever fired a flare, with no flare extract by it ("..._flare", "...sniper..."
+    // within 100 m of its middle), is the RUAF's ground on Shoreline, by Railway Bridge (game 1.3): walked through,
+    // the guards only shooting whoever comes close (seen in game, 2026-12-17). Not drawn. (With no extracts known,
+    // Extract markers off, every zone is.)
+    const exits = here ? here.exits : [];
+    const flareExit = e => /flare|sniper/i.test(e.name);
+    const guarded = z => z.k === 'sniper' && z.flare && exits.length > 0 && !exits.some(e => {
+      if (!flareExit(e)) return false;
+      const mx = z.p.reduce((a, q) => a + q[0], 0) / z.p.length, my = z.p.reduce((a, q) => a + q[1], 0) / z.p.length;
+      return Math.hypot(e.p[0] - mx, e.p[1] - my) < 100;
+    });
+    map.zones = zoneAreas(map.rawZones.filter(z => !yard(z) && !guarded(z)));
     dirty = true;
   }
 
@@ -2839,7 +2965,9 @@
         const who = typeof f.name === 'string' && f.name ? latin(f.name) : T('A friend');
         return { sid: f.sid, who, list: questList(f.quests, names), fir: firOf(f.quests, names, who, new Map()) };
       }),
-      zones: answer.zones || {}, names
+      zones: answer.zones || {}, names,
+      // the places only the main story sends you to
+      storyZones: new Set(list(answer.storyZones).filter(z => typeof z === 'string'))
     } : null;
     const wished = answer && Array.isArray(answer.wish) ? answer.wish.filter(t => typeof t === 'string').sort() : null;
     wish = wished ? new Set(wished) : null;
@@ -2905,7 +3033,7 @@
     const names = raw.names || {};
     const loose = list(raw.loose).filter(r => Array.isArray(r) && r.length >= 7).map(r => ({
       id: r[0], tpl: r[1], x: r[2], y: r[3], z: r[4], n: r[5] || 1,
-      q: !!r[6] || !!(names[r[1]] || {}).q, worth: ((names[r[1]] || {}).p || 0) * (r[5] || 1)
+      q: !!r[6] || !!(names[r[1]] || {}).q, sq: !!(names[r[1]] || {}).sq, worth: ((names[r[1]] || {}).p || 0) * (r[5] || 1)
     }));
     // the bodies, each a container of what it wears and carries: [id, east, north, height, name, side, kp, profile];
     // kp is 1 for a body a person playing killed; profile is whose it was, as its corpse marker's "pid" (an older
@@ -2967,10 +3095,12 @@
   function badge(glyph, fill, rim, ink, form, size) {
     const ratio = pixelRatio();
     const px = Math.max(form === 'tile' ? 2 : 6, Math.round(size * ratio));
-    const key = [glyph, fill, rim, ink, form, px].join('|');
+    const key = glyph + '|' + fill + '|' + rim + '|' + ink + '|' + form + '|' + px;
     let c = badges.get(key);
     if (c) return c;
-    if (badges.size > 600) badges.clear();
+    // (the oldest let go, not all of them at once: cleared, every picture on the screen was drawn again in one frame,
+    // and a zoom passes through a lot of sizes)
+    if (badges.size > 1200) { let n = 200; for (const k of badges.keys()) { badges.delete(k); if (--n <= 0) break; } }
     const m = Math.ceil(px * 0.3) + 2;
     c = document.createElement('canvas');
     c.width = c.height = px + 2 * m;
@@ -3029,13 +3159,75 @@
   // What's on another floor than the player is fainter. Each is kept in thingsDrawn, so pointing at it says what it
   // is. While the search box has something in it, only what it finds is drawn, ringed.
   let holdMemo = { key: null, by: new Map() };
+  let canMemo = { key: null, table: null };
   // the places and items of the player's started quests that are off the screen (see drawEdge)
   let questOff = [];
+  // A loose-loot spawn point's ring (see drawThings), drawn once for each colour, size and pixel ratio.
+  const spawnRings = new Map();
+  function spawnRing(col, radius, ratio) {
+    const key = col + '|' + radius.toFixed(2) + '|' + ratio;
+    let c = spawnRings.get(key);
+    if (c) return c;
+    if (spawnRings.size > 256) spawnRings.clear();
+    const half = Math.ceil(radius + 2);
+    c = document.createElement('canvas');
+    c.width = c.height = Math.ceil(half * 2 * ratio);
+    const g = c.getContext('2d');
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.beginPath();
+    g.arc(c.width / ratio / 2, c.height / ratio / 2, radius, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(16,17,18,0.55)';
+    g.fill();
+    g.lineWidth = 3.2;
+    g.strokeStyle = '#000';
+    g.stroke();
+    g.lineWidth = 1.8;
+    g.strokeStyle = col;
+    g.stroke();
+    spawnRings.set(key, c);
+    return c;
+  }
+
+  // A loose-loot spawn point on the screen (see drawThings), to point at or press. What it says is worked out only
+  // once it's asked for: made for each of hundreds of points at every drawing, its words and closures were a good
+  // part of a zoom's frame.
+  class SpawnSpot {
+    constructor(x, y, r, pt, can, tn, wanted) { this.x = x; this.y = y; this.r = r; this.pt = pt; this.can = can; this.tn = tn; this.wanted = wanted; this.said = null; }
+    // pressed: everything it can spawn, in a card that stays (see openSpawnCard)
+    full() {
+      const { pt, can, tn } = this, texts = shareTexts(pt.items);
+      return { title: T('{kind} spawn', { kind: spawnKindName(pt.kind) }), sub: T('spawns in {p} of raids', { p: percent(pt.chance) }),
+        rows: can.map(i => spawnRow(tn, i, texts)), hidden: pt.items.length - can.length, more: pt.more,
+        // (what the server leaves out of a long list: asked for once the card is open, see openSpawnCard)
+        rest: pt.more && map && Number.isInteger(pt.at) ? 'api/spawnrest?loc=' + encodeURIComponent(map.loc) + '&i=' + pt.at + (replay ? '&h=1' : '') : null };
+    }
+    // (the same each time it's asked for: the tip is only built again for another one, see showTip)
+    get tip() {
+      if (this.said) return this.said;
+      const { pt, can, tn, wanted } = this;
+      return this.said = {
+        get title() { return T('{kind} spawn', { kind: spawnKindName(pt.kind) }) + ' · ' + T('spawns in {p} of raids', { p: percent(pt.chance) }); },
+        get lines() {
+          const texts = shareTexts(pt.items);
+          const lines = can.slice(0, 12).map(i => itemSaid(tn[i[0]], i[0]) + ' · ' + (texts.get(i) || percent(i[1])) + ' · ' + canWorth(tn, i[0]));
+          if (can.length > 12) lines.push(T('…and {n} more', { n: can.length - 12 }));
+          if (can.length < pt.items.length) lines.push(notShown(pt.items.length - can.length));
+          if (pt.more) lines.push(lessLikely(pt.more));
+          return [wanted ? T('For {quest}', { quest: wanted[0].name }) : ''].concat([T('If it spawns, one of:')], lines);
+        }
+      };
+    }
+  }
   function drawThings(scale) {
     const LOOT_CELL = prefs.lootCell;
-    thingsDrawn = [];
-    thingsPut = [];
-    questOff = [];
+    // (only a strip of it, the rest moved over, see scrollUnder: what was drawn before is kept, and what's off the
+    // screen is as it was found when drawn whole)
+    const strip = underStrip;
+    if (!strip) {
+      thingsDrawn = [];
+      thingsPut = [];
+      questOff = [];
+    }
     corpsesNow = null;
     showSpawnIndex();
     let found = 0;
@@ -3086,9 +3278,10 @@
     const minePlaces = prefs.myQuestPlaces && !!quests;
     // loot on another floor than the player: fainter, or not drawn at all (a search still finds it)
     const faint = prefs.otherLoot / 100;
+    const cl = cull ? cull.l : 0, ct = cull ? cull.t : 0, cr = cull ? cull.r : vw, cb = cull ? cull.b : vh;
     const onScreen = (x, y) => {
       const s = toScreen(x, y);
-      return s[0] > -30 && s[1] > -30 && s[0] < vw + 30 && s[1] < vh + 30 ? s : null;
+      return s[0] > cl - 30 && s[1] > ct - 30 && s[0] < cr + 30 && s[1] < cb + 30 ? s : null;
     };
     // on another floor than the player (a place [east, north, height])
     // The building (or roofed place) whose floor is shown. With "Loot under roofs at full strength", only what's in
@@ -3112,14 +3305,17 @@
       if (box) t.boxes++; else t.loose++;
     };
     const gone = p => !looking && faint <= 0 && away(p);
-    const close = Math.min(vw, vh) / zoom <= prefs.closeSpan;
+    const close = Math.min(vw, vh) - 2 * underPad <= prefs.closeSpan * zoom;
     const size = Math.min(22, Math.max(12, 6 + zoom * 2.2)) * scale;
     const r = Math.max(2.5, 3.6 * scale);
     const ratio = pixelRatio();
+    // (the pictures put on whole pixels of the screen, at their own size: copied as they are. Between pixels, each was
+    // blended into four, three to six times the work, and thousands of them were most of a drawing of Streets)
+    const snap = v => Math.round(v * ratio) / ratio;
     const put = (s, p, picture) => {
       const w = picture.width / ratio;
       ctx.globalAlpha = away(p) ? Math.max(0.15, faint) : 1;
-      ctx.drawImage(picture, s[0] - w / 2, s[1] - w / 2, w, w);
+      ctx.drawImage(picture, snap(s[0] - w / 2), snap(s[1] - w / 2), w, w);
       ctx.globalAlpha = 1;
       // where it is, for a press on it (see pressed: one on another floor of the building shown goes to that floor)
       thingsPut.push({ x: s[0], y: s[1], r: w / 2, p });
@@ -3287,41 +3483,52 @@
         const rim = on ? '#3ddc5a' : LAYERS.switches.col;
         put(s, w.p, badge(w.light ? 'i:bulb' : 'i:power', '#1a1a24', rim, on ? '#3ddc5a' : SPAWN_INK, 'square', size * 0.9));
         if (match) ring(s, size * 0.85);
-        thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: label + (now ? ' · ' + (on ? T('Switched on') : T('Not switched')) : ''), lines: [plain] } });
+        thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: label + (now ? ' · ' + (on ? T('Switched on') : T('Not switched')) : ''), lines: [switchNote(w, label)] } });
       }
 
+      // (what's known of the containers' insides, and the loot tables for what they can hold: the same for each)
+      const peekNow = !!loot && peeking();
+      const tableNow = lootTable && sameMap(lootTable.loc, map.loc) && lootCan() ? lootTable : null;
       for (const b of shown.boxes) {
+        // (off the screen, not searched for and with nothing in it to count towards a roof's total: nothing more to work out)
+        if (!looking && !peekNow && !onScreen(b.p[0], b.p[1])) continue;
         if (boxHidden(b)) continue;
         if (prefs.loot === 'off') continue;
         // in a raid, only the containers the raid has (not while only what can be there is shown: every one, then)
         if (loot && lootReal() && loot.have && !loot.have.has(b.id)) continue;
         if (gone(b.p)) continue;
         // what's in it: only when it may be known (prefs.peek), and only of the kinds of loot shown
-        const items = loot && peeking() ? loot.inside[b.id] || [] : null;
+        const items = peekNow ? loot.inside[b.id] || [] : null;
         // not known what's in it now (no raid here, or it's not shown): what one can hold, from the loot tables
-        const table = !items && lootTable && sameMap(lootTable.loc, map.loc) && !isHidden('Layer lootSpawns') ? lootTable : null;
+        // (with the loose spawn points switched off too: Filters > Loose loot > Spawn points, 2026-12-11)
+        const table = !items ? tableNow : null;
         const canHits = looking && table ? canHold(table, b.tpl).concat((table.boxForced[b.id] || [])
           .filter(t => kindOn(table.names, t) && (hits((table.names[t] || {}).n) || hits((table.names[t] || {}).s)) && !(table.boxes[b.tpl] || []).some(i => i[0] === t))
           .map(t => (table.names[t] || {}).n || t)) : [];
         const counted = items ? items.filter(i => kindOn(names, i[0])) : null;
         const total = counted ? counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0) : 0;
         const forQuest = !!items && items.some(i => wantedFor(i[0]));
+        // (every quest item it holds for the main story: rimmed in the story's colour)
+        const forStory = forQuest && items.filter(i => wantedFor(i[0])).every(i => ((wants.items.get(i[0]) || wants.fItems.get(i[0]) || [])[0] || {}).story);
         const forFir = !!items && !forQuest && firOn && items.some(i => wants.fir.has(i[0]));
         const forWish = !!items && items.some(i => wished(i[0]));
-        const match = looking && ((items || []).some(i => itemHits(i[0])) || itemHits(b.tpl) || canHits.length > 0);
+        const locked = padlocked(b), lockOff = locked && padlockOff.has(b.id);
+        const lockHits = locked && (hits(T('Padlock')) || hits('padlock'));
+        const match = looking && ((items || []).some(i => itemHits(i[0])) || itemHits(b.tpl) || canHits.length > 0 || lockHits);
         // in a raid: the ones worth looking in, and every one up close; out of a raid, where they stand, up close
         const worth = !!items && total >= minWorth() && total > 0;
-        if (looking ? !match : isHidden('Layer boxes') || !(worth || close || forQuest || forFir || forWish)) continue;
+        if (looking ? !match : isHidden('Layer boxes') || !(worth || close || forQuest || forFir || forWish || prefs.allBoxes)) continue;
         found++;
         if (worth && !looking) inBuilding(b, b.p, total, true);
         if (match) {
           for (const i of items || []) if (itemHits(i[0])) note(nameOf(i[0]), T('In a container'), b.p);
           if (itemHits(b.tpl)) note(nameOf(b.tpl), T('Container'), b.p, 'objects');
+          if (lockHits) note(nameOf(b.tpl), T('Padlocked container'), b.p, 'objects');
           for (const name of canHits) note(name, T('Can be in a container'), b.p);
         }
         const s = onScreen(b.p[0], b.p[1]);
         if (!s) continue;
-        const rim = forQuest ? LAYERS.quest.col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
+        const rim = forQuest ? (forStory ? LAYERS.story : LAYERS.quest).col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
         const square = prefs.containerStyle === 'square';
         const markSize = size * prefs.containerScale * (square ? .4 : 1);
         const icon = square ? badge('', rim, rim, '', 'tile', markSize)
@@ -3332,6 +3539,14 @@
         else if (forFir) ring(s, ringRadius, LAYERS.firItems.col);
         else if (forWish) ring(s, ringRadius, WISH_COL);
         if (forWish) star(s, ringRadius);
+        // a padlock on it: a small lock at its top left (the wishlist's star is at the top right), green once shot off
+        if (locked) {
+          const pad = badge(lockOff ? 'i:unlocked' : 'i:lock', '#1a1a24', lockOff ? '#3ddc5a' : LAYERS.locks.col, lockOff ? '#3ddc5a' : LAYERS.locks.col, 'round', Math.max(13, markSize * .75));
+          const w = pad.width / ratio, at = Math.max(6, markSize * .5);
+          ctx.globalAlpha = away(b.p) ? Math.max(0.15, faint) : 1;
+          ctx.drawImage(pad, snap(s[0] - at - w / 2 + 1), snap(s[1] - at - w / 2 + 1), w, w);
+          ctx.globalAlpha = 1;
+        }
         // (what the box by the pointer lists: worked out only when the container is pointed at)
         const listed = () => {
           const lines = (counted || []).slice().sort((a, c) => worthOf(c[0], c[1]) - worthOf(a[0], a[1])).slice(0, 10)
@@ -3340,98 +3555,119 @@
           if (items && !items.length) lines.push(T('Empty'));
           else if (items && items.length > counted.length) lines.push(notShown(items.length - counted.length));
           if (b.key) lines.push(T('Key:') + ' ' + nameOf(b.key));
+          if (locked) lines.push(lockOff ? T('Its padlock has been shot off') : T('Padlocked: shoot the lock off to open it'));
           if (table && (table.boxes[b.tpl] || table.boxForced[b.id])) {
             const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]))
-              .sort((a, c) => ((tn[c[0]] || {}).p || 0) - ((tn[a[0]] || {}).p || 0));
+              .sort((a, c) => moneyMid(tn[c[0]]) - moneyMid(tn[a[0]]));
             const there = table.boxChance[b.id];
             if (there !== undefined && there < 1) lines.push(T('There in {p} of raids', { p: percent(there) }));
             // (the kinds of loot left off in Options leave out what it can hold of them: say so, not an empty list)
             if (can.length) lines.push(T('Can hold:'));
-            for (const i of can.slice(0, 12)) lines.push('   ' + ((tn[i[0]] || {}).s || (tn[i[0]] || {}).n || i[0]) + ' · ' + percent(i[1]) + ' · ' + canWorth(tn, i[0]));
+            for (const i of can.slice(0, 12)) lines.push('   ' + itemSaid(tn[i[0]], i[0]) + ' · ' + percent(i[1]) + ' · ' + canWorth(tn, i[0]));
             if (can.length > 12) lines.push('   ' + T('…and {n} more', { n: can.length - 12 }));
             if (all.length > can.length) lines.push(notShown(all.length - can.length));
+            // the way to see it all, as for a bot's bags (a mouse: Shift held while pointing)
+            if (canHover.matches && can.length) lines.push(T('Hold Shift to see what it can hold, by kind'));
           }
           return lines;
         };
+        // Shift held: what it can hold in columns, one for each kind of loot (dearest first, as by the pointer), each
+        // with how many things of that kind it can hold; a long column cut short (pressed, the card has every one)
+        const byKind = () => {
+          if (!fullInventory || !table || !(table.boxes[b.tpl] || table.boxForced[b.id])) return null;
+          const tn = table.names, can = boxPool(table, b).filter(i => kindOn(tn, i[0]));
+          if (!can.length) return null;
+          const groups = new Map(LOOT_KINDS.map(k => [k[0], []]));
+          for (const i of can) (groups.get((tn[i[0]] || {}).g) || groups.get('other')).push(i);
+          const kinds = LOOT_KINDS.filter(k => groups.get(k[0]).length);
+          const rows = kinds.length <= 5 ? 16 : kinds.length <= 10 ? 10 : 8;
+          const cols = kinds.map(([k, label]) => {
+            const list = groups.get(k).sort((a, c) => moneyMid(tn[c[0]]) - moneyMid(tn[a[0]]));
+            const out = [label + ' (' + list.length + '):'];
+            for (const i of list.slice(0, rows)) out.push(itemSaid(tn[i[0]], i[0]) + ' · ' + percent(i[1]) + ' · ' + canWorth(tn, i[0]));
+            if (list.length > rows) out.push(T('…and {n} more', { n: list.length - rows }));
+            return out;
+          });
+          if (full) cols[cols.length - 1].push(T('Press it to keep the whole list open, by kind'));
+          return cols;
+        };
         // pressed: everything it can hold, in a card that stays (see openSpawnCard)
-        const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? () => {
+        // (byKind: pressed with Shift held, as the box by the pointer shows it then: by kind of loot, see openSpawnCard)
+        const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? byKind => {
           const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]));
           const there = table.boxChance[b.id];
-          return { title: nameOf(b.tpl), sub: there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : '',
-            rows: can.map(i => spawnRow(tn, i)), hidden: all.length - can.length };
+          const sub = [locked ? (lockOff ? T('Its padlock has been shot off') : T('Padlocked: shoot the lock off to open it')) : '',
+            there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : ''].filter(Boolean).join(' · ');
+          return { title: nameOf(b.tpl), sub, byKind: !!byKind,
+            rows: can.map(i => Object.assign(spawnRow(tn, i), { g: lootKindAt((tn[i[0]] || {}).g) })), hidden: all.length - can.length };
         } : null;
-        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, tip: { title: nameOf(b.tpl) + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); } } });
+        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, box: b, table, tip: { title: nameOf(b.tpl) + (locked && !lockOff ? ' (' + T('padlocked') + ')' : '') + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); }, get bags() { return byKind(); }, bagW: 340 } });
       }
 
       // Where loose loot can spawn: a hollow ring each, in the colour of the dearest thing it can spawn of the kinds
       // shown, worth at least what's asked (however close); a search rings the points that can spawn what's searched for.
       if (lootTable && sameMap(lootTable.loc, map.loc) && !isHidden('Layer lootSpawns')) {
         const tn = lootTable.names;
-        const pictures = Math.min(vw, vh) / zoom <= Math.max(prefs.closeSpan, SPAWN_PICTURES);
+        const pictures = (Math.min(vw, vh) - 2 * underPad) / zoom <= Math.max(prefs.closeSpan, SPAWN_PICTURES);
         const tnHits = tpl => hits((tn[tpl] || {}).n) || hits((tn[tpl] || {}).s);
+        // (what each point can spawn of the kinds shown, and whether that's searched for, kept while the search and
+        // the kinds shown stay as they are: worked out again for all of them every frame, it took most of a zoom's
+        // frames on a map full of spawn points)
+        if (canMemo.key !== holdKey || canMemo.table !== lootTable) canMemo = { key: holdKey, table: lootTable };
+        const least = minWorth(), questHid = isHidden('Layer quest'), storyHid = isHidden('Layer story');
+        const mark = Math.max(size, 20 * scale), ringR = r * 0.95;
         for (const pt of lootTable.points) {
-          const can = pt.items.filter(i => kindOn(tn, i[0]));
+          // (off the screen and not searched for: nothing more to work out. Most of the map's thousands are, and they
+          // were all gone through in full every frame of a zoom)
+          let s = null;
+          if (!looking && !(s = onScreen(pt.x, pt.y))) continue;
+          if (pt.canMemo !== canMemo) {
+            pt.canMemo = canMemo;
+            pt.can = pt.items.filter(i => kindOn(tn, i[0]));
+            pt.canHit = looking && pt.can.some(i => tnHits(i[0]));
+            pt.best = pt.can.length ? moneyMid(tn[pt.can[0][0]]) : 0;
+            if (!pt.p) pt.p = [pt.x, pt.y, pt.z];
+          }
+          const can = pt.can;
           if (!can.length) continue;
-          const best = (tn[can[0][0]] || {}).p || 0;
-          const match = looking && can.some(i => tnHits(i[0]));
+          const best = pt.best;
+          const match = looking && pt.canHit;
           // a quest item's: with the quest items' switch, whatever it's worth; only the player's quests' while those are asked for
           const wanted = pt.quest && mine ? can.map(i => wants.items.get(i[0]) || wants.fItems.get(i[0])).find(Boolean) : null;
-          if (pt.quest && !looking && (isHidden('Layer quest') || (mine && !wanted))) continue;
-          if (looking ? !match : (!pt.quest && best < minWorth()) || gone([pt.x, pt.y, pt.z])) continue;
+          if (pt.quest && !looking && ((pt.story ? storyHid : questHid) || (mine && !wanted))) continue;
+          if (looking ? !match : (!pt.quest && best < least) || gone(pt.p)) continue;
           found++;
           if (match) for (const i of can) if (tnHits(i[0])) note((tn[i[0]] || {}).n || i[0], T('Can spawn'), [pt.x, pt.y]);
-          const s = onScreen(pt.x, pt.y);
-          if (!s) continue;
+          if (looking && !(s = onScreen(pt.x, pt.y))) continue;
           // zoomed in: its kind's picture, rimmed in its worth's colour; from further out a ring of that colour
           const pictured = pt.quest || (pictures && !!SPAWN_GLYPH[pt.kind]);
-          const mark = Math.max(size, 20 * scale);
           if (pictured) {
             // (a quest item's: the quest items' diamond, dark, since it's where one can be and not one seen there)
-            if (pt.quest) put(s, [pt.x, pt.y, pt.z], badge('!', '#1a1a24', LAYERS.quest.col, LAYERS.quest.col, 'diamond', size));
-            else put(s, [pt.x, pt.y, pt.z], badge(SPAWN_GLYPH[pt.kind], '#1a1a24', worthCol(best), SPAWN_INK, 'round', mark));
+            if (pt.quest) { const qc = (pt.story ? LAYERS.story : LAYERS.quest).col; put(s, pt.p, badge('!', '#1a1a24', qc, qc, 'diamond', size)); }
+            else put(s, pt.p, badge(SPAWN_GLYPH[pt.kind], '#1a1a24', worthCol(best), SPAWN_INK, 'round', mark));
           } else {
-            ctx.globalAlpha = away([pt.x, pt.y, pt.z]) ? Math.max(0.15, faint) : 0.9;
-            ctx.beginPath();
-            ctx.arc(s[0], s[1], r * 0.95, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(16,17,18,0.55)';
-            ctx.fill();
-            ctx.lineWidth = 3.2;
-            ctx.strokeStyle = '#000';
-            ctx.stroke();
-            ctx.lineWidth = 1.8;
-            ctx.strokeStyle = worthCol(best);
-            ctx.stroke();
+            // (the same ring, drawn once per colour and size and stamped: thousands of these on a map zoomed out, each
+            // its own path filled and stroked twice, took most of a frame on a phone)
+            const pic = spawnRing(worthCol(best), ringR, ratio), w = pic.width / ratio;
+            ctx.globalAlpha = away(pt.p) ? Math.max(0.15, faint) : 0.9;
+            ctx.drawImage(pic, snap(s[0] - w / 2), snap(s[1] - w / 2), w, w);
             ctx.globalAlpha = 1;
           }
           if (match) ring(s, pictured ? mark * 0.9 : r + 5);
           // what the box by the pointer says of it: worked out only when it's pointed at (there are thousands of
           // these, drawn again every frame in a raid)
-          thingsDrawn.push({
-            x: s[0], y: s[1], r: pictured ? mark * 0.55 : r * 1.3,
-            // pressed: everything it can spawn, in a card that stays (see openSpawnCard)
-            full: () => ({
-              title: T('{kind} spawn', { kind: spawnKindName(pt.kind) }), sub: T('spawns in {p} of raids', { p: percent(pt.chance) }),
-              rows: (texts => can.map(i => spawnRow(tn, i, texts)))(shareTexts(pt.items)), hidden: pt.items.length - can.length, more: pt.more
-            }),
-            tip: {
-              get title() { return T('{kind} spawn', { kind: spawnKindName(pt.kind) }) + ' · ' + T('spawns in {p} of raids', { p: percent(pt.chance) }); },
-              get lines() {
-                const texts = shareTexts(pt.items);
-                const lines = can.slice(0, 12).map(i => ((tn[i[0]] || {}).s || (tn[i[0]] || {}).n || i[0]) + ' · ' + (texts.get(i) || percent(i[1])) + ' · ' + canWorth(tn, i[0]));
-                if (can.length > 12) lines.push(T('…and {n} more', { n: can.length - 12 }));
-                if (can.length < pt.items.length) lines.push(notShown(pt.items.length - can.length));
-                if (pt.more) lines.push(lessLikely(pt.more));
-                return [wanted ? T('For {quest}', { quest: wanted[0].name }) : ''].concat([T('If it spawns, one of:')], lines);
-              }
-            }
-          });
+          thingsDrawn.push(new SpawnSpot(s[0], s[1], pictured ? mark * 0.55 : r * 1.3, pt, can, tn, wanted));
         }
       }
 
       // the places quests send you: the player's quests', or every quest's
-      if (!isHidden('Layer questZones') && quests) {
+      if ((!isHidden('Layer questZones') || !isHidden('Layer storyZones')) && quests) {
         for (const z of shown.zones) {
           const want = wants.zones.get(z.id) || wants.fZones.get(z.id);
+          // a place of the main story: with its own switch and colour
+          const story = want ? !!want[0].story : quests.storyZones.has(z.id);
+          if (isHidden(story ? 'Layer storyZones' : 'Layer questZones')) continue;
+          const zc = (story ? LAYERS.story : LAYERS.quest).col;
           const quest = want ? want[0].name + (want[2] ? ' · ' + want[2] : '') : minePlaces ? null : quests.zones[z.id];
           if (!quest) continue;
           const goal = want ? want[1].text : '';
@@ -3439,9 +3675,9 @@
           found++;
           note(quest, T('Quest'), z.p, 'quests');
           const s = onScreen(z.p[0], z.p[1]);
-          if (!s) { if (want) questOff.push({ p: z.p, t: quest }); continue; }
-          put(s, z.p, badge('i:star', LAYERS.quest.col, '#0c0c12', '#0c0c12', 'round', size * 1.1));
-          if (want || zoom >= 3) label(quest, 11 * scale, s[0], s[1] + size * 0.7, s[1] - size * 0.7, LAYERS.quest.col, away(z.p) ? 0.5 : 1);
+          if (!s) { if (want && !strip) questOff.push({ p: z.p, t: quest }); continue; }
+          put(s, z.p, badge('i:star', zc, '#0c0c12', '#0c0c12', 'round', size * 1.1));
+          if (want || zoom >= 3) label(quest, 11 * scale, s[0], s[1] + size * 0.7, s[1] - size * 0.7, zc, away(z.p) ? 0.5 : 1);
           thingsDrawn.push({ x: s[0], y: s[1], r: size * 0.6, tip: { title: quest, lines: [goal, want && want[2] ? T("{who}'s quest", { who: want[2] }) : '', want && want[0].trader ? T('From {trader}', { trader: want[0].trader }) : '', want ? '' : T('Not a quest you have started')] } });
         }
       }
@@ -3511,8 +3747,10 @@
       // "Rough areas only": loose loot isn't drawn where it lies; what a square of LOOT_CELL metres holds is added up
       // and drawn as one circle in the square's middle (quest items, and what a search finds, are still shown)
       const cells = new Map();
-      // quest items over the rest
-      const order = loot.loose.slice().sort((a, b) => (a.q ? 1 : 0) - (b.q ? 1 : 0));
+      const namesTaken = [];
+      // quest items over the rest; the rest dearest first, so they're named first (a name that would land on one
+      // written already is left off: a cheap gun's long name took a Bronze lion's place)
+      const order = loot.loose.slice().sort((a, b) => (a.q ? 1 : 0) - (b.q ? 1 : 0) || (b.worth || 0) - (a.worth || 0));
       for (const it of order) {
         const want = mine ? wants.items.get(it.tpl) || wants.fItems.get(it.tpl) : null;
         // a quest item of a quest the player (or a friend) hasn't started is left off, while only theirs are shown
@@ -3523,7 +3761,8 @@
         const fir = !quest && firOn ? wants.fir.get(it.tpl) : null;
         const onWish = !quest && wished(it.tpl);
         const match = looking && itemHits(it.tpl);
-        if (looking ? !match : quest ? isHidden('Layer quest') : fir ? gone([it.x, it.y, it.z])
+        const story = quest && it.sq && !(want && !want[0].story);
+        if (looking ? !match : quest ? isHidden(story ? 'Layer story' : 'Layer quest') : fir ? gone([it.x, it.y, it.z])
           : onWish ? isHidden('Layer loose') || gone([it.x, it.y, it.z])
           : isHidden('Layer loose') || it.worth < minWorth() || !kindOn(names, it.tpl) || gone([it.x, it.y, it.z])) continue;
         found++;
@@ -3539,9 +3778,9 @@
           continue;
         }
         const s = onScreen(it.x, it.y);
-        if (!s) { if (want) questOff.push({ p: [it.x, it.y], t: nameOf(it.tpl) }); continue; }
+        if (!s) { if (want && !strip) questOff.push({ p: [it.x, it.y], t: nameOf(it.tpl) }); continue; }
         if (quest) {
-          put(s, [it.x, it.y, it.z], badge('!', LAYERS.quest.col, '#0c0c12', '#0c0c12', 'diamond', size * 1.05));
+          put(s, [it.x, it.y, it.z], badge('!', (story ? LAYERS.story : LAYERS.quest).col, '#0c0c12', '#0c0c12', 'diamond', size * 1.05));
         } else if (fir) {
           put(s, [it.x, it.y, it.z], badge('i:fir', LAYERS.firItems.col, '#0c0c12', '#0c0c12', 'hex', size * 0.95));
         } else if (onWish) {
@@ -3563,9 +3802,11 @@
         if (match) ring(s, marked ? size * 0.9 : r + 4);
         else if (onWish && !wishBadge) ring(s, size * 0.9, WISH_COL);
         if (onWish && !wishBadge) star(s, size * 0.9);
-        const short = (names[it.tpl] || {}).s || nameOf(it.tpl);
+        const short = names[it.tpl] ? itemShort(names[it.tpl], it.tpl) : nameOf(it.tpl);
         const named = match || (marked && zoom >= 3) || (prefs.itemNames && close);
-        if (named) write(short, 10 * scale, s[0], s[1] + (marked ? size * 0.7 : r * 1.3), quest ? LAYERS.quest.col : fir ? LAYERS.firItems.col : wishBadge ? WISH_COL : '#e8e9eb', away([it.x, it.y, it.z]) ? 0.5 : 0.95);
+        // (an ordinary thing's name only where it doesn't land on a name already written: close together, the names
+        // were written over each other and none could be read)
+        if (named) write(short, 10 * scale, s[0], s[1] + (marked ? size * 0.7 : r * 1.3), quest ? (story ? LAYERS.story : LAYERS.quest).col : fir ? LAYERS.firItems.col : wishBadge ? WISH_COL : '#e8e9eb', away([it.x, it.y, it.z]) ? 0.5 : 0.95, match || marked ? null : namesTaken, namesTaken);
         // its worth beside its name, in its colour as a container's is (a quest item says whose quest instead)
         const whose = w => w && w[2] ? T("{who}'s quest", { who: w[2] }) : '';
         const why = want ? want[0].name + (want[1].text ? ': ' + want[1].text : '') : it.q ? T('Quest item') : '';
@@ -3630,7 +3871,7 @@
   }
 
   // A spawn point's or a container's whole list, kept open when it's pressed (the box by the pointer shows only the
-  // first dozen): a column of rows each, more columns to the right when there are many, sorted by pressing a
+  // first dozen): one column of rows, scrolled when they're many (side by side they covered the screen), sorted by pressing a
   // column's heading (chance or flea price, dearest or likeliest first; pressed again, the other way).
   // what a container can hold, as [tpl, chance] lists: what's always put in that one (quest items), then what its kind
   // can hold (less what's always in it)
@@ -3645,7 +3886,7 @@
   // [tpl, chance] from the loot table: the row the card shows
   function spawnRow(tn, i, texts) {
     const t = tn[i[0]] || {};
-    return { n: t.s || t.n || i[0], c: i[1], w: t.p || 0, each: t.g === 'money', cs: texts && texts.get(i) };
+    return { n: itemSaid(t, i[0]), c: i[1], w: moneyMid(t), ws: t.g === 'money' ? moneySaid(t, i[0]) : '', cs: texts && texts.get(i) };
   }
   // the shares of one draw ([tpl, share], "if it spawns, one of"), shown so they add up as the shares do (100%):
   // each rounded as percent() would (whole from 10%, a tenth below), then the tenths that rounding lost or gained
@@ -3672,9 +3913,13 @@
     return out;
   }
   let spawnCard = null, spawnSort = { by: 'c', down: true };
+  // the kinds of loot shut in a container's card by kind (see openSpawnCard), by LOOT_KINDS key
+  const kindsShut = new Set();
   function closeSpawnCard() {
     if (!spawnCard) return false;
     spawnCard.remove();
+    if (spawnCard.pin) spawnCard.pin.remove();
+    if (spawnCard.tether) spawnCard.tether.remove();
     spawnCard = null;
     return true;
   }
@@ -3688,22 +3933,50 @@
     const head = card.appendChild(el('div', 'tipHead'));
     head.appendChild(el('strong', '', what.title));
     if (what.sub) head.appendChild(el('span', 'more', what.sub));
+    // a container's: its list by kind of loot (Gear, Medical...), or as one list; Shift held as it's pressed: by kind
+    if (what.rows.some(r => Number.isInteger(r.g))) {
+      const kinds = head.appendChild(el('button', 'scKinds', T('By kind')));
+      kinds.type = 'button';
+      kinds.title = T('Its list by kind of loot, or as one list (Shift held as it\'s pressed: by kind)');
+      kinds.classList.toggle('on', !!what.byKind);
+      kinds.addEventListener('click', () => { what.byKind = !what.byKind; kinds.classList.toggle('on', what.byKind); fill(); });
+    }
     const shut = head.appendChild(el('button', 'scClose', '×'));
     shut.type = 'button';
     shut.title = T('Close');
     shut.addEventListener('click', closeSpawnCard);
+    // by kind: a chip for each kind under the title, pressed to go to that kind (and open it if it's shut); the one
+    // being looked at lit as it's scrolled (see lit)
+    const index = card.appendChild(el('div', 'scIndex'));
     const body = card.appendChild(el('div', 'scCols'));
     const foot = card.appendChild(el('div', 'tipNote'));
+    let heads = [];
+    // (the column headings' height: a kind's heading sticks under them while its rows are scrolled through. Measured
+    // once the card is on the page: measured before, it was 0 and the kinds' headings covered the column headings.)
+    const headH = () => {
+      const thead = body.querySelector('thead'), h = thead ? thead.offsetHeight : 0;
+      if (h && body.style.getPropertyValue('--headH') !== h + 'px') body.style.setProperty('--headH', h + 'px');
+      return h;
+    };
+    const lit = () => {
+      if (!heads.length) return;
+      const at = body.scrollTop + headH() + 2;
+      let on = heads[0];
+      for (const h of heads) if (h.row.offsetTop <= at) on = h;
+      for (const h of heads) h.chip.classList.toggle('on', h === on);
+    };
+    body.addEventListener('scroll', lit, { passive: true });
     const fill = () => {
       body.textContent = '';
+      index.textContent = '';
+      heads = [];
       const { by, down } = spawnSort;
       const rows = what.rows.slice().sort((a, b) => {
         const d = by === 'n' ? a.n.localeCompare(b.n) : (a[by] - b[by]) || a.n.localeCompare(b.n);
         return down ? -d : d;
       });
-      // as many rows a column as fit the screen (at most 20), so a long list goes across, not down
-      const per = Math.max(6, Math.min(20, Math.floor((window.innerHeight - 170) / 21)));
-      for (let at = 0; at < rows.length; at += per) {
+      body.scrollTop = 0;
+      if (rows.length) {
         const table = body.appendChild(el('table', 'scTable'));
         const top = table.appendChild(el('thead')).appendChild(el('tr'));
         for (const [key, name] of [['n', T('Item')], ['c', T('Chance')], ['w', T('Flea')]]) {
@@ -3715,37 +3988,148 @@
           });
         }
         const list = table.appendChild(el('tbody'));
-        for (const r of rows.slice(at, at + per)) {
-          const tr = list.appendChild(el('tr'));
-          tr.appendChild(el('td', 'name', r.n)).title = r.n;
-          tr.appendChild(el('td', 'num chance', r.cs || percent(r.c)));
-          const w = tr.appendChild(el('td', 'num worth', r.w ? roubles(r.w) + (r.each ? ' ' + T('each') : '') : '—'));
-          if (r.w) w.style.color = worthCol(r.w);
+        // by kind: a heading for each kind (and how many of it), its rows under it sorted as the rest are
+        const order = what.byKind ? LOOT_KINDS.map((k, i) => i).filter(i => rows.some(r => r.g === i)) : [null];
+        for (const g of order) {
+          const these = g === null ? rows : rows.filter(r => r.g === g);
+          // (a kind's heading pressed: its rows shut or open again; kept so for the next card too)
+          const shut = g !== null && kindsShut.has(LOOT_KINDS[g][0]);
+          if (g !== null) {
+            const row = list.appendChild(el('tr', 'scGroup' + (shut ? ' shut' : '')));
+            const cell = row.appendChild(el('td', '', (shut ? '▸ ' : '▾ ') + LOOT_KINDS[g][1] + ' (' + these.length + ')'));
+            cell.colSpan = 3;
+            cell.title = shut ? T('Press to open') : T('Press to shut');
+            cell.addEventListener('click', () => {
+              const k = LOOT_KINDS[g][0];
+              if (kindsShut.has(k)) kindsShut.delete(k); else kindsShut.add(k);
+              const top = body.scrollTop;
+              fill();
+              body.scrollTop = top;
+              lit();
+            });
+            const chip = index.appendChild(el('button', 'scChip' + (shut ? ' shut' : ''), LOOT_KINDS[g][1]));
+            chip.title = LOOT_KINDS[g][1] + ' (' + these.length + ')';
+            chip.type = 'button';
+            chip.addEventListener('click', () => {
+              if (kindsShut.delete(LOOT_KINDS[g][0])) fill();
+              const head = heads.find(h => h.g === g);
+              if (head) body.scrollTop = head.row.offsetTop - headH();
+              lit();
+            });
+            heads.push({ g, row, chip });
+          }
+          if (shut) continue;
+          for (const r of these) {
+            const tr = list.appendChild(el('tr'));
+            tr.appendChild(el('td', 'name', r.n)).title = r.n;
+            tr.appendChild(el('td', 'num chance', r.cs || percent(r.c)));
+            const w = tr.appendChild(el('td', 'num worth', r.ws || (r.w ? roubles(r.w) : '—')));
+            if (r.w) w.style.color = worthCol(r.w);
+          }
         }
       }
+      index.hidden = heads.length < 2;
+      lit();
       foot.textContent = [TP(what.rows.length, '{n} thing', '{n} things'), what.hidden > 0 ? notShown(what.hidden) : '', what.more ? lessLikely(what.more) : ''].filter(Boolean).join(' · ');
       if (!what.rows.length) body.appendChild(el('div', 'tipNote', T('Empty')));
     };
     fill();
+    // a loose point's list the server cut short: the rest asked for now and put in with the others (the footer said
+    // "…and 125 less likely things", and there was no way to see them)
+    if (what.rest) {
+      foot.textContent += ' · ' + T('loading the rest…');
+      fetch(what.rest).then(r => r.json()).then(answer => {
+        if (spawnCard !== card || !answer || !Array.isArray(answer.rest)) return;
+        const tn = Object.assign({}, answer.names || {}, lootTable ? lootTable.names : {});
+        const got = answer.rest.filter(i => Array.isArray(i) && typeof i[0] === 'string');
+        const shown = got.filter(i => kindOn(tn, i[0]));
+        what.rows = what.rows.concat(shown.map(i => spawnRow(tn, i)));
+        what.hidden = (what.hidden || 0) + got.length - shown.length;
+        what.more = null;
+        const top = body.scrollTop;
+        fill();
+        body.scrollTop = top;
+      }).catch(() => { if (spawnCard === card) fill(); });
+    }
     document.body.appendChild(card);
-    // beside where it was pressed, kept on the screen
-    const box = card.getBoundingClientRect();
-    const left = sx + 16 + box.width <= window.innerWidth - 8 ? sx + 16 : Math.max(8, sx - 16 - box.width);
-    card.style.left = Math.min(left, Math.max(8, window.innerWidth - 8 - box.width)) + 'px';
-    card.style.top = Math.max(8, Math.min(sy - 20, window.innerHeight - 8 - box.height)) + 'px';
+    // beside where it was pressed, clear of the bar and the open panels
+    const box = card.getBoundingClientRect(), room = cardRoom(box.width);
+    card.wide = box.width;
+    card.tall = box.height;
+    card.x = sx + 16 + box.width <= room.right ? sx + 16 : sx - 16 - box.width;
+    card.y = sy - 20;
+    card.style.left = card.style.top = '0';
+    card.moved = '';
+    if (at) {
+      card.at = at;
+      card.from = toScreen(at[0], at[1]);
+      // what it's about ringed on the map, and a thin line from that to the card, so which one it is can be told
+      // however the map is moved (see keepSpawnCard)
+      card.tether = document.body.appendChild(el('div', 'scTether'));
+      card.pin = document.body.appendChild(el('div', 'scPin'));
+    }
+    putSpawnCard(card, 0, 0, room);
+    if (at) keepSpawnCard();
+    lit();
     $('tip').hidden = true;
-    if (at) { card.at = at; card.from = toScreen(at[0], at[1]); card.moved = ''; }
   }
-  // The card open moved with the map, so it stays beside what it's about; out of sight while that's off the screen
+  // The part of the screen a card may cover: under the bar, between the raid list and the menu when they're open
+  // (the whole width where they leave too little, as on a phone)
+  function cardRoom(wide) {
+    const shown = id => { const e = $(id), r = e && !e.hidden ? e.getBoundingClientRect() : null; return r && r.width && r.height ? r : null; };
+    const bar = shown('bar'), side = shown('side'), menu = shown('panel'), W = window.innerWidth;
+    const room = { left: 8, right: W - 8, top: bar && bar.top < 80 ? bar.bottom + 8 : 8, bottom: window.innerHeight - 8 };
+    let left = room.left, right = room.right;
+    for (const r of [side, menu]) {
+      if (!r) continue;
+      if (r.left + r.right < W) left = Math.max(left, r.right + 8);
+      else right = Math.min(right, r.left - 8);
+    }
+    if (right - left >= wide) { room.left = left; room.right = right; }
+    return room;
+  }
+  // (where it is put: kept in its room; how far that is from where it'd be beside what it's about, off: how far it was
+  // when it was opened, kept in its room then too)
+  function putSpawnCard(card, dx, dy, room) {
+    const x = Math.max(room.left, Math.min(card.x + dx, room.right - card.wide));
+    const y = Math.max(room.top, Math.min(card.y + dy, room.bottom - card.tall));
+    const move = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
+    if (move !== card.moved) { card.style.transform = move; card.moved = move; }
+    const off = Math.hypot(x - card.x - dx, y - card.y - dy);
+    if (card.off === undefined) card.off = off;
+    return { x, y, off: off - card.off };
+  }
+  // The card open moved with the map, so it stays beside what it's about (as far as its room goes); out of sight
+  // while that's off the screen
   function keepSpawnCard() {
     const card = spawnCard;
     if (!card || !card.at) return;
+    const now = performance.now();
+    // (measured a few times a second, not every frame: a panel may open, or the window change size)
+    if (!card.room || now - card.roomAt > 250) {
+      card.wide = card.offsetWidth;
+      card.tall = card.offsetHeight;
+      card.room = cardRoom(card.wide);
+      card.roomAt = now;
+    }
     const s = toScreen(card.at[0], card.at[1]);
-    const move = 'translate(' + Math.round(s[0] - card.from[0]) + 'px,' + Math.round(s[1] - card.from[1]) + 'px)';
-    if (move !== card.moved) { card.style.transform = move; card.moved = move; }
-    const gone = s[0] < 0 || s[1] < 0 || s[0] > vw || s[1] > vh;
-    if (gone !== !!card.gone) { card.gone = gone; card.style.visibility = gone ? 'hidden' : ''; }
+    const put = putSpawnCard(card, s[0] - card.from[0], s[1] - card.from[1], card.room);
+    // Shut once what it's about has gone off the screen, or the card can't keep beside it any more (held at the
+    // screen's edge while that went on past it, it slid about over the map, and which container it was about couldn't
+    // be told, 2026-12-19). (It was hidden while that was off the screen, and came back.)
+    if (s[0] < 0 || s[1] < 0 || s[0] > vw || s[1] > vh || put.off > SPAWN_CARD_DRIFT) { closeSpawnCard(); return; }
+    // the ring round it, and the line from it to the nearest point of the card's edge
+    const r = 13, px = Math.round(s[0]), py = Math.round(s[1]);
+    const pin = 'translate(' + (px - r) + 'px,' + (py - r) + 'px)';
+    if (card.pin.style.transform !== pin) card.pin.style.transform = pin;
+    const ex = Math.max(put.x, Math.min(px, put.x + card.wide)), ey = Math.max(put.y, Math.min(py, put.y + card.tall));
+    const len = Math.max(0, Math.hypot(ex - px, ey - py) - r);
+    const angle = Math.atan2(ey - py, ex - px);
+    const line = 'translate(' + (px + Math.cos(angle) * r) + 'px,' + (py + Math.sin(angle) * r) + 'px) rotate(' + angle + 'rad) scaleX(' + len + ')';
+    if (card.tether.style.transform !== line) card.tether.style.transform = line;
   }
+  // how far (pixels) the card may be held off from where it'd be beside what it's about before it shuts
+  const SPAWN_CARD_DRIFT = 120;
 
   // the name and worth of what's pointed at, by the pointer
   function showTip(found, sx, sy) {
@@ -3757,8 +4141,9 @@
       // What it says comes as words with " · " between their parts ("Bitcoin ×2 · 1,520,000 ₽ · quest"). Set out
       // here: the name on the left, then a column each for a chance and a worth, the worth in its colour.
       const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-      const isWorth = t => /^[\d,]+ ₽$/.test(t), isChance = t => /^<?[\d.]+%$/.test(t);
-      const worthOf = t => +t.replace(/[^\d]/g, '') || 0;
+      // (a range, money's "5,500–13,500 ₽": coloured by its middle)
+      const isWorth = t => /^[\d,]+(–[\d,]+)? ₽$/.test(t) || moneyWorths.has(t), isChance = t => /^<?[\d.]+%$/.test(t);
+      const worthOf = t => { if (moneyWorths.has(t)) return moneyWorths.get(t); const v = t.split('–').map(x => +x.replace(/[^\d]/g, '') || 0); return v.length > 1 ? (v[0] + v[1]) / 2 : v[0]; };
       const cells = (row, parts) => {
         for (const part of parts) {
           if (isWorth(part)) { const c = el('span', 'worth', part); c.style.color = worthCol(worthOf(part)); row.appendChild(c); }
@@ -3781,7 +4166,10 @@
       // a bot's: what it is and how it is on the left, what it wears and carries on the right (side), so the card is
       // wide rather than long; one column on a narrow screen
       const side = found.tip.side && found.tip.side.some(Boolean) ? found.tip.side : null;
-      tip.classList.toggle('cols', !!side);
+      // (Shift held over a bot: all it carries, a column for each bag, in place of the rest)
+      const bags = found.tip.bags || null;
+      tip.classList.toggle('cols', !!side && !bags);
+      tip.classList.toggle('full', !!bags);
       const fill = (box, lines) => {
       let list = null;
       for (const line of lines) {
@@ -3809,7 +4197,23 @@
         list.appendChild(row);
       }
       };
-      if (side) {
+      if (bags) {
+        const cols = el('div', 'tipBags');
+        // (as many columns side by side as fit the screen, the rest on rows under them: a container's kinds of loot can
+        // be a dozen or more; theirs are wider, bagW, so names aren't cut short)
+        const per = found.tip.bagW || 150;
+        if (found.tip.bagW) {
+          // a container's: its kinds one after another down newspaper columns, as many as fit (four at most), so a
+          // long kind and a short one don't leave a gap beside the short one (in a grid, each row of kinds was as tall
+          // as its longest, 2026-12-19)
+          const n = Math.max(1, Math.min(bags.length, 4, Math.floor((Math.min(window.innerWidth - 16, 1400) - 2) / per)));
+          cols.classList.add('flow');
+          cols.style.columnCount = n;
+          cols.style.width = n * per + 'px';
+        } else cols.style.setProperty('--bags', Math.max(1, Math.min(bags.length, Math.floor((Math.min(vw, 1200) - 16) / per))));
+        for (const lines of bags) { const col = el('div', 'tipCol'); fill(col, lines); cols.appendChild(col); }
+        tip.appendChild(cols);
+      } else if (side) {
         const cols = el('div', 'tipCols'), left = el('div', 'tipCol'), right = el('div', 'tipCol');
         fill(left, found.tip.lines);
         fill(right, side);
@@ -3818,9 +4222,15 @@
       } else fill(tip, found.tip.lines);
     }
     tip.hidden = false;
-    const w = tip.offsetWidth, h = tip.offsetHeight;
-    tip.style.left = Math.min(sx + 14, vw - w - 8) + 'px';
-    tip.style.top = (sy + 14 + h > vh - 8 ? Math.max(8, sy - h - 10) : sy + 14) + 'px';
+    // (measured where it can be as wide as it likes: measured where it last was, near the screen's right edge, a wide
+    // one came out narrower than it is and was put partly off the screen). Right of the pointer, else left of it, else
+    // wherever it fits; under it, else over it, else from the top; never off the screen.
+    tip.style.left = tip.style.top = '0px';
+    const W = window.innerWidth, H = window.innerHeight, w = tip.offsetWidth, h = tip.offsetHeight;
+    const x = sx + 14 + w <= W - 8 ? sx + 14 : sx - 14 - w >= 8 ? sx - 14 - w : W - w - 8;
+    const y = sy + 14 + h <= H - 8 ? sy + 14 : sy - 10 - h >= 8 ? sy - 10 - h : H - h - 8;
+    tip.style.left = Math.max(8, x) + 'px';
+    tip.style.top = Math.max(8, y) + 'px';
   }
 
   // ---- drawing -------------------------------------------------------------------------------------------------
@@ -3887,11 +4297,17 @@
     if (wordPics.size > WORD_PICS) wordPics.delete(wordPics.keys().next().value);
     return pic;
   }
-  function write(text, px, x, y, col, alpha) {
+  // (avoid: written only where it doesn't overlap a box in that list; taken: its own box is added to that list)
+  function write(text, px, x, y, col, alpha, avoid, taken) {
     px *= prefs.textScale;
     const ratio = pixelRatio(), pic = wordPic(String(text), px, inkOf(col), ratio);
     // on whole screen pixels, so the words stay sharp
     const left = Math.round((x - pic.w / 2) * ratio) / ratio, top = Math.round((y - pic.pad) * ratio) / ratio;
+    if (avoid || taken) {
+      const box = { l: left + pic.pad, t: top + pic.pad, r: left + pic.w - pic.pad, b: top + pic.h - pic.pad };
+      if (avoid && avoid.some(o => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) return;
+      if (taken) taken.push(box);
+    }
     ctx.globalAlpha = alpha;
     ctx.drawImage(pic.c, left, top, pic.w, pic.h);
     ctx.globalAlpha = 1;
@@ -3909,7 +4325,7 @@
     const loot = inRaidHere() && things ? things : null;
     const items = loot && m.box && peeking() && !isHidden('Layer boxes') ? (loot.inside[m.box] || []).filter(i => kindOn(loot.names, i[0])) : [];
     const worthOf = i => ((loot.names[i[0]] || {}).p || 0) * (i[1] || 1);
-    const nameOf = tpl => (loot.names[tpl] || {}).s || (loot.names[tpl] || {}).n || tpl;
+    const nameOf = tpl => itemSaid(loot.names[tpl], tpl);
     const sorted = items.slice().sort((a, b) => worthOf(b) - worthOf(a));
     const lines = sorted.slice(0, 14).map(i => nameOf(i[0]) + (i[1] > 1 ? ' ×' + i[1] : '') + ' · ' + roubles(worthOf(i)));
     if (sorted.length > 14) lines.push(T('…and {n} more', { n: sorted.length - 14 }));
@@ -3934,11 +4350,14 @@
     const place = buildingAt(m.cx, m.cy, m.cz), n = place ? buildingFloor(place, m.cx, m.cy, m.cz) : 0;
     return n ? floorName(place, n) : '';
   }
+  // a name as it's shown: an AI player scav's with the PMC name it plays as, "Scav name (PMC name)", as the game
+  // shows a player's scav
+  const shownName = m => m.t && m.mn ? m.t + ' (' + m.mn + ')' : m.t;
   function markerText(m) {
     if (m.c === 'Transit') return transitText(m);
     if (m.c === 'Airdrop') return (DROPS[m.t] || T('Airdrop')) + (m.fall ? ' · ' + T('coming down') : '');
     if (m.c === 'Corpse') return prefs.corpseKind && m.was ? (ONE[m.was] || m.was) + (m.t ? ' · ' + m.t : '') : m.t || '';
-    return m.t ? m.t + (levelShown(m.lv, m.c) ? ' · ' + T('Lv {n}', { n: m.lv }) : '') + teamText(m) : '';
+    return m.t ? shownName(m) + (levelShown(m.lv, m.c) ? ' · ' + T('Lv {n}', { n: m.lv }) : '') + teamText(m) : '';
   }
   // by the name of somebody who came in with others: their team's number (Settings > Team number by names)
   const teamOn = m => prefs.teamNames !== false && m.dyn && teamKey(m) && m.c !== 'Corpse' && squadOf(m);
@@ -3995,8 +4414,25 @@
   }
   // the bots acting together: the plan they share, else the group or band they go about in
   const squadKey = m => (m.sq && m.sq.p) || m.g || (m.bg ? 'bot:' + m.bg : 'solo:' + m.id);
+  // ORBIT's goal for a bot ("ob": "<what it's going for> (<how far along>)", as ORBIT names them) in plain words
+  const ORBIT_GOALS = {
+    ContainerLoot: [T('Going to a container'), T('Looting a container')], LooseLoot: [T('Going for loose loot'), T('Picking up loot')],
+    Corpse: [T('Going to a body'), T('Looting a body')], Quest: [T('Going to a quest spot'), T('Doing a quest')],
+    Synthetic: [T('Roaming'), T('Roaming')], Exfil: [T('Heading to extract'), T('Extracting')]
+  };
+  function orbitGoal(ob) {
+    const m = /^(\w+) \((\w+)\)$/.exec(ob || '');
+    // (ORBIT found nowhere it can get to: said so, not by its own name)
+    if (m && m[1] === 'NoReachableObjective') return T('Nowhere to go');
+    const words = m && ORBIT_GOALS[m[1]];
+    if (!words) return ob || '';
+    const st = m[2];
+    if (st === 'Finished') return words[0] + ' · ' + T('done');
+    if (st === 'Failed') return words[0] + ' · ' + T('gave up');
+    return st === 'Looting' || st === 'Extracting' ? words[1] : words[0];
+  }
   function brainOf(m) {
-    if (m.gh) return { by: 'ORBIT', text: T('Ghost') + (m.ob ? ' · ' + m.ob : ''), ghost: true };
+    if (m.gh) return { by: 'ORBIT', text: m.ob ? orbitGoal(m.ob) : T('Idle'), ghost: true };
     const layer = m.ly || '';
     // COMET makes its moves through SAIN's layers and two of its own, so only then is the move still the bot's
     if (/^COMET/i.test(layer) && !modOn('COMET')) return null;
@@ -4010,7 +4446,7 @@
       const name = layer.replace(/^SAIN\s*:\s*/i, '');
       return { by: 'SAIN', text: SAIN_LAYERS[name] || name, fight: name === 'Combat Layer' || name === 'Squad Layer' };
     }
-    if (/^Orbit/i.test(layer)) return { by: 'ORBIT', text: m.ob || T('Going about the map') };
+    if (/^Orbit/i.test(layer)) return { by: 'ORBIT', text: m.ob ? orbitGoal(m.ob) : T('Going about the map') };
     // QuestingBots or Phobos sending it somewhere ("os": which)
     if (m.os && m.ob) return { by: m.os, text: m.ob };
     return layer ? { by: 'EFT', text: gameLayer(layer) } : null;
@@ -4123,6 +4559,32 @@
   // Each thing is [template, how many, slot]: the slot it's worn in ("Headwear", "Backpack"), when the game's plugin
   // says (a newer one does); nothing for what lies in the pockets, rig and bags. worn: its guns and what it has on,
   // in the order below. held: the rest, the dearest first. lines: all of it as text, for the pointer.
+  // An item's short name as said in lists: its full name where the server says the short one won't do ("sa": it's
+  // another item's too, "Poster" for 31 posters, "GEN M3" for 14 magazines, or it's a poster's, round's or ammo pack's,
+  // "Ritual", "FMJ"); a magazine as one (its short name often says only the gun, "VSS/VAL"), and a dogtag as one (its
+  // short name is only the side, "USEC")
+  // An item's name in the lists, boxes and cards: its full name (Settings > Loot > Full item names, off as shipped),
+  // as the game's short names often don't say what a thing is ("T" for an ammo pack of 5.45x39mm T gs, "PR top" for a
+  // handguard's rail, "Test" for a season document); else as itemShort. On the map itself (names by the loot, what's
+  // picked up floating over it) always itemShort: full names there covered each other where loot lies close.
+  function itemSaid(n, id) {
+    n = n || {};
+    if (n.n && prefs.fullItemNames) return n.n;
+    return itemShort(n, id);
+  }
+  function itemShort(n, id) {
+    n = n || {};
+    if (n.n && n.sa) return n.n;
+    if (n.s && n.mg) return T('{name} mag', { name: n.s });
+    if (n.s && /dogtag/i.test(n.n || '') && !/dogtag/i.test(n.s)) return T('{name} dogtag', { name: n.s });
+    return n.s || n.n || id || '';
+  }
+  // How many of a thing, after its name: money by its amount, not as a count of notes. Roubles not at all (their worth
+  // beside them is the amount; the amount itself where nothing's beside them), dollars and euros as the sum ("USD 500"), anything else "×3"
+  const RUB = '5449016a4bdc2d6f028b456f', FOREIGN_CASH = ['5696686a4bdc2da3298b456a', '569668774bdc2da2298b4568'];
+  const countSaid = (id, q, worthBeside = true) => id === RUB ? (worthBeside || !(q > 0) ? '' : ' ' + roubles(q)) : FOREIGN_CASH.includes(id) ? (q > 0 ? ' ' + q.toLocaleString() : '') : q > 1 ? ' ×' + q : '';
+  // what one of a thing is worth: a rouble one, even where the prices (a trader's, who doesn't buy them) say nothing
+  const unitWorth = (n, id) => (n && n.p) || (id === RUB ? 1 : 0);
   const WORN = [['FirstPrimaryWeapon', T('Primary')], ['SecondPrimaryWeapon', T('Secondary')], ['Holster', T('Sidearm')], ['Headwear', T('Helmet')],
     ['Earpiece', T('Headset')], ['FaceCover', T('Face')], ['Eyewear', T('Eyes')], ['ArmorVest', T('Armour')], ['TacticalVest', T('Rig')],
     ['Backpack', T('Backpack')], ['Scabbard', T('Melee')]];
@@ -4142,22 +4604,39 @@
     const sides = UNLOOTABLE_SLOTS[i[2]];
     return !sides || sides.includes(who);
   }
+  // What lies in each of these a living bot wears, said apart while Shift is held over it (a newer game plugin says
+  // which each thing lies in: [template, how many, null, slot]), in this order
+  const BAGS = [['TacticalVest', T('Rig')], ['Pockets', T('Pockets')], ['Backpack', T('Backpack')]];
+  // Shift held: a bot's card by the pointer says all it carries, bag by bag
+  let fullInventory = false;
+  const canHover = window.matchMedia('(hover: hover)');
   function carriedBy(m) {
     // its own switch (Raid > Bot loot), with Show what's inside things: whatever the Loot tab shows on the map, which
     // is about loot lying about, not what bots carry
     const loot = prefs.botLoot && prefs.peek && m.pid && m.c !== 'Corpse' && inRaidHere() && things ? things : null;
     const items = loot ? loot.carried[m.pid] : null;
     if (!items || !items.length) return null;
-    const worthOf = i => cantLoot(loot.names, i, m.sd) ? 0 : ((loot.names[i[0]] || {}).p || 0) * (i[1] || 1);
-    const said = i => ((loot.names[i[0]] || {}).s || (loot.names[i[0]] || {}).n || i[0]) + (i[1] > 1 ? ' ×' + i[1] : '') + (cantLoot(loot.names, i, m.sd) ? ' (' + T('can\'t be looted') + ')' : '');
+    const worthOf = i => cantLoot(loot.names, i, m.sd) ? 0 : unitWorth(loot.names[i[0]], i[0]) * (i[1] || 1);
+    const nameOf = i => itemSaid(loot.names[i[0]], i[0]);
+    const said = i => nameOf(i) + countSaid(i[0], i[1] || 1) + (cantLoot(loot.names, i, m.sd) ? ' (' + T('can\'t be looted') + ')' : '');
+    // the same thing more than once (five spare magazines, two stacks of a round) said once, with how many: within each
+    // bag when they're said apart (apart), else all together
+    const together = (list, apart) => {
+      const by = new Map();
+      for (const i of list) {
+        const key = i[0] + (apart ? '|' + (i[3] || '') : ''), had = by.get(key);
+        if (had) had[1] += i[1] || 1; else by.set(key, [i[0], i[1] || 1, null, apart ? i[3] || null : null]);
+      }
+      return [...by.values()];
+    };
     const worn = [];
     for (const [slot, label] of WORN) for (const i of items) if (i[2] === slot) worn.push({ label, text: said(i), worth: worthOf(i) });
-    const rest = items.filter(i => !i[2]).sort((a, b) => worthOf(b) - worthOf(a));
+    const rest = together(items.filter(i => !i[2]), false).sort((a, b) => worthOf(b) - worthOf(a));
     const held = rest.slice(0, 12).map(i => ({ text: said(i), worth: worthOf(i) }));
     // (what's in its secure container: a newer game plugin says, the slot "SecuredContainer"; worth nothing to a looter)
-    const price = i => ((loot.names[i[0]] || {}).p || 0) * (i[1] || 1);
+    const price = i => unitWorth(loot.names[i[0]], i[0]) * (i[1] || 1);
     const secure = items.filter(i => i[2] === 'SecuredContainer' && prefs.secureShown).sort((a, b) => price(b) - price(a))
-      .map(i => ({ text: ((loot.names[i[0]] || {}).s || (loot.names[i[0]] || {}).n || i[0]) + (i[1] > 1 ? ' ×' + i[1] : ''), worth: price(i) }));
+      .map(i => ({ text: nameOf(i) + countSaid(i[0], i[1] || 1), worth: price(i) }));
     const more = rest.length - held.length;
     // (by the pointer, either part may be folded into one line: how many things and their worth, Settings > Gear in
     // full, What it carries in full)
@@ -4176,33 +4655,57 @@
     const stashed = prefs.secureShown ? [] : otherEvents.filter(e => e.k === 'loot' && e.p === m.pid && e.d && e.d.in === 'SecuredContainer');
     if (stashed.length) {
       lines.push(T('Put in its secure container (can\'t be looted):'));
-      for (const e of stashed.slice(-8).reverse()) { const v = lootWorth(e.d); lines.push('   ' + e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : '') + (Number.isFinite(v) ? ' · ' + roubles(v) : '')); }
+      for (const e of stashed.slice(-8).reverse()) { const v = lootWorth(e.d); lines.push('   ' + lootItemSaid(e.d) + countSaid(e.d.tpl, e.d.q) + (Number.isFinite(v) ? ' · ' + roubles(v) : '')); }
     }
     if (secure.length) {
       lines.push(T('In its secure container (can\'t be looted):'));
       for (const k of secure.slice(0, 8)) lines.push('   ' + k.text + (k.worth ? ' · ' + roubles(k.worth) : ''));
       if (secure.length > 8) lines.push('   ' + T('…and {n} more', { n: secure.length - 8 }));
     }
-    return { total: items.reduce((sum, i) => sum + worthOf(i), 0), lines, worn, held, more, secure, stashed };
+    // the way to see all of it, said where it can be done (a mouse: Shift is held while pointing)
+    if (canHover.matches && (rest.length || worn.length)) lines.push(T('Hold Shift to see all it carries, bag by bag'));
+    // Shift held: all of it in columns, each with what it's worth: what it wears, then each bag's, then what's in its
+    // secure container. (What an older game plugin doesn't say the bag of goes under Carrying.)
+    let bags = null;
+    if (fullInventory) {
+      const column = (label, list) => {
+        const rows = list.slice().sort((a, b) => worthOf(b) - worthOf(a));
+        return [label + ' · ' + roubles(rows.reduce((n, i) => n + worthOf(i), 0)) + ':', ...rows.map(i => said(i) + ' · ' + roubles(worthOf(i)))];
+      };
+      bags = [];
+      if (worn.length) bags.push([T('Gear') + ' · ' + roubles(sum(worn)) + ':', ...worn.map(g => g.label + ': ' + g.text + ' · ' + roubles(g.worth))]);
+      const loose = together(items.filter(i => !i[2]), true);
+      for (const [slot, label] of BAGS) {
+        const inside = loose.filter(i => i[3] === slot);
+        if (inside.length) bags.push(column(label, inside));
+      }
+      const elsewhere = loose.filter(i => !BAGS.some(b => b[0] === i[3]));
+      if (elsewhere.length) bags.push(column(T('Carrying'), elsewhere));
+      if (secure.length) bags.push([T('Secure container') + ':', ...secure.map(k => k.text + ' (' + T('can\'t be looted') + ') · ' + roubles(k.worth))]);
+      if (stashed.length) bags.push([T('Put in its secure container (can\'t be looted):'), ...stashed.slice(-12).reverse().map(e => { const v = lootWorth(e.d); return lootItemSaid(e.d) + countSaid(e.d.tpl, e.d.q) + ' · ' + roubles(Number.isFinite(v) ? v : 0); })]);
+      if (!bags.length) bags = null;
+    }
+    return { total: items.reduce((sum, i) => sum + worthOf(i), 0), lines, worn, held, more, secure, stashed, bags };
   }
   // said by the pointer; made once for each report of a marker
   function botTip(m) {
     const carried = carriedBy(m);
     if (!hasDetails(m) && !carried && !m.ch && !m.psc) return null;
     // (made again once a part of it is folded or unfolded)
-    const folds = (prefs.tipGear !== false) + '|' + (prefs.tipCarry !== false) + '|' + !!prefs.secureShown;
+    const folds = (prefs.tipGear !== false) + '|' + (prefs.tipCarry !== false) + '|' + !!prefs.secureShown + '|' + !!(carried && carried.bags);
     if (!m.botTip || m.botTipFolds !== folds || m.botTipOrbit !== orbitMain?.n || m.botTipInventory !== things?.carried[m.pid]) {
       m.botTipFolds = folds;
       m.botTipOrbit = orbitMain?.n;
       m.botTipInventory = things?.carried[m.pid];
       const goal = hasDetails(m) ? orbitGoalOf(m.pid) : null;
       const brain = hasDetails(m) ? brainOf(m) : null, like = hasDetails(m) ? likeOf(m) : '';
-      m.botTip = { title: (m.t || ONE[m.c] || m.c) + (carried && carried.total ? ' · ' + roubles(carried.total) : ''),
+      m.botTip = { title: (shownName(m) || ONE[m.c] || m.c) + (carried && carried.total ? ' · ' + roubles(carried.total) : ''),
         lines: [(m.psc ? T('AI player scav') : ONE[m.c] || m.c) + (levelShown(m.bl, m.c) ? ' · ' + T('Lv {n}', { n: m.bl }) : '') + (like ? ' · ' + like : ''), m.dn ? T('Down: can be got up again') : '', brain ? brain.by + ': ' + brain.text : '',
           m.ch ? T('PBT cheater') + (m.chd ? ' · ' + cheatSaid(m.chd) : '') : '', ...(prefs.health && Array.isArray(m.hp) ? hpSaid(m).split('\n') : ['']),
           hasDetails(m) && m.sq ? T('Squad:') + ' ' + squadSaid(m.sq) + (squadFoe(m.sq) ? ' · ' + T('against {who}', { who: squadFoe(m.sq) }) : '') : '',
           hasDetails(m) && goal ? T('ORBIT goal:') + ' ' + goal.text : '',
-          hasDetails(m) && m.xr ? T('Leaving the raid: {why}', { why: extractReason(m.xr) }) : ''], side: carried ? carried.lines : null };
+          hasDetails(m) && m.xr ? T('Leaving the raid: {why}', { why: extractReason(m.xr) }) : ''], side: carried ? carried.lines : null,
+        bags: carried ? carried.bags : null };
     }
     return m.botTip;
   }
@@ -4282,6 +4785,9 @@
       if (!prefs.spreadNames) {
         const left = x - width / 2;
         place = { left, right: left + width, top: block.top, bottom: block.top + height };
+        // (a phone: a name that would land on one already written, of a bot that matters more, is left off: there
+        // the names piled on each other and none could be read)
+        if (phone.matches && bounds.some(o => place.left < o.right && place.right > o.left && place.top < o.bottom && place.bottom > o.top)) continue;
       }
       tryAt(x, block.top);
       const reach = width / 2 + r + gap;
@@ -4685,28 +5191,66 @@
       const v = Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453;
       return (v - Math.floor(v) - 0.5) * 2.4;
     };
+    // The crosses drawn once on a tile n by n of them across, laid on the ground as a pattern the area is filled with,
+    // as its stripes are: each stroked on its own, Firefox took most of a tenth of a second over Shoreline's scav camp,
+    // at every drawing of a zoom. The tile is a fixed piece of ground (n by n crosses, about 56 m across) whatever the
+    // zoom, so every cross keeps its spot: it was as many crosses as fit 1024 pixels, so their number changed as the map
+    // zoomed, the nudges came round at another count, and the crosses jumped about at every zoom (2026-12-19). It's
+    // drawn at a few sharpnesses (pixels a metre, doubled each time), the nearest above what the screen needs, and
+    // scaled the rest of the way; so its crosses are the same ground size, 0.9 m an arm, until they'd be 12 pixels,
+    // after which they keep that size on the screen (drawn again for it, a step of a few percent at a time).
+    const ratio = pixelRatio();
+    const n = Math.max(1, Math.round(56 / gap));
+    const need = zoom * ratio;
+    const sharp = Math.min(Math.pow(2, Math.ceil(Math.log2(Math.max(need, 0.25)))), 2048 / (n * gap));
+    const T = Math.max(1, Math.round(n * gap * sharp));
+    // (an arm in metres: 0.9, less once that'd be over 12 pixels; kept to steps of 4% so a zoom draws it again seldom)
+    const armM = arm >= 12 ? Math.exp(Math.round(Math.log(12 / zoom) / 0.04) * 0.04) : 0.9;
+    const key = n + '|' + gap + '|' + T + '|' + armM.toFixed(4);
+    let tile = mineTiles.get(key);
+    if (!tile) {
+      if (mineTiles.size > 8) mineTiles.delete(mineTiles.keys().next().value);
+      tile = document.createElement('canvas');
+      tile.width = tile.height = T;
+      const t = tile.getContext('2d'), per = T / (n * gap), a = armM * per;
+      t.beginPath();
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          const cx = (i * gap + nudge(i * gap, j * gap, 1)) * per, cy = (j * gap + nudge(i * gap, j * gap, 2)) * per;
+          // (and again a tile over each way: one by an edge goes on over it, onto the next tile)
+          for (const ox of [-T, 0, T]) {
+            for (const oy of [-T, 0, T]) {
+              const x = cx + ox, y = cy + oy;
+              if (x < -a * 2 || y < -a * 2 || x > T + a * 2 || y > T + a * 2) continue;
+              t.moveTo(x - a, y - a); t.lineTo(x + a, y + a);
+              t.moveTo(x + a, y - a); t.lineTo(x - a, y + a);
+            }
+          }
+        }
+      }
+      // (the dark edge in proportion to the cross, so it's the same on the screen at whatever sharpness it was drawn)
+      t.lineCap = 'round';
+      t.strokeStyle = 'rgba(20,0,0,0.7)';
+      t.lineWidth = a * 0.48;
+      t.stroke();
+      t.strokeStyle = '#ff5a4e';
+      t.lineWidth = a * 0.32;
+      t.stroke();
+      mineTiles.set(key, tile);
+    }
+    const pattern = g.createPattern(tile, 'repeat');
+    if (!pattern || !pattern.setTransform) return;
+    // (the tile's pixels to the screen: through the ground, n crosses' worth of metres a tile, as toScreen does)
+    const o = toScreen(0, 0), ex = toScreen(1, 0), ey = toScreen(0, 1), per = n * gap / T;
+    pattern.setTransform(new DOMMatrix([(ex[0] - o[0]) * per, (ex[1] - o[1]) * per, (ey[0] - o[0]) * per, (ey[1] - o[1]) * per, o[0], o[1]]));
     g.save();
     g.globalAlpha = fade;
     trace(kill);
-    g.clip('nonzero');
-    g.beginPath();
-    for (let gx = Math.floor(box[0] / gap) * gap; gx <= box[2]; gx += gap) {
-      for (let gy = Math.floor(box[1] / gap) * gap; gy <= box[3]; gy += gap) {
-        const s = toScreen(gx + nudge(gx, gy, 1), gy + nudge(gx, gy, 2));
-        if (s[0] < -arm || s[1] < -arm || s[0] > vw + arm || s[1] > vh + arm) continue;
-        g.moveTo(s[0] - arm, s[1] - arm); g.lineTo(s[0] + arm, s[1] + arm);
-        g.moveTo(s[0] + arm, s[1] - arm); g.lineTo(s[0] - arm, s[1] + arm);
-      }
-    }
-    g.lineCap = 'round';
-    g.strokeStyle = 'rgba(20,0,0,0.7)';
-    g.lineWidth = arm * 0.32 + 1.5;
-    g.stroke();
-    g.strokeStyle = '#ff5a4e';
-    g.lineWidth = arm * 0.32;
-    g.stroke();
+    g.fillStyle = pattern;
+    g.fill('nonzero');
     g.restore();
   }
+  const mineTiles = new Map();
   // Stripes laid on the ground, so they zoom with the map instead of sliding over it: a whole number of metres apart
   // (doubled or halved as the map zooms, so they stay 10 to 20 pixels apart), from a spot on the ground.
   function groundStripes(pattern, pin) {
@@ -4787,40 +5331,147 @@
   // Minefields and sniper zones, each area of overlapping zones as one: the whole of it, where the game warns, faint
   // with a dashed rim; the part where it kills stronger, with a rim of its own. Drawn on a canvas of their own, so
   // the lines inside an area (where its zones overlap) can be cut out and only its outline is left.
+  const zoneTrace = (g, loops) => {
+    g.beginPath();
+    for (const loop of loops) {
+      loop.forEach((p, i) => {
+        const s = toScreen(p[0], p[1]);
+        if (i) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]);
+      });
+      g.closePath();
+    }
+  };
+  // a rim round the outside of a path only: stroked, then everything inside the path taken away again
+  const zoneRim = (g, col, width) => {
+    g.globalCompositeOperation = 'source-over';
+    g.setLineDash([]);
+    g.strokeStyle = col;
+    g.lineWidth = width * 2;
+    g.globalAlpha = 0.95;
+    g.stroke();
+    g.globalCompositeOperation = 'destination-out';
+    g.globalAlpha = 1;
+    // (solid: taken away with the last area's stripes still the fill, only the stripes were, and the lines inside an
+    // area showed as dashes)
+    g.fillStyle = '#000';
+    g.fill('nonzero');
+    g.globalCompositeOperation = 'source-over';
+  };
+  // One area drawn on g, whose transform puts the screen's point (offL, offT) at its corner (ratio: pixels to a point).
+  // Its name's spot is worked out here too, when the zoom or the turn has changed (it tries the shape at a few
+  // hundred spots).
+  function zonePaint(g, area, look, kill, offL, offT, ratio) {
+    const trace = zoneTrace, rim = zoneRim;
+    g.lineJoin = 'round';
+    // a sniper the flare at an extract keeps quiet: lighter, its rim thinner (solid: dashes crawl as the map zooms)
+    const soft = area.flare;
+    // the whole zone: a sniper who has started on you fires anywhere in it; a mine only goes off where it kills
+    if (area.k !== 'mine') {
+      trace(g, area.zones.map(z => z.p));
+      rim(g, look.col, 1, null);
+      g.fillStyle = look.col;
+      g.globalAlpha = soft ? 0.05 : 0.08;
+      g.fill('nonzero');
+      g.globalAlpha = 1;
+    }
+    trace(g, kill);
+    rim(g, look.col, soft ? 1.2 : 1.6, null);
+    if (look.hatch) {
+      // the stripes lie still on the ground as the map moves
+      const pin = toScreen(area.x, area.y);
+      const pattern = striped(look.col, g);
+      groundStripes(pattern, pin);
+      g.fillStyle = pattern;
+      g.globalAlpha = soft ? 0.3 : 0.55;
+    } else {
+      g.fillStyle = look.col;
+      g.globalAlpha = 0.22;
+    }
+    g.fill('nonzero');
+    g.globalAlpha = 1;
+    // its name: in the middle of where it kills, or the nearest spot to that inside it (an area of zones that
+    // overlap can have its middle outside all of them)
+    const labelKey = turn + '|' + Math.round(Math.log2(zoom) * 4);
+    if (kill.length && !(area.labelAt && area.labelAt.key === labelKey)) {
+      let mid = toScreen(area.x, area.y);
+      trace(g, kill);
+      const inside = (x, y) => g.isPointInPath((x - offL) * ratio, (y - offT) * ratio, 'nonzero');
+      if (!inside(mid[0], mid[1])) {
+        let best = null;
+        for (let r = 12; r <= 400 && !best; r += 12) {
+          for (let a = 0; a < 16 && !best; a++) {
+            const x = mid[0] + r * Math.cos(a * Math.PI / 8), y = mid[1] + r * Math.sin(a * Math.PI / 8);
+            if (!inside(x, y)) continue;
+            // on along the same way to the field's far side, and the label halfway across
+            let far = r;
+            while (far < r + 300 && inside(mid[0] + (far + 6) * Math.cos(a * Math.PI / 8), mid[1] + (far + 6) * Math.sin(a * Math.PI / 8))) far += 6;
+            const half = (r + far) / 2;
+            best = [mid[0] + half * Math.cos(a * Math.PI / 8), mid[1] + half * Math.sin(a * Math.PI / 8)];
+          }
+        }
+        if (best) mid = best;
+      }
+      const at = toMap(mid[0], mid[1]);
+      area.labelAt = { key: labelKey, x: at[0], y: at[1] };
+    }
+    if (area.k === 'mine') drawMines(g, area, kill, h => trace(g, h));
+  }
+  // An area's picture, drawn whole to be kept (see drawZones): its own canvas, and where its middle is on it.
+  function keepZone(area, look, kill, ratio, key) {
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const z of area.zones) {
+      for (const p of z.p) {
+        const s = toScreen(p[0], p[1]);
+        left = Math.min(left, s[0]); right = Math.max(right, s[0]);
+        top = Math.min(top, s[1]); bottom = Math.max(bottom, s[1]);
+      }
+    }
+    // (its corner on a whole pixel, so it's drawn just as it is when drawn straight on the map's layer)
+    const pad = ZONE_PAD, offL = Math.floor((left - pad) * ratio) / ratio, offT = Math.floor((top - pad) * ratio) / ratio;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil((right + pad - offL) * ratio);
+    c.height = Math.ceil((bottom + pad - offT) * ratio);
+    const g = c.getContext('2d');
+    g.setTransform(ratio, 0, 0, ratio, -offL * ratio, -offT * ratio);
+    zonesWhole = true;
+    try { zonePaint(g, area, look, kill, offL, offT, ratio); } finally { zonesWhole = false; }
+    const mid = toScreen(area.x, area.y);
+    area.pic = { c, key, ax: mid[0] - offL, ay: mid[1] - offT, z: zoom, t: turn, r: ratio };
+  }
+  // (the areas to be kept, drawn when the page has nothing else to do: drawn as a zoom stopped, the biggest took a
+  // tenth of a second, the frame the zoom settled on)
+  let zonesDue = [];
+  function keepZonesLater() {
+    const later = window.requestIdleCallback || (f => setTimeout(() => f({ timeRemaining: () => 50 }), 120));
+    later(left => {
+      while (zonesDue.length && left.timeRemaining() > 6) {
+        const [area, look, kill, ratio, key] = zonesDue.shift();
+        // (only for the map as it still is: zoomed again since, it's for nothing)
+        if (!map || !map.zones.includes(area) || key !== zone_key() || (area.pic && area.pic.key === key)) continue;
+        keepZone(area, look, kill, ratio, key);
+      }
+      if (zonesDue.length) keepZonesLater();
+      // (all kept: drawn again with them, if one was laid on stretched, see drawZones. Not while the map is held: a
+      // whole drawing then would make it stick; once it's let go)
+      else if (zonesStale && map) {
+        if (fingers.size || zoomingNow) setTimeout(keepZonesLater, 200);
+        else { zonesStale = false; dirty = true; }
+      }
+    });
+  }
+  const ZONE_PAD = 16;
+  // (zonesQuick: while a zoom glides, the frame it stops on, and the margin drawn after, an area's picture kept at
+  // another zoom is laid on stretched to this one, not drawn again, and drawn again whole once its picture for this
+  // zoom has been kept: zonesStale. Drawn at each of a zoom's drawings, Shoreline's scav camp took Firefox most of a
+  // tenth of a second each time.)
+  let zonesQuick = false, zonesStale = false;
+  const zone_key = () => zoom + '|' + turn + '|' + pixelRatio();
   let zoneCanvas = null;
+  // (while an area's picture is drawn to be kept: all of it, not only what's on the screen, see drawZones)
+  let zonesWhole = false;
   function drawZones(scale) {
     const ratio = pixelRatio();
     if (!zoneCanvas) zoneCanvas = document.createElement('canvas');
-    if (zoneCanvas.width !== canvas.width || zoneCanvas.height !== canvas.height) {
-      zoneCanvas.width = canvas.width;
-      zoneCanvas.height = canvas.height;
-    }
-    const g = zoneCanvas.getContext('2d');
-    const trace = loops => {
-      g.beginPath();
-      for (const loop of loops) {
-        loop.forEach((p, i) => {
-          const s = toScreen(p[0], p[1]);
-          if (i) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]);
-        });
-        g.closePath();
-      }
-    };
-    // a rim round the outside of a path only: stroked, then everything inside the path taken away again
-    const rim = (col, width, dash) => {
-      g.globalCompositeOperation = 'source-over';
-      g.setLineDash(dash || []);
-      g.strokeStyle = col;
-      g.lineWidth = width * 2;
-      g.globalAlpha = 0.95;
-      g.stroke();
-      g.setLineDash([]);
-      g.globalCompositeOperation = 'destination-out';
-      g.globalAlpha = 1;
-      g.fill('nonzero');
-      g.globalCompositeOperation = 'source-over';
-    };
-
     ctx.save();
     // nothing of a zone is drawn past the picture's edge
     const edge = mapBox();
@@ -4830,6 +5481,12 @@
     ctx.lineJoin = 'round';
     if (!isHidden('Zone mine')) drawMineFields(scale, edge);
     const px = 11 * scale;
+    // (an area's picture is kept while the zoom and the turn stay as they are, and only laid on where it now is: drawn
+    // again whenever the map was dragged past the margin (see drawUnder), its stripes and mines took a frame's work
+    // or more. It's drawn when the page has a moment (keepZonesLater); until then, and while a zoom glides, and for
+    // one too big to keep, only what's on the screen of an area is drawn, as it is.)
+    const keepKey = zone_key();
+    let kept = 0, queued = false;
     for (const area of map.zones) {
       const look = ZONES[area.k];
       if (!look || isHidden('Zone ' + area.k)) continue;
@@ -4842,73 +5499,65 @@
           top = Math.min(top, s[1]); bottom = Math.max(bottom, s[1]);
         }
       }
-      if (right < 0 || bottom < 0 || left > vw || top > vh) continue;
-      g.setTransform(ratio, 0, 0, ratio, 0, 0);
-      g.clearRect(0, 0, vw, vh);
-      g.lineJoin = 'round';
-      // a sniper the flare at an extract keeps quiet: lighter, its rim thinner (solid: dashes crawl as the map zooms)
-      const soft = area.flare;
-      // the whole zone: a sniper who has started on you fires anywhere in it; a mine only goes off where it kills
-      const kill = area.zones.flatMap(z => z.kill);
+      const cl = cull ? cull.l : 0, ct = cull ? cull.t : 0, cr = cull ? cull.r : vw, cb = cull ? cull.b : vh;
+      if (right < cl || bottom < ct || left > cr || top > cb) continue;
+      const kill = area.kill || (area.kill = area.zones.flatMap(z => z.kill));
       if (area.k === 'mine' && !kill.length) continue;
-      if (area.k !== 'mine') {
-        trace(area.zones.map(z => z.p));
-        rim(look.col, 1, null);
-        g.fillStyle = look.col;
-        g.globalAlpha = soft ? 0.05 : 0.08;
-        g.fill('nonzero');
-        g.globalAlpha = 1;
-      }
-      trace(kill);
-      rim(look.col, soft ? 1.2 : 1.6, null);
-      if (look.hatch) {
-        // the stripes lie still on the ground as the map moves
-        const pin = toScreen(area.x, area.y);
-        const pattern = striped(look.col, g);
-        groundStripes(pattern, pin);
-        g.fillStyle = pattern;
-        g.globalAlpha = soft ? 0.3 : 0.55;
-      } else {
-        g.fillStyle = look.col;
-        g.globalAlpha = 0.22;
-      }
-      g.fill('nonzero');
-      g.globalAlpha = 1;
-      // its name: in the middle of where it kills, or the nearest spot to that inside it (an area of zones that
-      // overlap can have its middle outside all of them)
-      let mid = toScreen(area.x, area.y);
-      // (worked out again only when the zoom or the turn changes: it tries the shape at a few hundred spots)
-      const labelKey = turn + '|' + Math.round(Math.log2(zoom) * 4);
-      if (kill.length && area.labelAt && area.labelAt.key === labelKey) mid = toScreen(area.labelAt.x, area.labelAt.y);
-      else if (kill.length) {
-        trace(kill);
-        const inside = (x, y) => g.isPointInPath(x * ratio, y * ratio, 'nonzero');
-        if (!inside(mid[0], mid[1])) {
-          let best = null;
-          for (let r = 12; r <= 400 && !best; r += 12) {
-            for (let a = 0; a < 16 && !best; a++) {
-              const x = mid[0] + r * Math.cos(a * Math.PI / 8), y = mid[1] + r * Math.sin(a * Math.PI / 8);
-              if (!inside(x, y)) continue;
-              // on along the same way to the field's far side, and the label halfway across
-              let far = r;
-              while (far < r + 300 && inside(mid[0] + (far + 6) * Math.cos(a * Math.PI / 8), mid[1] + (far + 6) * Math.sin(a * Math.PI / 8))) far += 6;
-              const half = (r + far) / 2;
-              best = [mid[0] + half * Math.cos(a * Math.PI / 8), mid[1] + half * Math.sin(a * Math.PI / 8)];
-            }
-          }
-          if (best) mid = best;
+      const pad = ZONE_PAD, W = right - left + 2 * pad, H = bottom - top + 2 * pad;
+      const pic = area.pic && area.pic.key === keepKey ? area.pic : null;
+      const old = !pic && zonesQuick && area.pic && area.pic.t === turn && area.pic.r === ratio && zoom / area.pic.z > 0.33 && zoom / area.pic.z < 3 ? area.pic : null;
+      if (pic) {
+        const mid = toScreen(area.x, area.y);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(pic.c, Math.round((mid[0] - pic.ax) * ratio), Math.round((mid[1] - pic.ay) * ratio));
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        kept += pic.c.width * pic.c.height;
+      } else if (old) {
+        const mid = toScreen(area.x, area.y), k = zoom / old.z;
+        ctx.drawImage(old.c, mid[0] - old.ax * k, mid[1] - old.ay * k, old.c.width / ratio * k, old.c.height / ratio * k);
+        zonesStale = true;
+        if (!zoomingNow && W * ratio <= 2048 && H * ratio <= 2048 && W * H * ratio * ratio <= 3e6) {
+          zonesDue.push([area, look, kill, ratio, keepKey]);
+          queued = true;
         }
-        const at = toMap(mid[0], mid[1]);
-        area.labelAt = { key: labelKey, x: at[0], y: at[1] };
+      } else {
+        area.pic = null;
+        if (!zoomingNow && W * ratio <= 2048 && H * ratio <= 2048 && W * H * ratio * ratio <= 3e6) {
+          zonesDue.push([area, look, kill, ratio, keepKey]);
+          queued = true;
+        }
+        // (only the zone's own box of the canvas is cleared and laid on: the whole of it, for every zone on the screen,
+        // was several screens' worth of pixels at each drawing)
+        const bx = Math.max(0, Math.floor((Math.max(left, cl) - pad) * ratio)), by = Math.max(0, Math.floor((Math.max(top, ct) - pad) * ratio));
+        const bw = Math.min(ctx.canvas.width, Math.ceil((Math.min(right, cr) + pad) * ratio)) - bx, bh = Math.min(ctx.canvas.height, Math.ceil((Math.min(bottom, cb) + pad) * ratio)) - by;
+        if (bw <= 0 || bh <= 0) continue;
+        // (on a canvas the size of that box, put where it goes as a kept one is: so it's drawn just as a kept one,
+        // which a canvas the size of the map's layer didn't quite do: the lines inside an area showed through)
+        if (zoneCanvas.width < bw || zoneCanvas.height < bh) {
+          zoneCanvas.width = Math.max(zoneCanvas.width, bw);
+          zoneCanvas.height = Math.max(zoneCanvas.height, bh);
+        }
+        const g = zoneCanvas.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, bw, bh);
+        g.setTransform(ratio, 0, 0, ratio, -bx, -by);
+        zonePaint(g, area, look, kill, bx / ratio, by / ratio, ratio);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(zoneCanvas, 0, 0, bw, bh, bx, by, bw, bh);
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       }
-      if (area.k === 'mine') drawMines(g, area, kill, trace);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(zoneCanvas, 0, 0);
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      const mid = area.labelAt && kill.length ? toScreen(area.labelAt.x, area.labelAt.y) : toScreen(area.x, area.y);
       if (mid[0] > edge.left && mid[0] < edge.right && mid[1] > edge.top && mid[1] < edge.bottom) {
-        write(look.label + (soft ? ' · ' + T('flare') : ''), px, mid[0], mid[1] - px * 0.55, look.col, 0.95);
+        write(look.label + (area.flare ? ' · ' + T('flare') : ''), px, mid[0], mid[1] - px * 0.55, look.col, 0.95);
       }
     }
+    if (queued) {
+      // (the latest asked for only, each once)
+      zonesDue = zonesDue.filter((d, i) => d[4] === keepKey && zonesDue.findIndex(e => e[0] === d[0]) === i);
+      keepZonesLater();
+    }
+    // (too much kept: let go of the ones not on the screen)
+    if (kept > 24e6) for (const area of map.zones) if (area.pic && area.pic.key !== keepKey) area.pic = null;
     ctx.restore();
   }
 
@@ -5574,12 +6223,261 @@
     // turned, or the screen's size changed: a moved picture won't do, so they're drawn again
     if (v.t !== turn || v.w !== vw || v.h !== vh) { dirty = true; return; }
     if (v.x === panX && v.y === panY && v.z === zoom) {
-      if (markersHeld) { canvas.style.transform = ''; markersHeld = false; }
+      if (markersHeld) { canvas.style.transform = ''; if (hoverDrawn) hoverCv.style.transform = ''; markersHeld = false; }
       return;
     }
     const k = zoom / v.z, cx = vw / 2, cy = vh / 2;
     canvas.style.transform = 'translate(' + (cx + panX - k * (cx + v.x)) + 'px,' + (cy + panY - k * (cy + v.y)) + 'px) scale(' + k + ')';
+    if (hoverDrawn) hoverCv.style.transform = canvas.style.transform;
     markersHeld = true;
+  }
+
+  // What lies under the markers (the zones, a replay's heat, the floor edge, the building pointed at, and the loot and
+  // spawn points: drawThings) is drawn on a canvas of its own, under the markers' one, a margin bigger than the screen
+  // all round. When only moving markers changed (drawLiveOnly: a bot walked, the map was dragged or followed someone)
+  // and the map was only moved, by less than the margin, that canvas isn't drawn again: it's only moved with the map
+  // (placeUnder), and the markers alone are drawn. Zoomed out on a phone, with thousands of points, drawing them all
+  // took most of a frame, sixty times a second while anything moved.
+  let under = document.createElement('canvas');
+  under.id = 'under';
+  under.style.cssText = 'position:absolute;pointer-events:none;transform-origin:0 0;visibility:hidden';
+  canvas.parentNode.insertBefore(under, canvas);
+  let underCtx = under.getContext('2d');
+  // (a second one, taken in turns with it when what's drawn is moved over, see scrollUnder)
+  let underSpare = null;
+  let underView = null;
+  let underStretch = false; // (this frame, the layer may be laid on scaled: see frame)
+  let underPad = 0; // (while drawing on it: its margin. vw and vh are then the canvas's size, margins and all)
+  // (while drawing on it: the part of it that's drawn, { l, t, r, b } in its own pixels; everything, or only what's on
+  // the screen while a zoom glides, see drawUnder)
+  let cull = null;
+  // (a zoom has drawn only the screen: the drawing it stops on is too, and the margin comes after; see drawUnder)
+  let bareSettle = false, marginDue = false;
+  // The margin is drawn round the screen a side at a time, each when the page has a moment (top, bottom, left, right),
+  // or at once, only that side, when the map is dragged onto it first: drawn whole at once, Streets' took three frames'
+  // work in one, and the map stuck when it was dragged just after a zoom. Given up for a drawing whole if anything but
+  // where the map is changed meanwhile.
+  const MARGIN_SIDES = ['t', 'b', 'l', 'r'];
+  // (whether the layer is as it was drawn: same zoom, turn, screen, sizes and floor; it may have been moved)
+  const underSame = (v, ratio, scale) => v.z === zoom && v.t === turn && v.w === vw && v.h === vh && v.r === ratio && v.s === scale && v.f === floorKey();
+  function paintMargin(v, side, ratio, scale) {
+    const m = v.m, w = vw + 2 * m, h = vh + 2 * m, lap = v.lap;
+    const a = m - lap, b = m + vw + lap, c = m + vh + lap;
+    // (top and bottom the whole width, corners and all; the sides between them)
+    const part = side === 't' ? { l: 0, t: 0, r: w, b: a } : side === 'b' ? { l: 0, t: c, r: w, b: h }
+      : side === 'l' ? { l: 0, t: a, r: a, b: c } : { l: b, t: a, r: w, b: c };
+    v.room[side] = m;
+    if (part.r <= part.l || part.b <= part.t) return;
+    // (drawn where the picture is: the map as it was when it was drawn, wherever it has been moved to since)
+    const atX = panX, atY = panY;
+    panX = v.x;
+    panY = v.y;
+    underStrip = true;
+    underCtx.save();
+    try {
+      underCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      underCtx.beginPath();
+      underCtx.rect(part.l, part.t, part.r - part.l, part.b - part.t);
+      underCtx.clip();
+      underCtx.clearRect(part.l, part.t, part.r - part.l, part.b - part.t);
+      zonesQuick = true;
+      paintUnder(scale, m, w, h, part);
+    } finally {
+      zonesQuick = false;
+      underCtx.restore();
+      underStrip = false;
+      panX = atX;
+      panY = atY;
+    }
+  }
+  // (all four drawn: the layer is as one drawn whole)
+  function marginDone(v) {
+    if (MARGIN_SIDES.some(k => v.room[k] < v.m)) return false;
+    v.bare = false;
+    return true;
+  }
+  function marginLater() {
+    if (marginDue) return;
+    marginDue = true;
+    const later = window.requestIdleCallback ? f => window.requestIdleCallback(f, { timeout: 400 }) : f => setTimeout(f, 150);
+    const v0 = underView;
+    const step = () => {
+      const v = underView, ratio = pixelRatio(), scale = prefs.scale * zoomScale();
+      if (v !== v0 || !v || !v.bare || zoomingNow || dirty || !map) { marginDue = false; return; }
+      if (!underSame(v, ratio, scale)) { marginDue = false; dirty = true; return; }
+      const side = MARGIN_SIDES.find(k => v.room[k] < v.m);
+      if (side) paintMargin(v, side, ratio, scale);
+      if (marginDone(v)) marginDue = false;
+      else later(step);
+    };
+    later(step);
+  }
+  // (what's on another floor than the player is drawn fainter: the floor shown, and the player's height to half a metre)
+  const floorKey = () => floorShown.place + ':' + floorShown.n + ':' + (me && Number.isFinite(me.z) ? Math.round(me.z * 2) : '');
+  // (whether the canvas still fits the map as it is now: only moved, by less than the margin; with sizeOnly, whether
+  // it's at the same zoom, turn and screen size, wherever it has been moved to)
+  function underFits(ratio, scale, sizeOnly) {
+    const v = underView;
+    // ('screen': only the same turn and screen; it may be zoomed, and is then scaled with the map, see placeUnder)
+    if (sizeOnly === 'screen') return !!v && v.t === turn && v.w === vw && v.h === vh && v.r === ratio;
+    return !!v && v.z === zoom && v.t === turn && v.w === vw && v.h === vh && v.r === ratio && v.s === scale
+      && (sizeOnly || v.f === floorKey() && panX - v.x <= v.room.l && v.x - panX <= v.room.r && panY - v.y <= v.room.t && v.y - panY <= v.room.b);
+  }
+  // What's under the markers, drawn on #under (ctx) as if the screen were its whole size (w by h, the screen with its
+  // margin m all round; realW by realH the screen itself), only what's in the part `part` of it.
+  function paintUnder(scale, m, w, h, part) {
+    const realW = vw, realH = vh;
+    ctx = underCtx;
+    vw = w;
+    vh = h;
+    underPad = m;
+    cull = part;
+    try {
+      drawZones(scale);
+      drawHeat();
+      drawFloorEdge();
+      drawHovered();
+      drawThings(scale);
+    } finally {
+      ctx = markersCtx;
+      vw = realW;
+      vh = realH;
+      underPad = 0;
+      cull = null;
+    }
+  }
+  // The map moved half its margin or more since #under was drawn whole, nothing else changed: what's drawn on it is
+  // moved over by as much, and only the strips that uncovers are drawn (see drawThings: underStrip). Drawn whole
+  // instead, as the map was dragged or followed somebody past the margin, a map thick with loot (Streets) took three
+  // frames' work in one: the map stuck for a moment every few hundred pixels.
+  let underStrip = false;
+  function scrollUnder(ratio, scale) {
+    const v = underView, m = v.m, w = vw + 2 * m, h = vh + 2 * m;
+    // (by whole pixels of the screen: the picture is copied, not stretched)
+    const ddx = Math.round((panX - v.x) * ratio), ddy = Math.round((panY - v.y) * ratio);
+    if (!ddx && !ddy) return;
+    const dx = ddx / ratio, dy = ddy / ratio;
+    // (copied onto the spare canvas, which then takes its place: copied onto itself, Firefox took a frame's work or
+    // more over it, a few times what this does)
+    const spare = underSpare || document.createElement('canvas');
+    if (spare.width !== under.width || spare.height !== under.height) {
+      spare.width = under.width;
+      spare.height = under.height;
+    }
+    const sg = spare.getContext('2d');
+    sg.setTransform(1, 0, 0, 1, 0, 0);
+    sg.clearRect(0, 0, spare.width, spare.height);
+    sg.drawImage(under, ddx, ddy);
+    spare.style.cssText = under.style.cssText;
+    under.replaceWith(spare);
+    under.id = '';
+    spare.id = 'under';
+    underSpare = under;
+    under = spare;
+    underCtx = sg;
+    // what can be pointed at moved with it; what's gone off it let go
+    const keep = t => { t.x += dx; t.y += dy; return t.x > -40 && t.y > -40 && t.x < w + 40 && t.y < h + 40; };
+    thingsDrawn = thingsDrawn.filter(keep);
+    thingsPut = thingsPut.filter(keep);
+    const strips = [];
+    if (dx > 0) strips.push({ l: 0, t: 0, r: dx, b: h }); else if (dx < 0) strips.push({ l: w + dx, t: 0, r: w, b: h });
+    if (dy > 0) strips.push({ l: 0, t: 0, r: w, b: dy }); else if (dy < 0) strips.push({ l: 0, t: h + dy, r: w, b: h });
+    // (drawn where the picture now is: the map as it was drawn, moved by the whole pixels it was copied by)
+    const atX = panX, atY = panY;
+    panX = v.x + dx;
+    panY = v.y + dy;
+    underStrip = true;
+    try {
+      for (const part of strips) {
+        underCtx.save();
+        underCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        underCtx.beginPath();
+        underCtx.rect(part.l, part.t, part.r - part.l, part.b - part.t);
+        underCtx.clip();
+        underCtx.clearRect(part.l, part.t, part.r - part.l, part.b - part.t);
+        try { paintUnder(scale, m, w, h, part); } finally { underCtx.restore(); }
+      }
+    } finally {
+      underStrip = false;
+      v.x = panX;
+      v.y = panY;
+      panX = atX;
+      panY = atY;
+    }
+  }
+  function drawUnder(scale) {
+    const ratio = pixelRatio();
+    // (only moved, by half the margin or more: moved over, see scrollUnder)
+    const v = underView;
+    // (only the screen drawn yet, after a zoom, and dragged onto a side of the margin not drawn yet: only that side
+    // drawn now, see marginLater)
+    if (drawLiveOnly && v && v.bare && underSame(v, ratio, scale)) {
+      const dx = panX - v.x, dy = panY - v.y;
+      if (Math.abs(dx) < v.m && Math.abs(dy) < v.m) {
+        if (dx > v.room.l) paintMargin(v, 'l', ratio, scale);
+        if (-dx > v.room.r) paintMargin(v, 'r', ratio, scale);
+        if (dy > v.room.t) paintMargin(v, 't', ratio, scale);
+        if (-dy > v.room.b) paintMargin(v, 'b', ratio, scale);
+        marginDone(v);
+      }
+    }
+    if (drawLiveOnly && v && !v.bare && underSame(v, ratio, scale)) {
+      const off = Math.max(Math.abs(panX - v.x), Math.abs(panY - v.y));
+      if (off > v.m * 0.5 && off < v.m * 2) scrollUnder(ratio, scale);
+    }
+    // (a drawing of only what moves keeps the layer whenever it can be laid on the map at all: one that doesn't fit
+    // exactly any more (zoomed) is only let through by frame while a whole drawing is held back, see frame)
+    if (!(drawLiveOnly && (underFits(ratio, scale) || underStretch && underFits(ratio, scale, 'screen')))) {
+      const m = Math.round(Math.max(vw, vh) * 0.25);
+      const w = vw + 2 * m, h = vh + 2 * m;
+      if (under.width !== Math.round(w * ratio) || under.height !== Math.round(h * ratio)) {
+        under.width = Math.round(w * ratio);
+        under.height = Math.round(h * ratio);
+      }
+      under.style.left = under.style.top = -m + 'px';
+      under.style.width = w + 'px';
+      under.style.height = h + 'px';
+      underCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      underCtx.clearRect(0, 0, w, h);
+      // drawn as if the screen were that much bigger: everything lands a margin in, and what's in the margin is drawn
+      // (Not while a zoom glides: each frame is drawn again anyway, and the margin is only there for the map to be
+      // dragged over without drawing. Only what's on the screen is drawn then, put the margin in: less than half as
+      // much to draw, at every frame of the zoom. The margin is drawn at the first drawing once it has stopped. Not
+      // where a drawing can be held back and this one scaled meanwhile, a phone's or in Performance mode: zoomed out,
+      // the empty margin would show.)
+      // (the drawing a zoom stops on too: the margin is drawn a moment later, when the page has nothing else to do, so
+      // the last frame of a zoom is no slower than the rest; see marginLater)
+      const can = !prefs.lowPower && !phoneNow && !touching;
+      const bare = can && (zoomingNow || (bareSettle && !drawLiveOnly));
+      if (bare && !zoomingNow) { bareSettle = false; marginLater(); }
+      else if (bare) bareSettle = true;
+      else bareSettle = false;
+      // (a little past the screen: between drawings while it zooms out, this drawing is shrunk to fit, see frame. More
+      // past it while it zooms out: shrunk, a drawing only a little past the screen soon left the edges empty, so a zoom
+      // out from close in was drawn whole at every frame, ever more of it as more of the map came into view)
+      const lap = Math.round(Math.max(vw, vh) * (bare && zoomingNow && zoomTarget < zoom ? ZOOM_OUT_LAP : 0.05));
+      underCtx.save();
+      zonesQuick = bare;
+      try { paintUnder(scale, m, w, h, bare ? { l: m - lap, t: m - lap, r: m + vw + lap, b: m + vh + lap } : { l: 0, t: 0, r: w, b: h }); } finally { underCtx.restore(); zonesQuick = false; }
+      // (m: its margin; room: how far the map may be moved each way before it must be drawn again: only the little
+      // past the screen that was drawn, when only the screen was (bare), until that side is drawn, see marginLater)
+      const room = bare ? lap : m;
+      underView = { x: panX, y: panY, z: zoom, t: turn, w: vw, h: vh, r: ratio, s: scale, m, lap, room: { l: room, r: room, t: room, b: room }, bare, f: floorKey() };
+    }
+    under.style.visibility = '';
+    placeUnder();
+  }
+  // the canvas under the markers moved and sized with the map, from where it was drawn (as holdMarkers does the
+  // markers'); and what's on it to point at, where it now is
+  function placeUnder() {
+    const u = underView;
+    if (!u || u.t !== turn || u.w !== vw || u.h !== vh) return;
+    const k = zoom / u.z, cx = vw / 2, cy = vh / 2;
+    const tx = cx + panX - k * (cx + u.x) + u.m * (1 - k), ty = cy + panY - k * (cy + u.y) + u.m * (1 - k);
+    const t = k === 1 && tx === 0 && ty === 0 ? '' : 'translate(' + tx + 'px,' + ty + 'px)' + (k === 1 ? '' : ' scale(' + k + ')');
+    if (under.style.transform !== t) under.style.transform = t;
+    thingsDX = panX - u.x - u.m;
+    thingsDY = panY - u.y - u.m;
   }
 
   function draw() {
@@ -5595,13 +6493,10 @@
     ctx.clearRect(0, 0, vw, vh);
     drawn = [];
     showScale();
-    if (!map) return;
+    if (!map) { under.style.visibility = 'hidden'; underView = null; drawHoverLayer(); return; }
     const scale = prefs.scale * zoomScale();
-    drawZones(scale);
-    drawHeat();
-    drawFloorEdge();
-    drawHovered();
-    drawThings(scale);
+    drawUnder(scale);
+    drawHoverLayer();
     // the spot just gone to: rings widening from it, a few times over
     if (flash) {
       const age = performance.now() - flash.at;
@@ -5843,6 +6738,8 @@
         const old = before.get(m.id);
         // a marker that moves glides from where it was drawn
         const glide = old && m.dyn;
+        // SAIN's cover action covers both getting to cover and staying in it: count reports without moving
+        m.still = old && Math.hypot(m.p[0] - old.p[0], m.p[1] - old.p[1]) < 0.4 ? (old.still || 0) + 1 : 0;
         m.cx = glide ? old.cx : m.p[0];
         m.cy = glide ? old.cy : m.p[1];
         m.cz = glide ? old.cz : m.p[2];
@@ -5883,7 +6780,21 @@
       if (!d.raid && things) things = null;
     }
     raidChanged();
-    dirty = true;
+    // (everything drawn again only when what lies under the markers may have changed with it: the bodies and extracts
+    // it lists, or the raid. Each full report drew all the loot and spawn points again; what else under them changes
+    // says so itself: the loot, events, floors, bodies seen. The markers alone are drawn again otherwise.)
+    const print = underPrintOf();
+    if (print !== underPrint) { underPrint = print; dirty = true; } else moved = true;
+  }
+  // what of a report the layer under the markers is drawn from (see drawThings: the bodies, extracts the player has)
+  let underPrint = '';
+  function underPrintOf() {
+    let s = (inRaidHere() ? '1' : '0') + (report ? report.loc + '|' + report.rid : '');
+    for (const m of live) {
+      if (m.c !== 'Corpse' && m.c !== 'Extract') continue;
+      s += '|' + m.id + ':' + m.c + ':' + m.t + ':' + m.st + ':' + (m.kp ? 1 : 0) + ':' + m.was + ':' + m.pid + ':' + m.sd + ':' + m.p[0] + ',' + m.p[1] + ',' + m.p[2];
+    }
+    return s;
   }
 
   // "The Goons have been spotted on the map": said once a raid for each kind asked for (each boss by name), whether
@@ -5940,7 +6851,7 @@
     if (!raid) return;
     for (const m of live) {
       if (!ROSTER.includes(m.c) || seenRoster.has(m.id)) continue;
-      seenRoster.set(m.id, { id: m.id, c: m.c, t: m.t, lv: m.lv, g: m.g, df: m.df, ps: m.ps, pid: m.pid });
+      seenRoster.set(m.id, { id: m.id, c: m.c, t: m.t, mn: m.mn, lv: m.lv, g: m.g, df: m.df, ps: m.ps, pid: m.pid });
     }
   }
   // (go: what pressing it does, as well as putting it away)
@@ -6112,9 +7023,9 @@
   // what's in containers, on bodies and on bots may be shown
   const peeking = () => !!prefs.peek && lootReal();
   // (the history page leaves the quests out: they'd be the quests the player has now, not those of the raid recorded)
-  const HIST_NO = ['Layer quest', 'Layer questZones', 'Layer firItems'];
+  const HIST_NO = ['Layer quest', 'Layer questZones', 'Layer story', 'Layer storyZones', 'Layer firItems'];
   const isHidden = c => HIST && HIST_NO.includes(c) ? true
-    : c === 'Layer lootSpawns' ? !lootCan()
+    : c === 'Layer lootSpawns' ? !lootCan() || prefs.spawnPoints === false
     : (c === 'Layer loose' || c === 'Layer bodies') && !lootReal() ? true
     : c === 'Layer boxes' && prefs.loot === 'off' ? true
     : switchedOff(c);
@@ -6166,11 +7077,12 @@
     ['filtersLoot', ['Layer loose', 'Layer boxes', 'Layer bodies']]
   ];
   // the switches under another one that start on
-  const SUB_ON = ['seenDead', 'corpseKind', 'allCorpses', 'myExits', 'botKills'];
+  const SUB_ON = ['seenDead', 'corpseKind', 'allCorpses', 'myExits', 'botKills', 'allBoxes', 'spawnPoints'];
   const FILTER_SUBS = {
     'Corpse': [['allCorpses', T('All corpses, not only player kills')], ['myCorpses', T('Only my kills'), T('Only the bodies of those you killed yourself. Bodies have a ring when a person killed them: gold for your kills, white for another player\'s.')],
       ['botKills', T('PMCs killed by bots'), T('A red ring round the body of a PMC a bot killed, so it stands apart from your kills (gold) and other players\' (white). Pointing at a body says who killed it.')], ['seenDead', T('Corpses I\'ve been close to')], ['corpseKind', T('Show what each corpse was')]],
-    'Layer loose': [['lootArea', T('Rough areas only')]],
+    'Layer loose': [['lootArea', T('Rough areas only')], ['spawnPoints', T('Spawn points'), T('Where loose loot can spawn, and what, while what can spawn is shown. Off: no spawn points on the map; containers still say what they can hold.')]],
+    'Layer boxes': [['allBoxes', T('Every container at any zoom'), T('Empty and low-value containers stay on the map when zoomed out, in grey. Off: zoomed out, only the ones worth your minimum (or holding something you want) show; up close, every one.')]],
     'Layer locks': [['keyStates', T('My keys'), T("The lock's key: bright when you have it with you, gold when it's in your stash, dim when you don't have it.")]],
     'Layer switches': [['lightSwitches', T('Light switches'), T('The switches for the lights in a room. Off: only power switches, levers and the like.')]],
     'Extract': [['myExits', T('Mine only'), T('In a raid: only the extracts you can take this raid.')], ['goneExits', T('Closed ones'), T('Extracts that are no longer there this raid, such as a vehicle that has left, are shown in red. Off: they are hidden.')],
@@ -6256,7 +7168,7 @@
   function colorGroups() {
     return [[T('The page'), ['Page primary', 'Page secondary']], [T('People and bots'), FILTER_GROUPS[0][1]],
       [T('On the map'), FILTER_GROUPS[1][1].filter(k => k !== 'Extract')],
-      [T('Loot'), ['Layer quest', 'Layer questZones', 'Layer firItems'].concat(FILTER_GROUPS[2][1])]];
+      [T('Loot'), ['Layer quest', 'Layer questZones', 'Layer story', 'Layer storyZones', 'Layer firItems'].concat(FILTER_GROUPS[2][1])]];
   }
   function setCol(key, col) {
     const look = colLook(key);
@@ -6434,7 +7346,7 @@
         edge: true, edgeKinds: EDGE.slice(), edgeQuests: true, edgeExits: true }) },
     { id: 'min', name: T('Minimal'), says: T('Only what matters, without the clutter: everybody in the raid, without what each is up to; loot worth 50,000 ₽ or more; your quests; your extracts and the airdrop. No bot plans, no shot lines.'),
       patch: () => Object.assign(shownOnly(Object.keys(KINDS).concat([
-        'Layer quest', 'Layer questZones', 'Layer firItems', 'Layer loose', 'Layer boxes', 'Layer locks', 'Zone mine', 'Zone sniper'])), botSwitches(false), {
+        'Layer quest', 'Layer questZones', 'Layer story', 'Layer storyZones', 'Layer firItems', 'Layer loose', 'Layer boxes', 'Layer locks', 'Zone mine', 'Zone sniper'])), botSwitches(false), {
         loot: 'real', peek: true, worth: 50000, wishOnly: false, lootArea: false, itemNames: false, lootFloats: false,
         allCorpses: false, myCorpses: false, botKills: false, seenDead: true, corpseKind: true,
         myExits: true, goneExits: false, secretExits: false, switches: false, lightSwitches: false,
@@ -6443,7 +7355,7 @@
         edge: true, edgeKinds: EDGE_ABLE.slice(), edgeQuests: true, edgeExits: true }) },
     { id: 'fair', name: T('Fair play'), says: T("Only what you'd know in the game: you, your friends, the kills you make, your extracts, quest places, power switches and the airdrop. No bots, no loot or what spawned, no quest items, no alerts, nothing that gives away where anybody else is."),
       patch: () => Object.assign(shownOnly(['Main Player', 'Friendly Player', 'Corpse', 'Extract', 'Transit', 'Airdrop',
-        'Layer questZones', 'Layer btrRoad', 'Layer locks', 'Layer switches', 'Zone mine', 'Zone sniper']), botSwitches(false), {
+        'Layer questZones', 'Layer storyZones', 'Layer btrRoad', 'Layer locks', 'Layer switches', 'Zone mine', 'Zone sniper']), botSwitches(false), {
         loot: 'off', peek: false, wishOnly: false, lootFloats: false,
         allCorpses: false, myCorpses: true, botKills: false, seenDead: true, corpseKind: true,
         myExits: true, goneExits: false, secretExits: false, switches: true, lightSwitches: false, heat: false,
@@ -6684,7 +7596,8 @@
       const here = goals.some(x => x.at.length) || sameLoc(q.loc, map && map.base)
         || q.goals.some(g => list(g.locs).some(l => sameLoc(l, map && map.base)));
       return { q, goals, here };
-    }).sort((a, b) => (b.here ? 1 : 0) - (a.here ? 1 : 0) || a.q.name.localeCompare(b.q.name));
+    // (the main story's quests last, under a heading of their own)
+    }).sort((a, b) => (a.q.story ? 1 : 0) - (b.q.story ? 1 : 0) || (b.here ? 1 : 0) - (a.here ? 1 : 0) || a.q.name.localeCompare(b.q.name));
     const print = JSON.stringify([!!quests, map && map.loc, inRaidHere(), rows.map(r => [r.q.id, r.q.who || '', r.goals.map(x => x.g.id + ':' + x.at.length)])]);
     if (print === questsPrint) return;
     questsPrint = print;
@@ -6692,9 +7605,17 @@
     box.textContent = '';
     if (!quests) { box.textContent = T('No quests: the game shown hasn\'t been heard from.'); return; }
     if (!rows.length) { box.textContent = T('No quests started.'); return; }
+    let storyHead = false;
     for (const { q, goals, here } of rows) {
+      if (q.story && !storyHead) {
+        storyHead = true;
+        const head = document.createElement('div');
+        head.className = 'segHead story';
+        head.textContent = T('Main story');
+        box.appendChild(head);
+      }
       const item = document.createElement('details');
-      item.className = 'quest' + (here ? ' here' : '');
+      item.className = 'quest' + (here ? ' here' : '') + (q.story ? ' story' : '');
       item.open = here;
       const head = document.createElement('summary');
       const elsewhere = !here && q.loc ? locationName(q.loc) : '';
@@ -6819,9 +7740,15 @@
       if (m.ch) tags.push(chip(T('Cheater'), 'cheat', T('One of PBT\'s cheaters') + (m.chd ? '\n' + cheatSaid(m.chd) : '')));
       if (brain) {
         // who decides for it is the tag's colour (and in its hint): the room is for what it's doing
-        const text = brain.ghost ? m.ob || T('Idle') : brain.text;
-        tags.push(chip(text, 'by' + brain.by + (brain.fight ? ' fight' : ''),
-          (brain.ghost || brain.by === 'EFT' ? text : brain.by + ' · ' + text) + '\n' + (brain.ghost ? T('ORBIT has this bot parked, far from every player') : brain.by === 'EFT' ? T('The game\'s own brain decides for it now') : T('{mod} decides for it now', { mod: brain.by }))));
+        const text = brain.text;
+        const c = chip(text, 'by' + brain.by + (brain.ghost ? ' ghost' : '') + (brain.fight ? ' fight' : ''),
+          (brain.ghost || brain.by === 'EFT' ? text : brain.by + ' · ' + text) + '\n' + (brain.ghost ? T('ORBIT has this bot parked, far from every player') : brain.by === 'EFT' ? T('The game\'s own brain decides for it now') : T('{mod} decides for it now', { mod: brain.by })));
+        // who's in control, said at the chip's start: the colour alone didn't tell it
+        const by = document.createElement('b');
+        by.className = 'by';
+        by.textContent = brain.ghost ? T('Ghost') : brain.by === 'EFT' ? T('AI') : brain.by;
+        c.prepend(by);
+        tags.push(c);
       }
       if (m.sq && !(brain && brain.ghost)) {
         const q = m.sq, foe = squadFoe(q);
@@ -6881,7 +7808,7 @@
       carried.held.forEach((h, i) => line(i ? '' : carried.worn.length ? T('Carrying') : T('Has'), h.text, h.worth));
       if (carried.more > 0) line('', T('…and {n} more', { n: carried.more }), 0);
       (carried.secure || []).forEach((k, i) => line(i ? '' : T('Secure container'), k.text + ' (' + T('can\'t be looted') + ')', 0));
-      (carried.stashed || []).forEach((e, i) => line(i ? '' : T('Secure container'), e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : '') + ' (' + T('picked up, can\'t be looted') + ')', 0));
+      (carried.stashed || []).forEach((e, i) => line(i ? '' : T('Secure container'), lootItemSaid(e.d) + countSaid(e.d.tpl, e.d.q, false) + ' (' + T('picked up, can\'t be looted') + ')', 0));
       row.appendChild(gear);
     }
     return row;
@@ -6922,7 +7849,8 @@
   };
   // The Raid list is a panel of its own beside the map; on a phone it's in the menu's Raid tab
   // (on the history page it's always the panel's, a sheet on a phone: see placeQuick)
-  const rosterShown = () => phone.matches && !HIST ? !$('panel').hidden && tab === 'raid' : !$('side').hidden;
+  // (the live map's Raid list is its own panel, a sheet on a phone: see placeQuick)
+  const rosterShown = () => !$('side').hidden;
   function listRoster() {
     if (!rosterShown()) { showSquadPane(); return; }
     const raid = inRaid();
@@ -6946,7 +7874,7 @@
     const main = apart ? rows.filter(m => !m.gh) : rows;
     const hpOf = m => prefs.rosterHp && prefs.health && Array.isArray(m.hp) && m.hp[1] > 0 ? Math.round(m.hp[0] / m.hp[1] * 25) : '';
     if (near) for (const list of apart ? [rows, main] : [rows]) list.sort((a, b) => (inArea(a) ? 1e9 : farOf(a) || 0) - (inArea(b) ? 1e9 : farOf(b) || 0));
-    const print = raid + '|' + near + '|' + fog + '|' + peeking() + '|' + prefs.botDetails + (prefs.botDiff !== false) + prefs.areaKinds.join('.') + Object.keys(BOT_MODS).map(n => modOn(n) ? 1 : 0).join('') + '|' + prefs.botLoot + thingsHave + '|' + rosterOpen + '|' + chased + '|' + prefs.rosterShut.join('.') + prefs.rosterGhosts + [prefs.rosterSlim, prefs.rosterDoing].join('') + '|' + rows.map(m => [m.id, hpOf(m), m.c, m.t, m.lv || 0, m.g || '', m.df || '', m.ps || '', m.ly || '', m.gh || 0, m.ob || '', m.cm || '', m.bg || '', m.os || '', m.ch || 0, m.sq ? [m.sq.f, m.sq.s, m.sq.a || 0, m.sq.r || '', m.sq.u || '', m.sq.x || 0, m.sq.p || '', m.sq.c || ''].join('~') : '', m.fogDead ? 1 : 0].join(':')).join(',')
+    const print = raid + '|' + near + '|' + fog + '|' + peeking() + '|' + prefs.botDetails + (prefs.botDiff !== false) + prefs.areaKinds.join('.') + Object.keys(BOT_MODS).map(n => modOn(n) ? 1 : 0).join('') + '|' + prefs.botLoot + thingsHave + '|' + rosterOpen + '|' + chased + '|' + prefs.rosterShut.join('.') + prefs.rosterGhosts + [prefs.rosterSlim, prefs.rosterDoing].join('') + '|' + rows.map(m => [m.id, hpOf(m), m.c, m.t, m.lv || 0, m.g || '', m.df || '', m.ps || '', m.ly || '', m.gh || 0, m.ob || '', m.cm || '', m.bg || '', m.os || '', m.ch || 0, m.mn || '', m.sq ? [m.sq.f, m.sq.s, m.sq.a || 0, m.sq.r || '', m.sq.u || '', m.sq.x || 0, m.sq.p || '', m.sq.c || ''].join('~') : '', m.fogDead ? 1 : 0].join(':')).join(',')
       + '|' + squadLogOpen + '|' + (squadEvents.length ? squadEvents[squadEvents.length - 1].n : 0);
     if (print === rosterPrint) { showFar(); return; }
     rosterPrint = print;
@@ -6988,11 +7916,13 @@
       row.children[1].after(dot);
     };
     // beside the name: the level, and the kind too when the list isn't in groups (nearest first)
+    // the rows set out under their team's head: the number's said there, not on each row
+    const inTeam = new Set();
     const sub = m => near ? (ONE[m.c] || m.c) + (levelShown(m.lv, m.c) ? ' · ' + T('Lv {n}', { n: m.lv }) : '') : levelShown(m.lv, m.c) ? T('Lv {n}', { n: m.lv }) : ' ';
     const one = m => {
       if (fog || inArea(m)) {
         // a name, its kind's colour, its level, and alive or not as far as anyone can tell
-        const row = sideRow(m.t || (ONE[m.c] || m.c), sub(m), KINDS[m.c].col, () => {});
+        const row = sideRow(shownName(m) || (ONE[m.c] || m.c), sub(m), KINDS[m.c].col, () => {});
         // not pressed, and not ringed on the map when pointed at: that would say where they are
         row.disabled = true;
         const state = document.createElement('small');
@@ -7004,14 +7934,14 @@
         if (prefs.botDetails) traitsSaid(row, m);
         return row;
       }
-      const row = sideRow(m.t || (ONE[m.c] || m.c), sub(m), KINDS[m.c].col, go(m));
+      const row = sideRow(shownName(m) || (ONE[m.c] || m.c), sub(m), KINDS[m.c].col, go(m));
       row.dataset.id = m.id;
       if (chased === m.id) row.classList.add('chased');
       if (rosterOpen === m.id) row.classList.add('open');
       const far = document.createElement('small');
       far.className = 'far';
       row.insertBefore(far, row.children[2] || null);
-      teamDot(row, m);
+      if (!inTeam.has(m.id)) teamDot(row, m);
       rosterFar.set(m.id, far);
       return botLine(row, m);
     };
@@ -7043,12 +7973,28 @@
         groups.get(key).push(m);
       }
       const sets = [...groups.values()].sort((a, b) => b.length - a.length);
-      for (const set of sets.filter(g => g.length > 1)) {
+      // a team: everyone listed who came in together, or one left of a team the others of which are dead (its number
+      // was on the map, so it's still said); only somebody who came in alone has no head
+      const teamOfSet = set => { const k = teamKey(set[0]); return k && squadOf(set[0]) ? k : ''; };
+      const teams = sets.filter(g => g.length > 1 || teamOfSet(g));
+      for (const set of teams) {
+        const key = teamOfSet(set), n = key ? squadNo(key) : 0, col = n ? squadCol(n) : '#ff5148';
+        const seen = key && squadSeen.get(key) ? squadSeen.get(key).size : set.length;
         const group = document.createElement('div');
         group.className = 'sideGroup';
+        group.style.borderLeftColor = col;
         const title = document.createElement('small');
-        title.textContent = T('Group of {n}', { n: set.length });
+        title.className = 'teamHead';
+        if (n) {
+          const dot = mk('i', 'squadDot', String(n));
+          dot.style.background = col;
+          title.appendChild(dot);
+        }
+        const what = document.createElement('span');
+        what.textContent = (n ? T('Team {n}', { n }) : T('Group of {n}', { n: set.length })) + ' · ' + (seen > set.length ? T('{n} of {of} left', { n: set.length, of: seen }) : T('{n} together', { n: set.length }));
+        title.appendChild(what);
         group.appendChild(title);
+        for (const m of set) inTeam.add(m.id);
         // what COMET has them doing together: each plan once
         const plans = new Map();
         for (const m of set) if (m.sq && hasDetails(m) && !inArea(m) && !plans.has(m.sq.p || m.sq.f)) plans.set(m.sq.p || m.sq.f, set.filter(o => o.sq && (o.sq.p || o.sq.f) === (m.sq.p || m.sq.f)));
@@ -7064,7 +8010,7 @@
         for (const m of set) group.appendChild(one(m));
         box.appendChild(group);
       }
-      for (const set of sets.filter(g => g.length === 1)) box.appendChild(one(set[0]));
+      for (const set of sets.filter(g => !teams.includes(g))) box.appendChild(one(set[0]));
     }
     listGhosts();
     squadLog(box);
@@ -7132,6 +8078,8 @@
       }
       if (e.k === 'kill') {
         eventsSeen.add(e.n);
+        // the teams of the two, as they're numbered on the map, while their markers still say it
+        if (!e.teams) e.teams = [teamNoOf(e.d && e.d.k), teamNoOf(e.p)];
         // heard as it happened (not asked for afterwards): shown at the top of the map for a few seconds
         e.at = fresh ? performance.now() : -1e9;
         killEvents.push(e);
@@ -7142,6 +8090,8 @@
         eventsSeen.add(e.n);
         otherEvents.push(e);
         if (e.k === 'loot') fromAirdrop(e);
+        // (a crate's padlock shot or blown off: its padlock mark goes green)
+        if (e.k === 'door' && e.d && e.d.pl && e.d.pc && e.d.id && !padlockOff.has(e.d.id)) { padlockOff.add(e.d.id); dirty = true; }
         if (fresh && (e.k === 'loot' || e.k === 'door')) floatLoot(e);
         if (otherEvents.length > 600) {
           // (doors go first: a busy map's doors aren't to push the pick-ups out)
@@ -7180,6 +8130,9 @@
   }
   function takeEvents(d) {
     const rid = d.raid && d.rid ? d.rid : '';
+    // the raid's clock as the game last told it, and when: the time in the top bar runs on from it
+    raidTimeAt = rid && Number.isFinite(d.clk) ? { clk: d.clk, at: performance.now() } : null;
+    showRaidTime();
     if (rid !== eventsRaid) {
       eventsRaid = rid;
       liveSightUntil.clear(); liveLastSight.clear(); liveVoices.clear(); liveShares = [];
@@ -7188,6 +8141,7 @@
       ghostMarks = [];
       killEvents = [];
       switchNow = new Map();
+      padlockOff = new Set();
       magNow = new Map();
       orbitMain = orbitField = phobosField = null;
       huntSnapshot = null; huntsByMember.clear();
@@ -7220,21 +8174,30 @@
   function killRow(e, clock) {
     const d = e.d, row = document.createElement('div');
     row.className = 'kill';
-    const name = (text, kind) => {
+    const name = (text, kind, team) => {
       const b = document.createElement('b');
       b.textContent = text;
+      // its team: a small badge in the squad's colour (as on the map), not "#1" after the name
+      if (team && prefs.feedTeams !== false) {
+        const tag = document.createElement('span');
+        tag.className = 'team';
+        tag.textContent = team;
+        tag.style.background = squadCol(team);
+        b.appendChild(tag);
+      }
       b.style.color = inkOf((KINDS[kind] || OTHER).col);
       b.title = ONE[kind] || kind || '';
       return b;
     };
+    const teams = e.teams || [0, 0];
     if (clock) { const t = document.createElement('time'); t.textContent = raidClock(e.t || 0); row.appendChild(t); }
     // whose names are given: everyone's, not the killer's, or nobody's (the player and their friends always)
     const bare = (kind, hide) => hide && !FEED_OURS.includes(kind);
-    const victim = name(e.nm && !bare(d.vk, prefs.feedNames === 'kinds') ? latin(e.nm) : ONE[d.vk] || d.vk || T('Somebody'), d.vk);
+    const victim = name(e.nm && !bare(d.vk, prefs.feedNames === 'kinds') ? latin(e.nm) : ONE[d.vk] || d.vk || T('Somebody'), d.vk, teams[1]);
     // a killer whose kind isn't shown on the map isn't named, nor how far they were: that would say where they are
     const killerSeen = d.kk === 'Main Player' || (!!d.kk && !isHidden(d.kk) && !prefs.areaKinds.includes(d.kk));
     if (d.k && killerSeen) {
-      row.appendChild(name(d.kn && !bare(d.kk, prefs.feedNames !== 'all') ? latin(d.kn) : ONE[d.kk] || d.kk || T('Somebody'), d.kk));
+      row.appendChild(name(d.kn && !bare(d.kk, prefs.feedNames !== 'all') ? latin(d.kn) : ONE[d.kk] || d.kk || T('Somebody'), d.kk, teams[0]));
       const how = document.createElement('i');
       how.textContent = d.w || T('killed');
       row.append(how, victim);
@@ -7332,8 +8295,9 @@
     const told = prefs.feed !== false && inRaid() ? killEvents.filter(killTold) : [];
     const now = performance.now();
     const folded = !!prefs.feedFolded;
-    const rows = folded ? [] : told.filter(e => prefs.feedKeep || now - e.at < FEED_MS).slice(-prefs.feedRows);
-    const print = folded + '|' + prefs.feedBox + '|' + prefs.feedNames + '|' + told.length + '|' + rows.map(e => e.n).join(',');
+    // (a phone: the newest three at most, so the feed doesn't cover the bottom of the map)
+    const rows = folded ? [] : told.filter(e => prefs.feedKeep || now - e.at < FEED_MS).slice(-(phone.matches ? Math.min(3, prefs.feedRows) : prefs.feedRows));
+    const print = folded + '|' + prefs.feedBox + '|' + prefs.feedTeams + '|' + prefs.feedNames + '|' + told.length + '|' + rows.map(e => e.n).join(',');
     box.hidden = !told.length;
     placeFeed(box);
     if (print === feedPrint) return;
@@ -7350,6 +8314,20 @@
   }
   setInterval(() => { showKills(); sidesNow(); }, 1000);
   const raidClock = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+  // How long the raid shown has gone on, in the top bar by REC: from the game's raid clock in its last report, run on
+  // each second between reports (no further than 15 seconds past the last, so a game that stops telling isn't
+  // counted on). Hidden out of a raid, and in a replay, whose own bar says the time.
+  let raidTimeAt = null;
+  function showRaidTime() {
+    const box = $('raidTime');
+    if (!box) return;
+    const on = !!raidTimeAt && !replay && !HIST;
+    if (box.hidden === on) box.hidden = !on;
+    if (!on) return;
+    const text = raidClock(raidTimeAt.clk + Math.min(15000, Math.max(0, performance.now() - raidTimeAt.at)));
+    if (box.textContent !== text) box.textContent = text;
+  }
+  setInterval(showRaidTime, 1000);
   // the last dozen, the newest first, shut until asked for; pressing one goes to that bot, when it's still on the map
   // what's picked up, and what ORBIT's ghosts do: the other events the panel lists
   let otherEvents = [];
@@ -7358,7 +8336,7 @@
   // a door opened, shut or unlocked (the game's plugin says by whom: the one nearest it)
   // (a recording from before the plugin knew how a door last stood says "Interacting" for before: shut then could be
   // an unlock as well, so it isn't guessed)
-  const doorSaid = d => d.was === 'Locked' ? T('Unlocked a door') : d.st === 'Open' ? T('Opened a door') : d.was === 'Open' ? T('Shut a door') : T('Used a door');
+  const doorSaid = d => d.pl ? (d.gr ? (d.pc ? T('Blew a padlock off a crate') : T('Blew a padlock off a door')) : (d.pc ? T('Shot a padlock off a crate') : T('Shot a padlock off a door'))) : d.was === 'Locked' ? T('Unlocked a door') : d.st === 'Open' ? T('Opened a door') : d.was === 'Open' ? T('Shut a door') : T('Used a door');
   // A pick-up from an airdrop's crate: one by an airdrop on the map as it's picked up (worked out once, then kept on
   // the event, so the lists say it later too)
   function fromAirdrop(e) {
@@ -7368,7 +8346,14 @@
     }
     return e.d.ad === 1;
   }
-  const lootWorth = d => { const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null; return n && n.p ? n.p * (d.q || 1) : NaN; };
+  const lootWorth = d => { const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null; const p = n ? unitWorth(n, d.tpl) : 0; return p ? p * (d.q || 1) : NaN; };
+  // the thing's name: as the game said it, or from the item table (a Fika headless has no game locale, so it says nothing)
+  // (short: written on the map, see itemSaid; d.i is the game's short name, as the game plugin sent it)
+  const lootItemSaid = (d, short) => {
+    const n = things && things.names ? things.names[d.tpl] : replay && replay.names ? replay.names[d.tpl] : null;
+    if (short) return d.i || (n ? itemShort(n, '') : '');
+    return n ? itemSaid(n, '') : d.i || '';
+  };
   // a bot's kind by its profile id: as it is now, or as it was first seen this raid (gone since, or dead); worked out
   // again only when the game has sent the markers anew
   let pidKinds = new Map(), pidKindsOf = null, pidKindsSeen = -1;
@@ -7410,7 +8395,7 @@
     if (e.k === 'comet.squad') return ['', squadSaid(d), '#ffc56e'];
     if (e.k === 'loot') {
       const worth = lootWorth(d);
-      return ['', T('Picked up {item}', { item: d.i }) + (d.q > 1 ? ' ×' + d.q : '') + (Number.isFinite(worth) ? ' · ' + roubles(worth) : '') + (d.qi ? ' · ' + T('quest item') : '')
+      return ['', T('Picked up {item}', { item: lootItemSaid(d) }) + countSaid(d.tpl, d.q) + (Number.isFinite(worth) ? ' · ' + roubles(worth) : '') + (d.qi ? ' · ' + T('quest item') : '')
         + (d.ad === 1 ? ' · ' + T('from the airdrop') : '') + (d.in === 'SecuredContainer' ? ' · ' + T('into its secure container') : ''), Number.isFinite(worth) ? worthCol(worth) : '#e8e9eb'];
     }
     if (e.k === 'door') return ['', doorSaid(d), '#d9c29a'];
@@ -7806,7 +8791,7 @@
     box.textContent = '';
     if (!loot) { box.textContent = inRaid() ? T('Nothing known of this raid\'s loot yet.') : T('Not in a raid.'); return; }
     const names = Object.assign({}, quests ? quests.names : {}, shownPlaces ? shownPlaces.names : {}, loot.names);
-    const nameOf = tpl => (names[tpl] || {}).s || (names[tpl] || {}).n || tpl;
+    const nameOf = tpl => itemSaid(names[tpl], tpl);
     const worthOf = (tpl, n) => ((names[tpl] || {}).p || 0) * (n || 1);
     // what a container or a body holds: its worth, and the dearest thing in it
     const held = id => {
@@ -7885,7 +8870,7 @@
     const most = prefs.bestMore ? 30 : 12;
     for (const e of found.slice(0, most)) {
       const full = (tn[e.tpl] || {}).n || e.tpl;
-      const row = sideRow(((tn[e.tpl] || {}).s || full) + ' ×' + e.spots.length, roubles(e.worth), worthCol(e.worth), () => {
+      const row = sideRow((tn[e.tpl] ? itemSaid(tn[e.tpl], e.tpl) : full) + ' ×' + e.spots.length, roubles(e.worth), worthCol(e.worth), () => {
         $('find').value = full;
         setFind(full, true);
         findOpen = false;
@@ -7934,7 +8919,7 @@
     const add = (names, tpl, n, p, chance) => {
       const entry = names[tpl] || {};
       let e = found.get(tpl);
-      if (!e) found.set(tpl, e = { tpl, name: entry.n || tpl, short: entry.s || entry.n || tpl, worth: entry.p || 0, g: entry.g || 'other', q: !!entry.q, spots: [], n: 0, chance: 0 });
+      if (!e) found.set(tpl, e = { tpl, name: entry.n || tpl, short: itemSaid(entry, tpl), worth: entry.p || 0, g: entry.g || 'other', q: !!entry.q, spots: [], n: 0, chance: 0 });
       e.spots.push([p[0], p[1]]);
       e.n += n || 1;
       if (chance) e.chance = Math.max(e.chance, chance);
@@ -8174,10 +9159,10 @@
     try { navigator.clipboard.writeText(text).then(done, () => {}); } catch (e) { /* not allowed here */ }
   };
   function showTab(name, remember) {
-    tab = TABS.includes(name) ? name : 'raid';
-    if (tab === 'settings') showPhone();
+    // (an old page's Settings or Presets tab: the window, on that section)
+    if (name === 'settings' || name === 'presets') { openSettings(name === 'presets' ? 'presets' : undefined); name = 'loot'; }
+    tab = TABS.includes(name) ? name : 'loot';
     if (tab === 'history') loadHistory();
-    if (tab === 'presets') listPresets();
     for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
     for (const part of $('panelBody').children) part.hidden = part.dataset.tab !== tab;
     $('panelBody').scrollTop = 0;
@@ -8190,9 +9175,16 @@
   function toggleSide(on, remember) {
     $('side').hidden = on === undefined ? !$('side').hidden : !on;
     $('listBtn').classList.toggle('on', !$('side').hidden);
+    if ($('raidQuick')) $('raidQuick').classList.toggle('on', !$('side').hidden);
+    document.body.classList.toggle('listUp', !$('side').hidden);
     rosterPrint = null;
-    if (remember !== false) { prefs.side = !$('side').hidden; save(); }
+    // (a phone: the list is a sheet where the menu's is, so the menu shuts; and it isn't remembered as open, so the
+    // page doesn't start with the map half covered)
+    const sheet = phone.matches && !HIST;
+    if (sheet && !$('side').hidden && !$('panel').hidden) togglePanel(false);
+    if (remember !== false && !sheet) { prefs.side = !$('side').hidden; save(); }
     sidesNow();
+    measureCover();
     listRoster();
   }
   // Which side has something open, for what sits in the bottom corners: the Raid list is on the left and the menu
@@ -8240,11 +9232,13 @@
     const p = $('panel');
     // beside the map on a bigger screen: what's laid over the map's middle (a replay's bar) keeps clear of it.
     // (On the history page that's the panel down the replay's right, and the Raid list down its left.)
-    const right = HIST ? $('hpSide') : p, left = HIST && !$('side').hidden ? $('side') : null;
+    const right = HIST ? (setWin.open ? p : $('hpSide')) : p, left = HIST && !$('side').hidden ? $('side') : null;
     document.body.style.setProperty('--menu-r', (!right || right.hidden || phone.matches ? 0 : right.offsetWidth + 14) + 'px');
     document.body.style.setProperty('--menu-l', (!left || phone.matches ? 0 : left.offsetWidth + 14) + 'px');
-    const next = p.hidden || !phone.matches ? { r: 0, b: 0 }
-      : window.innerWidth <= 700 ? { r: 0, b: Math.min(p.offsetHeight, vh * 0.6) } : { r: Math.min(p.offsetWidth, vw * 0.6), b: 0 };
+    // (a phone: the menu's sheet, or the Raid list's, which comes up in the same place)
+    const sheet = !p.hidden ? p : !HIST && !$('side').hidden ? $('side') : null;
+    const next = !sheet || !phone.matches ? { r: 0, b: 0 }
+      : window.innerWidth <= 700 ? { r: 0, b: Math.min(sheet.offsetHeight, vh * 0.6) } : { r: Math.min(sheet.offsetWidth, vw * 0.6), b: 0 };
     if (next.r === cover.r && next.b === cover.b) return;
     cover = next;
     document.body.style.setProperty('--cover-b', next.b + 'px');
@@ -8258,7 +9252,8 @@
     const bar = $('bar');
     // the Raid list: in the menu's Raid tab on a phone, otherwise in its own panel beside the map
     // (the history page has no menu: its Raid list is always the panel's, a sheet on a phone)
-    const home = phone.matches && !HIST ? $('panelBody').querySelector('section[data-tab="raid"]') : $('sideBody');
+    // (2026-12-09: on a phone too, the live map's list is its own sheet, opened by the Raid list button: see raidQuick)
+    const home = $('sideBody');
     if ($('roster').parentNode !== home) { home.prepend($('rosterTools'), $('roster')); rosterPrint = null; }
     // its buttons (Events, Nearest): in the panel's title bar beside the map, so the counts have the whole width;
     // on a phone, beside the counts in the menu
@@ -8460,7 +9455,10 @@
   }
   function togglePanel(on, remember) {
     $('panel').hidden = on === undefined ? !$('panel').hidden : !on;
+    if ($('panel').hidden && setWin.open) setShut();
     $('options').classList.toggle('on', !$('panel').hidden);
+    // (a phone: the menu and the Raid list are sheets in the same place, one at a time)
+    if (phone.matches && !HIST && !$('panel').hidden && !$('side').hidden) toggleSide(false, false);
     document.body.classList.toggle('menu', !$('panel').hidden);
     rosterPrint = bestPrint = bestCanPrint = null;
     if (remember !== false) { prefs.panel = !$('panel').hidden; save(); }
@@ -8558,16 +9556,54 @@
   function viewStill(now) {
     const key = panX.toFixed(1) + ',' + panY.toFixed(1) + ',' + zoom.toFixed(4) + ',' + (prefs.turns && map ? prefs.turns[map.loc] || 0 : 0);
     if (key !== viewKey || dragging || pinch || fingers.size) { viewKey = key; viewMovedAt = now; }
-    if (now - viewMovedAt >= (phone.matches ? STILL_PHONE_MS : STILL_MS)) return true;
-    dirty = true;
-    return false;
+    // (not drawn again for it: frame asks every frame anyway, and a floor picked once it's still is drawn by setFloor.
+    // Marked to be drawn again here, the whole map was drawn every frame of a drag or a zoom while close in.)
+    return now - viewMovedAt >= (phoneNow ? STILL_PHONE_MS : STILL_MS);
   }
 
   let last = performance.now();
   let sinceStatus = 1;
   const LOW_POWER_MS = 66;
-  let drawnAt = -1e9, lowPowerOwed = false;
+  // A phone (or any touch screen): while a finger moves the map or a zoom glides, the markers drawn last are moved
+  // and scaled with the map (holdMarkers) and drawn again only every TOUCH_GESTURE_MS, and at once when it stops. Drawn again
+  // at every step, a phone could not keep up: the map stuck and jumped under the finger. Otherwise a phone draws at
+  // most every TOUCH_FRAME_MS (30 a second): bots still glide smoothly, at half the work.
+  const TOUCH_GESTURE_MS = 250, TOUCH_FRAME_MS = 33;
+  const ZOOM_STRETCH = 0.05;
+  // Zooming out, the drawing is shrunk with the map until it's this much smaller, as long as it still covers the
+  // screen (it's drawn ZOOM_OUT_LAP of the screen past each edge then): a zoom out from close in was drawn whole at
+  // every frame, and zoomed out, with all the loot spawns shown, each drawing took longer than a frame.
+  const ZOOM_OUT_STRETCH = 0.15, ZOOM_OUT_LAP = 0.15;
+  // (whether the drawing under the markers, zoomed as it is now, still covers the whole screen; see placeUnder)
+  function underCovers() {
+    const u = underView, k = zoom / u.z, cx = vw / 2, cy = vh / 2;
+    const tx = cx + panX - k * (cx + u.x) + u.m * (1 - k) - u.m, ty = cy + panY - k * (cy + u.y) + u.m * (1 - k) - u.m;
+    return tx + k * (u.m - u.room.l) <= 0 && tx + k * (u.m + vw + u.room.r) >= vw
+      && ty + k * (u.m - u.room.t) <= 0 && ty + k * (u.m + vh + u.room.b) >= vh;
+  }
+  const stretchable = () => {
+    const k = zoom / underView.z;
+    return k >= 1 ? k - 1 < ZOOM_STRETCH : 1 - k < ZOOM_OUT_STRETCH && underCovers();
+  };
+  let zoomingNow = false;
+  let drawnAt = -1e9, fullAt = -1e9, owedFull = false, owedLive = false, drawLiveOnly = false;
   let zoomSettle = 0;
+  // The map's layer (#layers, see livemap.css) drawn again sharp at the zoom it's at: given up as a layer for a frame
+  // or two, then made one again, now at this zoom. Done a moment after a zoom stops, or once the zoom has been changed
+  // in a step (a map opened, a jump to somebody); a zoom that starts meanwhile takes it back at once.
+  let sharpZoom = 0, sharpening = 0;
+  function sharpen() {
+    sharpZoom = zoom;
+    cancelAnimationFrame(sharpening);
+    layersEl.classList.add('sharp');
+    sharpening = requestAnimationFrame(() => { sharpening = requestAnimationFrame(() => { sharpening = 0; layersEl.classList.remove('sharp'); }); });
+  }
+  function unsharpen() {
+    if (!sharpening) return;
+    cancelAnimationFrame(sharpening);
+    sharpening = 0;
+    layersEl.classList.remove('sharp');
+  }
   function frame(now) {
     playHeld();
     const began = performance.now();
@@ -8592,7 +9628,7 @@
           : Math.min(2, Math.max(0, (clock - o.t0) / (period * 1.1)));
         // (still on its way: drawn again. Not once it's as far as it goes: a paused replay, or a game gone quiet, kept
         // the whole map drawn again sixty times a second with nothing moving)
-        if (k > 1 && k < 2) dirty = true;
+        if (k > 1 && k < 2) moved = true;
         o.cx = o.fx + (x - o.fx) * k;
         o.cy = o.fy + (y - o.fy) * k;
       };
@@ -8606,7 +9642,7 @@
           glide(m, m.p[0], m.p[1]);
           m.cz = m.p[2];
           m.cr += ((((m.r - m.cr) % 360) + 540) % 360 - 180) * ease;
-          if (!(Math.abs(m.cx - ox) < 0.002 && Math.abs(m.cy - oy) < 0.002 && Math.abs(m.cr - or) < 0.05)) dirty = true;
+          if (!(Math.abs(m.cx - ox) < 0.002 && Math.abs(m.cy - oy) < 0.002 && Math.abs(m.cr - or) < 0.05)) moved = true;
         }
       }
       if (me && raidHere) {
@@ -8717,6 +9753,7 @@
       // (done within a fifth of a percent: what's left moves the map less than a pixel or two, and waiting out the
       // last of it kept the map soft for longer)
       const zooming = Math.abs(zoomTarget - zoom) > zoom * 0.002;
+      zoomingNow = zooming;
       if (zooming) {
         const hold = zoomAt || [vw / 2, vh / 2];
         const under = toMap(hold[0], hold[1]);
@@ -8765,11 +9802,13 @@
       // That moment is long enough for a zoom stopped and started again (a wheel turned in bursts) to go on as one;
       // and the big pictures are ready by then (fetched while it zoomed, see refreshTiles), so being drawn sharp is
       // all there is to it.
+      // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
       if (zooming) {
-        layersEl.classList.add('zooming');
+        unsharpen();
+        if (!layersEl.classList.contains('zooming')) layersEl.classList.add('zooming');
         clearTimeout(zoomSettle);
-        zoomSettle = setTimeout(() => layersEl.classList.remove('zooming'), 350);
-      }
+        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); sharpen(); }, 350);
+      } else if (zoom !== sharpZoom && !zoomSettle) sharpen();
     }
 
     sinceStatus += dt;
@@ -8779,19 +9818,56 @@
       // (drawn again four times a second for what fades by the clock, only while something can: a raid going on or a
       // replay playing. A paused replay or a map with no raid was drawn over and over for nothing: a quarter of a CPU
       // core on Woods, its minefields' crosses drawn each time.)
-      if (replay ? replay.playing : inRaidHere()) dirty = true;
+      if (replay ? replay.playing : inRaidHere()) moved = true;
     }
+    // what's due: all of it, or only what moves (kept until it's drawn: a frame held back by the limits below is drawn
+    // at the next one that may be, as what was due)
+    if (dirty) owedFull = true;
+    if (moved) owedLive = true;
+    dirty = moved = false;
+    let due = owedFull || owedLive, full = owedFull;
     // the history page on a tab other than the map: nothing of the map is seen, so it isn't drawn
-    if (HIST && !document.body.classList.contains('hpMap')) dirty = false;
-    // performance mode (Settings > Screen): the map drawn at most 15 times a second; what's due waits for the next
-    if (prefs.lowPower && dirty && now - drawnAt < LOW_POWER_MS) dirty = false, lowPowerOwed = true;
-    else if (lowPowerOwed && now - drawnAt >= LOW_POWER_MS) { dirty = true; lowPowerOwed = false; }
-    const drew = dirty;
-    if (dirty) {
-      dirty = false;
+    if (HIST && !document.body.classList.contains('hpMap')) due = full = owedFull = owedLive = false;
+    // performance mode (Settings > Screen): the map drawn at most 15 times a second; what's due waits for the next.
+    // (Not while a finger moves the map: then only the markers are drawn, every frame, as below. Held back, the
+    // markers kept to the screen's edges were moved off them with the map, and jumped back at the next drawing.)
+    if (prefs.lowPower && fingers.size === 0 && now - drawnAt < LOW_POWER_MS) due = false;
+    // A phone: the whole map drawn at most every TOUCH_FRAME_MS, and every TOUCH_GESTURE_MS while a finger moves it or
+    // a zoom glides. Meanwhile what moves is drawn every frame over the loot and spawn points kept (see drawUnder),
+    // where they still fit; where they don't (zoomed), the last drawing is moved and scaled with the map (holdMarkers).
+    // (Held back too, the markers kept to the screen's edges were moved with the map until the next drawing, and
+    // jumped back to the edge at it.)
+    // A mouse's zoom gliding: the loot and spawn points drawn whole only once the zoom is a few hundredths off the one
+    // they were drawn at; between, that drawing is scaled with the map (as a phone's is) and only the markers are drawn
+    // again. Their sizes are a hundredth or so off for a frame or two, which can't be seen; drawn whole at every frame,
+    // a map thick with them was a frame's work or more each time.
+    if (due && full && zoomingNow && !phoneNow && !touching && !prefs.lowPower && map && underView && underView.bare
+      && stretchable() && underFits(pixelRatio(), prefs.scale * zoomScale(), 'screen')) {
+      full = false;
+      underStretch = true;
+    } else if (due && full && (phone.matches || touching)) {
+      const gesture = fingers.size > 0 || zoomingNow;
+      const ratio = pixelRatio(), scale = prefs.scale * zoomScale();
+      // (only while the map is zoomed or turned: dragged further than the margin, it's drawn whole at once, or what
+      // comes onto the screen would only pop in at the next drawing)
+      if (now - fullAt < (gesture ? TOUCH_GESTURE_MS : TOUCH_FRAME_MS) && !(map && underFits(ratio, scale, true) && !underFits(ratio, scale))) {
+        // (zoomed: the layer under the markers is scaled with the map until it's drawn again, and the markers are
+        // drawn where they now are, every frame)
+        full = false;
+        due = !!map && underFits(ratio, scale, 'screen');
+        underStretch = true;
+      }
+    }
+    const drew = due;
+    if (due) {
+      drawLiveOnly = !full;
+      if (full) { owedFull = false; fullAt = now; }
+      owedLive = false;
       drawnAt = now;
       draw();
-    } else if (map) holdMarkers();
+      drawLiveOnly = false;
+    } else if (map) { holdMarkers(); placeUnder(); }
+    underStretch = false;
     speedFrame(now, began, drew);
     requestAnimationFrame(frame);
   }
@@ -8836,7 +9912,7 @@
     const was = fingers.get(e.pointerId);
     if (!was) {
       // only pointing: not a hand on the map, which would keep it from going back to the player
-      if (!touching) point(e.clientX, e.clientY);
+      if (!touching) { pointerAt = [e.clientX, e.clientY]; point(e.clientX, e.clientY); }
       return;
     }
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -8847,7 +9923,8 @@
       startDrag();
       panX += dx;
       panY += dy;
-      dirty = true;
+      // (only moved: the loot and spawn points drawn last are laid on where they now go, see drawUnder)
+      moved = true;
     } else if (fingers.size === 2) {
       const [a, b] = [...fingers.values()];
       const apart = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -8888,7 +9965,7 @@
     const slack = touching ? 10 : 2;
     for (let i = thingsPut.length - 1; i >= 0; i--) {
       const t = thingsPut[i];
-      if (Math.hypot(sx - t.x, sy - t.y) > t.r + slack || !Array.isArray(t.p)) continue;
+      if (Math.hypot(sx - thingsDX - t.x, sy - thingsDY - t.y) > t.r + slack || !Array.isArray(t.p)) continue;
       const n = buildingFloor(place, t.p[0], t.p[1], t.p[2]);
       if (!n || n === floorShown.n) return false;
       floorPick = { place, n };
@@ -8909,10 +9986,14 @@
     if (!mark) {
       let near = null, best = Infinity;
       for (const t of thingsDrawn) {
-        const far = Math.hypot(sx - t.x, sy - t.y);
+        const far = Math.hypot(sx - thingsDX - t.x, sy - thingsDY - t.y);
         if (t.full && far <= t.r + 4 + slack && far < best) { best = far; near = t; }
       }
-      if (near) { openSpawnCard(near.full(), sx, sy, toMap(near.x, near.y)); return; }
+      // (thingsDrawn are where they were drawn on #under: on the screen they're thingsDX, thingsDY off that. Without it,
+      // the card was kept beside a spot as far off as #under's margin, and hidden when that spot was off the screen:
+      // a container near the screen's edge opened no card that could be seen, 2026-12-11)
+      // (Shift held: a container's card by kind of loot, as the box by the pointer was showing it)
+      if (near) { openSpawnCard(near.full(fullInventory), sx, sy, toMap(near.x + thingsDX, near.y + thingsDY)); return; }
       if (hadCard) return;
     }
     if (mark && mark.c === 'Main Player') setFollow(true);
@@ -8946,7 +10027,8 @@
     if (b === hovered) return;
     hovered = b;
     stage.classList.toggle('canOpen', !!b && prefs.pressOpen);
-    dirty = true;
+    // (only the markers and the building's outline are drawn again, see drawHoverLayer)
+    moved = true;
   }
   const lift = e => {
     if (!fingers.delete(e.pointerId)) return;
@@ -8978,6 +10060,7 @@
   stage.addEventListener('pointerleave', e => {
     // a finger leaves when it lifts: what it tapped stays pointed at
     if (e.pointerType !== 'mouse') return;
+    pointerAt = null;
     if (pointed !== null) { pointed = null; dirty = true; }
     setHovered(0);
     $('cursorAt').textContent = '';
@@ -8993,6 +10076,18 @@
     zoomBy(Math.pow(1.175, -notches), e.clientX, e.clientY);
   }, { passive: false });
 
+  // Shift held or let go: what's pointed at is said again, a bot's card with all it carries or not
+  let pointerAt = null;
+  const holdFull = on => {
+    if (fullInventory === on) return;
+    fullInventory = on;
+    // (a container's card is the same object either way: made again, with or without its columns)
+    tipFor = null;
+    if (pointerAt && !dragging) point(pointerAt[0], pointerAt[1]);
+  };
+  window.addEventListener('keydown', e => { if (e.key === 'Shift' && !e.repeat && !(e.target instanceof HTMLInputElement)) holdFull(true); });
+  window.addEventListener('keyup', e => { if (e.key === 'Shift') holdFull(false); });
+  window.addEventListener('blur', () => holdFull(false));
   function point(sx, sy) {
     if (!map) return;
     const at = toMap(sx, sy);
@@ -9004,7 +10099,8 @@
       const d = drawn[i];
       if (Math.abs(sx - d.x) <= d.w / 2 + slack && Math.abs(sy - d.y) <= d.h / 2 + slack) { found = d.m.id; mark = d.m; break; }
     }
-    if (found !== pointed) { pointed = found; dirty = true; }
+    // (a marker pointed at is drawn on the markers' canvas: only that is drawn again, not the loot under it)
+    if (found !== pointed) { pointed = found; moved = true; }
     // a building (not on a marker): outlined, to be pressed open, unless it's the one shown
     const b = found === null && !dragging ? buildingAt(at[0], at[1]) : 0;
     setHovered(b && b !== floorShown.place ? b : 0);
@@ -9014,11 +10110,19 @@
     let near = says ? { tip: says } : null, best = Infinity;
     if (found === null) {
       for (const t of thingsDrawn) {
-        const far = Math.hypot(sx - t.x, sy - t.y);
+        const far = Math.hypot(sx - thingsDX - t.x, sy - thingsDY - t.y);
         if (far <= t.r + 4 + slack && far < best) { best = far; near = t; }
       }
     }
+    // a card open (a spawn point or container pressed): no spawn point's or container's box by the pointer as well,
+    // nor anything's under the card itself; the one pressed already says it all, and another is pressed to see its
+    // (the box showed behind the card, its words through it, 2026-12-19)
+    if (spawnCard && near && (near.full || overCard(sx, sy))) near = null;
     showTip(near, sx, sy);
+  }
+  function overCard(sx, sy) {
+    const r = spawnCard && spawnCard.getBoundingClientRect();
+    return !!r && sx >= r.left && sx <= r.right && sy >= r.top && sy <= r.bottom;
   }
 
   window.addEventListener('keydown', e => {
@@ -9032,7 +10136,7 @@
       case 'f': case 'F': fullScreen(); break;
       case 'h': case 'H': document.body.classList.toggle('bare'); break;
       case 'm': case 'M': togglePanel(); break;
-      case 'p': case 'P': if (phone.matches) openTab('raid'); else toggleSide(); break;
+      case 'p': case 'P': toggleSide(); break;
       case 'l': case 'L': openTab('loot'); break;
       case 'q': case 'Q': openTab('quests'); break;
       case 'n': case 'N': setRosterNear(!prefs.rosterNear); break;
@@ -9047,7 +10151,7 @@
       case 'b': case 'B': if (!e.repeat) revealDown(); break;
       case ']': case 'PageUp': stepFloor(1); break;
       case '[': case 'PageDown': stepFloor(-1); break;
-      case 'Escape': if (closeSpawnCard()) break; if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
+      case 'Escape': if (setWin.open) { closeSettings(); break; } if (closeSpawnCard()) break; if (opened) { opened = 0; dirty = true; } else if (find) { $('findClear').click(); } else togglePanel(false); break;
       default: return;
     }
     e.preventDefault();
@@ -9074,17 +10178,19 @@
   // the name in the top bar: opens Settings at its foot, where the version, credits and map licence are
   // (and the maker's line under the scale, bottom left)
   $('brand').onclick = $('credit').onclick = () => {
-    showTab('settings');
-    togglePanel(true);
     // Settings > About, where the credits are
-    const about = document.querySelector('section[data-tab="settings"] nav.subTabs button[data-view="about"]');
-    if (about) about.click();
-    requestAnimationFrame(() => { const b = $('panelBody'); b.scrollTop = b.scrollHeight; });
+    openSettings('about');
+    requestAnimationFrame(() => { const b = $('setPanes'); b.scrollTop = b.scrollHeight; });
   };
   $('panelClose').onclick = () => togglePanel(false);
   $('sideClose').onclick = () => toggleSide(false);
   $('noticeClose').onclick = () => { noticeShut = noticeKey($('noticeText').textContent); $('notice').hidden = true; };
   $('listBtn').onclick = () => toggleSide();
+  // a phone: the Raid list is the menu's Raid tab; this button down the map's right edge opens it there, or shuts it
+  if ($('raidQuick')) {
+    if (HIST) $('raidQuick').remove();
+    else $('raidQuick').onclick = () => toggleSide();
+  }
   // the live map and the raid history: two pages, one switch between them at the top of both (links, so Ctrl or the
   // middle button opens the other in a tab of its own)
   $('modeLive').classList.toggle('on', !HIST);
@@ -9092,8 +10198,252 @@
   $('optSwap').checked = !!prefs.swap;
   $('optSwap').onchange = e => { prefs.swap = e.target.checked; save(); sidesNow(); keepOnMap(); dirty = true; };
   // (a tab pressed while searching: the search is put away and the tab shown, as it is)
-  for (const b of $('tabs').children) b.onclick = () => { if (finding || $('setFind').value) { $('setFind').value = ''; findSettings(); } showTab(b.dataset.tab); };
-  // a tab in parts (Loot: filters, best loot, legend): one part shown at a time, the one left open remembered
+  for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab);
+  // ---- the Settings window (2026-12-09) --------------------------------------------------------------------------
+  // Every setting of the page in one place, the same on the live map and on Raid history: its sections down the left,
+  // the one picked on the right, and a search over all of them at the top. It's the menu panel widened, docked on the
+  // right, so the map stays in sight and a change is seen as it's made. On a phone it fills the screen: its sections are
+  // a list, one pressed opens it, and the arrow goes back to the list. The settings are the page's own rows, moved
+  // here, so every switch keeps its id and what it does. The live map's menu keeps what's looked at in a raid: the Raid
+  // list, the best loot, quests, the legend and the raids recorded (⚙ in its head opens this on the tab's section).
+  const setEl = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; };
+  // a section's button and its pane (a section with nothing in it isn't made)
+  function addSetCat(key, title, nodes) {
+    nodes = nodes.filter(Boolean);
+    if (!nodes.length || (!RECORDING && nodes.every(n => n.hasAttribute && n.hasAttribute('data-rec')))) return null;
+    const b = setEl('button', '', title);
+    b.type = 'button';
+    b.dataset.cat = key;
+    b.onclick = () => { if (finding || $('setFind').value) { $('setFind').value = ''; findSettings(); } showSetCat(key); };
+    $('setNav').appendChild(b);
+    const pane = setEl('section', 'setPane');
+    pane.dataset.cat = key;
+    pane.hidden = true;
+    pane.appendChild(setEl('h3', 'setPaneHead', title));
+    for (const n of nodes) {
+      // (a group is a heading here, not a fold: the section is already only what it's about)
+      if (n.matches && n.matches('details.group') && !n.matches('.sub')) { n.open = true; n.classList.add('flat'); }
+      pane.appendChild(n);
+    }
+    // (a group called what its section is: its heading would say it twice)
+    const first = pane.querySelector(':scope > details.flat > summary');
+    if (first && first.textContent.trim().toLowerCase() === title.trim().toLowerCase()) first.parentNode.classList.add('named');
+    $('setPanes').appendChild(pane);
+    return pane;
+  }
+  // the live map's sections, from the menu's groups
+  function liveSetCats() {
+    const g = name => document.querySelector(`#panelBody details.group[data-group="${name}"]`);
+    const part = (tabName, view) => document.querySelector(`#panelBody section[data-tab="${tabName}"]` + (view ? ` > .view[data-view="${view}"]` : ''));
+    // Loot shown in a raid (a row of choices, not a group): made a group of its own
+    const lootHead = $('lootMode') && $('lootMode').previousElementSibling;
+    let lootShown = null;
+    if ($('lootMode')) {
+      lootShown = setEl('details', 'group');
+      lootShown.dataset.group = 'lootMode';
+      lootShown.appendChild(setEl('summary', '', lootHead && lootHead.classList.contains('segHead') ? lootHead.textContent : T('Loot')));
+      lootShown.append($('lootMode'), ...($('lootModeSays') ? [$('lootModeSays')] : []));
+      if (lootHead && lootHead.classList.contains('segHead')) lootHead.remove();
+    }
+    // (the bot mods' group, taken first: it's in the map's options, whose notes go to About)
+    const mods = g('mapMods');
+    if (mods) mods.remove();
+    const presets = part('presets'), about = part('settings', 'about'), mapNotes = part('map', 'options');
+    const ownPresets = presets ? [...presets.children].filter(e => !e.hasAttribute('data-rec')) : [];
+    const copyFrom = presets ? [...presets.children].filter(e => e.hasAttribute('data-rec')) : [];
+    const cats = [
+      ['onMap', T('On the map'), [g('show'), g('mapEvents'), g('mapEdge')]],
+      ['who', T("Who's shown"), [g('who'), g('bots'), g('teams')]],
+      ['raidList', T('Raid list'), [g('rosterRows'), g('rosterMore'), g('botLoot')]],
+      ['loot', T('Loot'), [lootShown, g('lootWorth'), g('lootWish'), g('lootKinds'), g('boxKinds'), g('lootMore'), g('lootPicks'), g('lootFar'), g('lootRoofs')]],
+      ['quests', T('Quests'), [g('questShow')]],
+      ['markers', T('Markers'), [g('labels')]],
+      ['names', T('Names and text'), [g('names')]],
+      ['view', T('Following and zoom'), [g('view')]],
+      ['floors', T('Buildings and floors'), [g('mapFloors')]],
+      ['feed', T('Kill feed'), [g('feed')]],
+      ['screen', T('Screen'), [$('langHome'), g('screen'), g('layout')]],
+      ['speed', T('Performance'), [g('speed')]],
+      ['alerts', T('Alerts'), [g('alerts')]],
+      ['colours', T('Colours'), [g('colors')]],
+      ['phone', T('On your phone'), [g('phone')]]];
+    for (const [key, title, nodes] of cats) addSetCat(key, title, nodes);
+    addSetCat('presets', T('Presets'), ownPresets);
+    addSetCat('copy', T('Copy from Raid history'), copyFrom);
+    // About: what's left of Settings' About, and the map's notes and credits
+    addSetCat('about', T('About'), [...(about ? [...about.children] : []), ...(mapNotes ? [...mapNotes.children] : [])]);
+    // what only bot mods show (Phobos, ORBIT, COMET): last, so the list above is the same for everyone
+    addSetCat('mods', T('Bot mods'), [mods]);
+    // the menu: Presets and Settings are here now, the Map tab is the legend, Loot is its lists
+    for (const k of ['raid', 'presets', 'settings']) {
+      const b = document.querySelector(`#tabs [data-tab="${k}"]`);
+      if (b) b.remove();
+    }
+    const mapTab = part('map');
+    if (mapTab) {
+      for (const el of mapTab.querySelectorAll(':scope > nav.subTabs, :scope > .view[data-view="options"]')) el.remove();
+      const legend = mapTab.querySelector(':scope > .view[data-view="legend"]');
+      if (legend) legend.hidden = false;
+      const b = document.querySelector('#tabs [data-tab="map"]');
+      if (b) { b.textContent = T('Legend'); b.title = T('What the marks mean'); }
+    }
+    const filters = part('loot', 'filters');
+    if (filters && !filters.querySelector('input, select, button')) {
+      filters.remove();
+      const b = document.querySelector('#panelBody section[data-tab="loot"] > nav.subTabs [data-view="filters"]');
+      if (b) b.remove();
+    }
+    // ⚙ in the menu's head: this window, on the section of the tab shown
+    const gear = setEl('button', '', '⚙');
+    gear.id = 'panelSet';
+    gear.type = 'button';
+    gear.title = T('Settings');
+    gear.setAttribute('aria-label', T('Settings'));
+    gear.onclick = () => openSettings({ loot: 'loot', quests: 'quests', map: 'onMap' }[tab]);
+    $('panelClose').before(gear);
+  }
+  // Raid history's sections: the rows its replays use (SIDE_SETTINGS), taken from the live map's groups. Made the first
+  // time the window opens (what they need is set up further down the page).
+  function histSetCats() {
+    if (setWin.built) return;
+    setWin.built = true;
+    const modGroups = [];
+    for (const [key, title, ids] of SIDE_SETTINGS) {
+      const group = setEl('details', 'group setGroup');
+      group.dataset.k = key;
+      group.appendChild(setEl('summary', '', title));
+      if (key === 'cometActions') addCometActionSettings(group);
+      for (const id of ids) {
+        const home = $(id) && $(id).closest('label');
+        if (home) group.appendChild(home);
+        if (id === 'optActionIcons') group.appendChild(actionLegend());
+      }
+      if (key === 'colours') {
+        const cols = $('colorList');
+        if (cols) group.appendChild(cols);
+        const back = setEl('button', 'linkBtn', $('colorReset').textContent);
+        back.type = 'button';
+        back.onclick = () => { $('colorReset').click(); listColors(); dirty = true; };
+        group.appendChild(back);
+      }
+      // (the bot mods' groups go in a section of their own, last: see below)
+      if (key === 'cometActions' || key === 'orbit') { modGroups.push(group); continue; }
+      addSetCat(key, title, [group]);
+    }
+    const from = document.querySelector('#panelBody section[data-tab="presets"]');
+    if (from) {
+      const box = setEl('div', 'hpPresets');
+      for (const el of [...from.children]) if (!el.hasAttribute('data-rec')) box.appendChild(el);
+      addSetCat('presets', T('Presets'), [box]);
+    }
+    const copy = setEl('details', 'group setGroup');
+    copy.dataset.k = 'copy';
+    copy.appendChild(setEl('summary', '', T('Copy from the live map')));
+    copyFromOther(copy);
+    addSetCat('copy', T('Copy from the live map'), [copy]);
+    // what only bot mods show (COMET's actions, ORBIT's plans): last, so the list above is the same for everyone. ORBIT's
+    // is left out where neither ORBIT nor Phobos was in the raid (every switch in it greyed then).
+    addSetCat('mods', T('Bot mods'), modGroups.filter(gr => gr.dataset.k !== 'orbit' || ![...gr.querySelectorAll('input')].every(i => i.disabled)));
+    if ($('colorList')) listColors();
+    // a change here is seen in the replay at once
+    for (const kind of ['input', 'change']) $('setPanes').addEventListener(kind, () => { replayShown = ''; showReplay(); dirty = true; });
+  }
+  // the Settings button in the top bar, the same on both pages: ⚙ and "Settings" (just ⚙ where the bar is short)
+  function setButton(id) {
+    const b = setEl('button', 'setBtn');
+    b.id = id;
+    b.type = 'button';
+    b.title = T('Settings');
+    b.setAttribute('aria-label', T('Settings'));
+    b.append(setEl('span', 'cog', '⚙'), setEl('span', 'lbl', T('Settings')));
+    b.onclick = () => { if (setWin.open) closeSettings(); else openSettings(); };
+    return b;
+  }
+  function buildSetWin() {
+    const panel = $('panel');
+    const head = setEl('div');
+    head.id = 'setHead';
+    const back = setEl('button', '', '‹');
+    back.id = 'setBack';
+    back.type = 'button';
+    back.title = T('Back');
+    back.setAttribute('aria-label', T('Back'));
+    const title = setEl('b', '', T('Settings'));
+    title.id = 'setTitle';
+    const close = setEl('button', '', '×');
+    close.id = 'setClose';
+    close.type = 'button';
+    close.setAttribute('aria-label', T('Close'));
+    head.append(back, title, close);
+    const body = setEl('div');
+    body.id = 'setBody';
+    const nav = setEl('nav');
+    nav.id = 'setNav';
+    const panes = setEl('div');
+    panes.id = 'setPanes';
+    body.append(nav, panes);
+    panel.prepend(head);
+    head.after($('setFindBox'));
+    panel.appendChild(body);
+    // (a phone, a section open: back to the list of them; otherwise shut)
+    back.onclick = () => { if (phone.matches && setWin.cat && !finding) showSetCat(null); else closeSettings(); };
+    close.onclick = () => closeSettings();
+    // Escape shuts the window before anything else hears it (on Raid history's map it would go back to the raid too);
+    // in the search, with something typed, it empties the search first
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !setWin.open || (e.target.id === 'setFind' && e.target.value)) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closeSettings();
+    }, true);
+    if (!HIST) { liveSetCats(); $('options').before(setButton('setBtn')); }
+  }
+  // shows one section (undefined: the one last shown, or on a phone the list; null: the list)
+  function showSetCat(key, remember) {
+    const nav = $('setNav');
+    if (key === undefined) key = phone.matches ? null : setWin.cat || prefs.setCat;
+    if (key !== null && !nav.querySelector(`[data-cat="${key}"]`)) key = phone.matches ? null : (nav.firstChild && nav.firstChild.dataset.cat) || null;
+    setWin.cat = key;
+    for (const b of nav.children) b.classList.toggle('on', b.dataset.cat === key);
+    for (const p of $('setPanes').children) p.hidden = p.dataset.cat !== key;
+    $('panel').classList.toggle('setList', key === null);
+    const b = key && nav.querySelector(`[data-cat="${key}"]`);
+    $('setTitle').textContent = phone.matches && b ? b.textContent : T('Settings');
+    $('setPanes').scrollTop = 0;
+    if (key && remember !== false) { prefs.setCat = key; save(); }
+    if (key === 'phone') showPhone();
+    if (key === 'presets') listPresets();
+  }
+  function openSettings(cat) {
+    if (HIST) histSetCats();
+    const p = $('panel');
+    if (!setWin.open) setWin.wasShut = p.hidden;
+    setWin.open = true;
+    p.classList.add('setMode');
+    document.body.classList.add('setOpen');
+    for (const b of document.querySelectorAll('.setBtn')) b.classList.add('on');
+    if (p.hidden) togglePanel(true, false);
+    else { measureCover(); sidesNow(); dirty = true; }
+    showSetCat(cat);
+  }
+  // the window's state put back (the menu itself is shut, or goes back to its tabs, by the caller)
+  function setShut() {
+    setWin.open = false;
+    if (finding || $('setFind').value) { $('setFind').value = ''; findSettings(); }
+    $('panel').classList.remove('setMode', 'setList');
+    document.body.classList.remove('setOpen');
+    for (const b of document.querySelectorAll('.setBtn')) b.classList.remove('on');
+  }
+  function closeSettings() {
+    if (!setWin.open) return;
+    const shut = setWin.wasShut || HIST;
+    setShut();
+    if (shut) togglePanel(false, false);
+    else { measureCover(); sidesNow(); dirty = true; }
+    if (HIST) hpShow();
+  }
+  buildSetWin();
+  // a tab in parts (Loot: best loot, explore, legend): one part shown at a time, the one left open remembered
   for (const nav of document.querySelectorAll('nav.subTabs')) {
     const part = nav.parentNode, name = part.dataset.tab;
     const views = [...nav.children].map(b => b.dataset.view);
@@ -9326,7 +10676,7 @@
     shot: ['shot', 'gun', 'bullet', 'hit', 'grenade'], door: ['door', 'lock', 'key', 'switch'], key: ['key', 'lock', 'door', 'keycard'],
     extract: ['extract', 'exit', 'transit'], building: ['building', 'roof', 'floor'], floor: ['floor', 'building', 'level']
   };
-  const FIND_TABS = ['raid', 'loot', 'quests', 'map', 'presets', 'settings'], FIND_VIEWS = ['filters', 'options'];
+  const FIND_VIEWS = ['filters', 'options'];
   let finding = false;
   const findWasOpen = new Map();
   const findTerms = q => q.toLowerCase().split(/\s+/).filter(Boolean).map(w => FIND_ALIKE[w] || FIND_ALIKE[w.replace(/s$/, '')] || [w]);
@@ -9367,10 +10717,11 @@
     }
     return any;
   }
+  // (2026-12-09: over the Settings window's sections, every one at once, each found under its name)
   function findSettings() {
     const words = findTerms($('setFind').value.trim());
-    const body = $('panelBody');
-    for (const el of body.querySelectorAll('.findOut, .findIn')) el.classList.remove('findOut', 'findIn');
+    const panes = $('setPanes');
+    for (const el of panes.querySelectorAll('.findOut, .findIn')) el.classList.remove('findOut', 'findIn');
     finding = words.length > 0;
     $('setFindClear').hidden = !$('setFind').value;
     $('panel').classList.toggle('finding', finding);
@@ -9378,21 +10729,25 @@
       for (const [group, open] of findWasOpen) group.open = open;
       findWasOpen.clear();
       $('setFindNone').hidden = true;
-      showTab(tab, false);
+      for (const b of $('setNav').children) b.classList.remove('none');
+      if (setWin.open) showSetCat(setWin.cat, false);
       return;
     }
+    $('setTitle').textContent = T('Settings');
     let any = false;
-    for (const part of body.children) {
-      const name = part.dataset.tab;
-      const shown = FIND_TABS.includes(name) && findMark(part, words, false, false);
-      part.classList.toggle('findIn', shown);
-      if (shown) part.dataset.findName = $('tabs').querySelector('[data-tab="' + name + '"]').textContent;
+    for (const pane of panes.children) {
+      const shown = findMark(pane, words, false, false);
+      pane.classList.toggle('findIn', shown);
+      // (the section's name stays over what's found in it)
+      const head = pane.querySelector(':scope > .setPaneHead');
+      if (head) head.classList.remove('findOut');
+      const b = $('setNav').querySelector(`[data-cat="${pane.dataset.cat}"]`);
+      if (b) b.classList.toggle('none', !shown);
       any = any || shown;
     }
-    for (const view of body.querySelectorAll('.view')) view.classList.toggle('findIn', !view.classList.contains('findOut') && FIND_VIEWS.includes(view.dataset.view));
     $('setFindNone').hidden = any;
   }
-  $('setFind').oninput = () => { $('panelBody').scrollTop = 0; findSettings(); };
+  $('setFind').oninput = () => { $('setPanes').scrollTop = 0; findSettings(); };
   $('setFind').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; findSettings(); } };
   $('setFindClear').onpointerdown = e => e.preventDefault();
   $('setFindClear').onclick = e => { e.preventDefault(); $('setFind').value = ''; findSettings(); $('setFind').focus(); };
@@ -9403,13 +10758,13 @@
       if (!finding || again) return;
       again = true;
       requestAnimationFrame(() => { again = false; findSettings(); });
-    }).observe($('panelBody'), { childList: true, subtree: true });
+    }).observe($('setPanes'), { childList: true, subtree: true });
   }
-  for (const [id, key] of [['optItemNames', 'itemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optSpreadNames', 'spreadNames'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
+  for (const [id, key] of [['optItemNames', 'itemNames'], ['optFullNames', 'fullItemNames'], ['optModTints', 'modTints'], ['optWishOnly', 'wishOnly'], ['optLootFloats', 'lootFloats'], ['optKillLines', 'killLines'], ['optFloorOnly', 'floorOnly'], ['optHitFlash', 'hitFlash'], ['optSwitches', 'switches'], ['optOrbitMain', 'orbitMain'], ['optOrbitTactics', 'orbitTactics'], ['optOrbitRush', 'orbitRush'], ['optOrbitField', 'orbitField'], ['optSquadMarks', 'squadMarks'], ['optSquadCols', 'squadCols'], ['optTeamNames', 'teamNames'], ['optDoorEvents', 'doorEvents'], ['optActionIcons', 'actionIcons'], ['optSightIcons', 'sightIcons'], ['optShareIcons', 'shareIcons'], ['optVoiceIcons', 'voiceIcons'], ['optMapDifficulty', 'mapDifficulty'], ['optMapPersonality', 'mapPersonality'], ['optSpreadNames', 'spreadNames'], ['optTacticWords', 'tacticWords'], ['optGrenades', 'grenades'], ['optPhobosField', 'phobosField'], ['optMinimap', 'minimap'], ['optKillKeep', 'killKeep'], ['optMyQuestItems', 'myQuestItems'], ['optMyQuestPlaces', 'myQuestPlaces'], ['optFriendQuests', 'friendQuests'],
     ['optInsideMine', 'insideMine'], ['optInsideLook', 'insideLook'], ['optPressOpen', 'pressOpen'], ['optEdge', 'edge'], ['optEdgeQuests', 'edgeQuests'], ['optEdgeExits', 'edgeExits'], ['optMyName', 'myName'], ['optRecSign', 'recSign'], ['optShots', 'shots'], ['optHealth', 'health'], ['optFeed', 'feed'], ['optPhoneLight', 'phoneLight'], ['optAwake', 'awake'], ['optLowPower', 'lowPower'], ['optSpeed', 'speed'], ['optFeedMine', 'feedMine'], ['optFeedPmc', 'feedPmc'], ['optFeedBoss', 'feedBoss'], ['optFeedAi', 'feedAi'], ['optOrbitLines', 'orbitLines'], ['optBotLoot', 'botLoot'],
     ['optPeek', 'peek'], ['optFog', 'rosterFog'], ['optRosterDoing', 'rosterDoing'], ['optRosterHp', 'rosterHp'],
     ['optRosterSlim', 'rosterSlim'], ['optHealthAll', 'healthAll'], ['optMapDoing', 'mapDoing'], ['optSquadParts', 'squadParts'], ['optOrbitNames', 'orbitNames'],
-    ['optOrbitFights', 'orbitFights'], ['optOrbitHear', 'orbitHear'], ['optRoofLoot', 'roofLoot'], ['optRoofTotals', 'roofTotals'], ['optRoofTotalsUnder', 'roofTotalsUnder'], ['optAlertSound', 'alertSound'], ['optFeedKeep', 'feedKeep'], ['optFeedBox', 'feedBox'],
+    ['optOrbitFights', 'orbitFights'], ['optOrbitHear', 'orbitHear'], ['optRoofLoot', 'roofLoot'], ['optRoofTotals', 'roofTotals'], ['optRoofTotalsUnder', 'roofTotalsUnder'], ['optAlertSound', 'alertSound'], ['optFeedKeep', 'feedKeep'], ['optFeedBox', 'feedBox'], ['optFeedTeams', 'feedTeams'],
     ['optChaseRing', 'chaseRing'], ['optTipGear', 'tipGear'], ['optTipCarry', 'tipCarry'], ['optSecureShown', 'secureShown'], ['optWishMarks', 'wishMarks'], ['optModTeams', 'modTeams'], ['optWorldScale', 'worldScale'], ['optSizeByKind', 'sizeByKind']]) {
     $(id).checked = !!prefs[key];
     $(id).onchange = e => { prefs[key] = e.target.checked; save(); dirty = true; rosterPrint = bestPrint = null; tipFor = null; feedPrint = ''; listRoster(); showKills(); };
@@ -9549,7 +10904,8 @@
     $('lootKindsNone').onclick = all(false);
   }
   // quest items and quest places: each on or off, as the switches under "Show on this page" are
-  for (const [id, category] of [['optQuestItems', 'Layer quest'], ['optQuestPlaces', 'Layer questZones'], ['optFirItems', 'Layer firItems']]) {
+  for (const [id, category] of [['optQuestItems', 'Layer quest'], ['optQuestPlaces', 'Layer questZones'], ['optStoryItems', 'Layer story'],
+    ['optStoryPlaces', 'Layer storyZones'], ['optFirItems', 'Layer firItems']]) {
     $(id).checked = !isHidden(category);
     $(id).onchange = e => setHidden(category, !e.target.checked);
   }
@@ -9639,8 +10995,8 @@
     const own = isSnow(m.loc) && maps.find(x => x.loc === noSnow(m.loc));
     let v = (own || m).vname || '';
     for (const name of [m.title, m.title.replace(/\s*\(.*\)$/, '')]) if (v.toLowerCase().startsWith(name.toLowerCase() + ' - ')) { v = v.slice(name.length + 3); break; }
-    // the location's own map, captured before its version had a name: the game's own, as MapVariants calls it
-    return (v || T('Vanilla')) + seasonSays(m);
+    // the location's own map: its own name (SPT 5.0 keeps one map per location, the game's own)
+    return (v || m.title) + seasonSays(m);
   };
   // the maps by location, in the order of the list; in each, the location's own first, then each version, its season
   // maps after it
@@ -9828,7 +11184,8 @@
       : !historyRaids.length ? T('No raids recorded yet. Play one: it shows here once it has begun.') : '');
     $('historyNote').hidden = !$('historyNote').textContent;
     // (the live map's own list: the last few raids, each a way into it on the raid history page)
-    for (const r of (historyRaids || []).slice(0, 12)) {
+    for (const g of raidGroups(historyRaids || []).slice(0, 12)) {
+      const r = g[0];
       const row = document.createElement('div');
       row.className = 'histRow';
       const look = document.createElement('a');
@@ -9838,7 +11195,7 @@
       const name = document.createElement('b'), when = document.createElement('small'), what = document.createElement('span');
       name.textContent = placeName(r.loc);
       when.textContent = new Date(r.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
-      what.textContent = [clockText(r.ms - (r.lead || 0)), r.name ? latin(r.name) + (r.hl ? ' (' + T('headless') + ')' : '') : '', TP(r.kills || 0, '{n} kill', '{n} kills') + (r.mine ? ' (' + T('{n} by the player', { n: r.mine }) + ')' : ''),
+      what.textContent = [clockText(r.ms - (r.lead || 0)), (g.length > 1 ? g.map(o => o.name ? latin(o.name) : '—').join(', ') : r.name ? latin(r.name) : '') + (r.name && r.hl ? ' (' + T('headless') + ')' : ''), TP(r.kills || 0, '{n} kill', '{n} kills') + (r.mine ? ' (' + T('{n} by the player', { n: r.mine }) + ')' : ''),
         r.exit ? (EXITS[r.exit] || r.exit) + (r.exitName && r.exit === 'Survived' ? ' (' + exitShown(r) + ')' : '') : r.died ? T('died') : '', r.live ? T('recording now') : '', r.imported ? T('imported') : ''].filter(Boolean).join(' · ');
       look.append(name, when, what);
       row.appendChild(look);
@@ -9938,13 +11295,34 @@
     whyOf.clear();
     const r = replay = { about, lead, times, lines, full, events, total: Math.max(1, times[times.length - 1]), at: 0, playing: false, speed: REPLAY_SPEEDS.includes(prefs.hpSpeed) ? prefs.hpSpeed : 1,
       next: 0, mainTimes, firstHunts, sightings: indexSightings(events, lead), signals: indexMapSignals(events, lead), hasGestures, gestures: indexGestures(events, lead, hasGestures), activities: indexActivities(events, lead), scan: null, names: null, loot, lootAt: '', lootBaseAt: -2, lootBase: null, picks: null, spots };
+    // (Raid history's places and loot spawns: it may show layers the live map keeps off)
+    loadPlaces(true);
+    loadSpawns();
     forgetSquads();
     blastMarks = [];
-    // what the things picked up are worth: asked of the server (a recording doesn't hold prices)
-    const asked = [...new Set(events.filter(e => (e.k === 'loot' || e.k === 'drop') && e.d.tpl).map(e => e.d.tpl))];
-    if (asked.length) {
-      fetch('api/history/names', { method: 'POST', body: JSON.stringify(asked) }).then(a => a.json())
-        .then(j => { if (replay === r && j) { r.names = j; squadPanePrint = ''; showSquadPane(); hpPrint = ''; hpShow(); dirty = true; } }).catch(() => {});
+    // What things are worth, asked of the server as it prices them now: the things picked up, and everything in the
+    // recording's loot snapshots (gear, what each carries, loose loot). A snapshot keeps the prices of the time it was
+    // recorded, and a headless's raid was priced at a level 1 player's (traders only): those are put right here.
+    const asked = new Set(events.filter(e => (e.k === 'loot' || e.k === 'drop') && e.d.tpl).map(e => e.d.tpl));
+    for (const [, line] of loot) { try { for (const tpl of Object.keys(JSON.parse(line).d?.names || {})) asked.add(tpl); } catch (err) { /* left as it is */ } }
+    if (asked.size) {
+      fetch('api/history/names', { method: 'POST', body: JSON.stringify([...asked]) }).then(a => a.json())
+        .then(j => {
+          if (replay !== r || !j) return;
+          r.names = j;
+          for (const row of r.loot) {
+            try {
+              const o = JSON.parse(row[1]), names = o.d && o.d.names;
+              if (!names) continue;
+              for (const [tpl, n] of Object.entries(names)) if (n && j[tpl] && Number.isFinite(j[tpl].p)) n.p = j[tpl].p;
+              row[1] = JSON.stringify(o);
+            } catch (err) { /* left as it is */ }
+          }
+          // (the snapshot shown, read again with them)
+          r.lootAt = ''; r.lootBaseAt = -2; r.lootBase = null;
+          replayLoot(r);
+          squadPanePrint = ''; showSquadPane(); hpPrint = ''; hpShow(); dirty = true;
+        }).catch(() => {});
     }
     forget();
     sid = REPLAY_SID;
@@ -10016,6 +11394,7 @@
     ghostMarks = [];
     lootFloats = [];
     switchNow = new Map();
+    padlockOff = new Set();
     magNow = new Map();
     blastMarks = [];
     orbitMain = orbitField = phobosField = null;
@@ -10049,6 +11428,8 @@
   // (within a few metres), else in the nearest container, leaves the map then and not at the next minute. A raid
   // recorded before this was kept has none.
   const TAKEN_REACH = 4;
+  // (out of a container: a little past a loose item's reach, a bot looting one standing a little off it)
+  const BOX_REACH_ANY = 6;
   function replayLoot(r) {
     let at = r.loot.length ? 0 : -1;
     for (let i = 1; i < r.loot.length && r.loot[i][0] <= r.at; i++) at = i;
@@ -10091,7 +11472,7 @@
         if (e.k === 'drop') {
           // Drops have no source slot. Subtract only when the rows agree on its location.
           const rows = inventory.filter(i => i[0] === d.tpl);
-          if (rows.length && rows.every(i => i[2] === rows[0][2])) {
+          if (rows.length && rows.every(i => (i[2] || null) === (rows[0][2] || null))) {
             let count = d.q || 1;
             carried[e.p] = inventory.flatMap(i => {
               if (i[0] !== d.tpl || count <= 0) return [i];
@@ -10100,22 +11481,27 @@
             });
           }
         } else if (['Backpack', 'Pockets', 'TacticalVest', 'SecuredContainer'].includes(d.in)) {
+          // (the bag it went in, as the game's plugin says it of what a living bot carries)
           const row = [d.tpl, d.q || 1];
-          if (d.in === 'SecuredContainer') row.push(d.in);
+          if (d.in === 'SecuredContainer') row.push(d.in); else row.push(null, d.in);
           carried[e.p] = [...inventory, row];
-          if (!names[d.tpl] && d.i) {
+          // (its name and worth: as the server has them for the replay, else as the pick-up said it; a Fika headless
+          // has no game text, so its pick-ups say no name, and the item was shown by its id at 0 ₽)
+          const known = replay && replay.names ? replay.names[d.tpl] : null;
+          if (!names[d.tpl] && (known || d.i)) {
             if (names === base.names) names = { ...base.names };
-            names[d.tpl] = { n: d.i, s: d.i };
+            names[d.tpl] = known || { n: d.i, s: d.i };
           }
         }
       }
       if (e.k !== 'loot' || !Array.isArray(d.at)) continue;
-      const [x, y] = e.d.at, tpl = e.d.tpl, far = (px, py) => Math.hypot(px - x, py - y);
+      // (where the one taking it stood)
+      const [x, y] = d.at, tpl = e.d.tpl, far = (px, py) => Math.hypot(px - x, py - y);
       let best = -1, bestD = TAKEN_REACH;
       loose.forEach((it, i) => { if (it.tpl === tpl) { const d = far(it.x, it.y); if (d < bestD) { best = i; bestD = d; } } });
       if (best >= 0) { loose.splice(best, 1); continue; }
       // (not lying about: out of the nearest container with one in it)
-      let box = null, boxD = TAKEN_REACH;
+      let box = null, boxD = BOX_REACH_ANY;
       for (const b of boxes) {
         const items = inside[b.id];
         if (!items || !items.some(i => i[0] === tpl)) continue;
@@ -10149,9 +11535,12 @@
       r.paced = i;
     }
     if (r.at >= r.total) { r.at = r.total; r.playing = false; }
+    // (the loot as it was by then: drawn again by itself when that changed, see replayLoot; and what's under the
+    // markers by the reports, see take. Only what moves is drawn again every frame: drawn whole every frame, the
+    // loot and spawn points of a busy map kept a replay from running smoothly)
     replayLoot(r);
     showReplay();
-    dirty = true;
+    moved = true;
   }
   let replaySeeking = false, replayDragging = false, replayShown = '';
   function showReplay() {
@@ -10235,6 +11624,8 @@
   function leaveReplay() {
     if (!replay) return;
     replay = null;
+    loadPlaces(true);
+    loadSpawns();
     $('actionDock').hidden = true;
     actionFrame = null;
     // (its containers back where places.json has them)
@@ -11244,6 +12635,13 @@
   };
   const squadOf = m => { const key = teamKey(m); let set = squadSeen.get(key); if (!set) squadSeen.set(key, set = new Set()); set.add(m.id); return set.size > 1; };
   const forgetSquads = () => { squadNos.clear(); squadSeen.clear(); teamOfId.clear(); };
+  // the team number of somebody by their profile id (0: none, or alone), for the kill feed (Map > Kill feed > Team numbers)
+  function teamNoOf(pid) {
+    if (!pid) return 0;
+    const m = live.find(x => x.pid === pid || x.id === pid);
+    const key = m ? teamKey(m) : '';
+    return key && squadOf(m) ? squadNo(key) : 0;
+  }
 
   // What a bot is doing, as one of a few sorts (the Behaviour tab's colours): from what it has decided ("dc": SAIN's
   // decision or the game's), else from the layer deciding for it and where a mod is sending it.
@@ -11828,19 +13226,8 @@
     $('hpMapBar').prepend($('fit'), $('full'));
     $('hpTop').appendChild($('langBox'));
     // the menu, as the live map's: here the panel beside the map, on its Settings (pressed again, put away)
-    const hpMenu = mk('button', '', '☰ ' + T('Menu'));
-    hpMenu.id = 'hpMenu';
-    hpMenu.type = 'button';
-    hpMenu.onclick = () => {
-      const shown = phone.matches ? document.body.classList.contains('hpPanes') : !prefs.hpSideOff;
-      const close = shown && prefs.hpTab === 'settings';
-      prefs.hpTab = 'settings';
-      if (phone.matches) { document.body.classList.remove('hpLegend'); document.body.classList.toggle('hpPanes', !close); } else prefs.hpSideOff = close;
-      save();
-      hpShow();
-      hpSideShow();
-    };
-    $('hpTop').appendChild(hpMenu);
+    // (2026-12-09: the Settings window, as the live map's, from the same ⚙ Settings button; pressed again, shut)
+    $('hpTop').appendChild(setButton('hpMenu'));
     // On a phone the raid's head over the map takes a lot of it: ▴ at the end of the map's tools puts it away, up off the
     // screen, leaving a tab at the top with the raid's name; pressed, the head comes back down (body.hpFolded)
     const hpFold = mk('button', '', '▴');
@@ -11937,9 +13324,11 @@
     $('replayBar').hidden = !onMap;
     hpSide.hidden = !onMap || (!!prefs.hpSideOff && !phone.matches);
     hpSideTab.hidden = !onMap || !prefs.hpSideOff || phone.matches;
+    // (⚙ Settings with the map: what's set there is only seen on it)
     if ($('hpMenu')) {
       $('hpMenu').hidden = !onMap;
-      $('hpMenu').classList.toggle('on', onMap && prefs.hpTab === 'settings' && (phone.matches ? document.body.classList.contains('hpPanes') : !prefs.hpSideOff));
+      $('hpMenu').classList.toggle('on', onMap && setWin.open);
+      if (!onMap && setWin.open) closeSettings();
     }
     if (!onMap) document.body.classList.remove('hpPanes', 'hpLegend');
     $('hpPanels').classList.toggle('on', document.body.classList.contains('hpPanes'));
@@ -12039,9 +13428,9 @@
   function exitShown(a) { return a.exitTitle || a.exitName || ''; }
   function exitSaid(ex, a) { return ex && a && ex === a.exitName && a.exitTitle ? a.exitTitle : ex; }
   function hpList(box) {
-    const listed = historyRaids ? historyRaids.filter(r => !isScan(r)) : null;
+    const listed = historyRaids ? historyRaids.filter(r => !isScan(r)) : null, groups = listed ? raidGroups(listed) : null;
     const tools = mk('div', 'winTools hpTools');
-    tools.appendChild(mk('b', 'hpCount', listed ? TP(listed.length, '{n} raid recorded', '{n} raids recorded') : ''));
+    tools.appendChild(mk('b', 'hpCount', groups ? TP(groups.length, '{n} raid recorded', '{n} raids recorded') : ''));
     tools.appendChild(mk('span', 'grow'));
     const again = mk('button', '', T('Refresh'));
     again.type = 'button';
@@ -12092,19 +13481,40 @@
     if (!listed.length) box.appendChild(mk('p', 'winNote', historyOn ? T('No raids recorded yet. Play one: it shows here once it has begun.') : T('Raids aren\'t recorded: history.record is off in the server\'s config.jsonc.')));
     else {
       hpRecords(box);
-      rvSection(box, T('Every raid'));
+      rvSection(box, T('Every raid')).classList.add('hpRaidsHead');
       const table = mk('table', 'board raids'), head = table.createTHead().insertRow();
-      for (const label of [T('Player'), T('Type'), T('Map'), T('Status'), T('Time in raid'), T('Date and time'), T('Kills'), T('Action')]) head.appendChild(mk('th', '', label));
+      // (the bots: all of them, then the Scavs, the bosses with their followers, and the PMCs: see Recorder.BotKinds)
+      for (const [label, cls, tip] of [[T('Player')], [T('Type')], [T('Map')], [T('Status')], [T('Time in raid')], [T('Date and time')], [T('Kills')],
+        [T('Bots'), 'num', T('Every bot seen in the raid')], [T('Scavs'), 'num botKind'], [T('Bosses'), 'num botKind', T('Bosses and their followers')], [T('PMCs'), 'num botKind'], [T('Action')]]) {
+        const th = mk('th', cls || '', label);
+        if (tip) th.title = tip;
+        head.appendChild(th);
+      }
       const body = table.createTBody();
-      for (const r of listed) {
+      const addRow = (r, group, sub) => {
         const row = body.insertRow();
-        row.className = 'pick';
+        row.className = 'pick' + (sub ? ' sub' : '') + (group && !sub ? ' group' : '');
         row.title = T('Look into this raid');
         const who = row.insertCell();
-        who.textContent = (r.name ? latin(r.name) : '—');
+        // (a raid more than one player's game recorded: the arrow shows each player's own recording under it)
+        if (group && !sub) {
+          const open = hpOpenRaids.has(r.id), fold = mk('button', 'raidFold' + (open ? ' on' : ''), open ? '▾' : '▸');
+          fold.type = 'button';
+          fold.title = open ? T('Hide each player\'s recording') : T('Show each player\'s recording');
+          fold.onclick = e => { e.stopPropagation(); if (open) hpOpenRaids.delete(r.id); else hpOpenRaids.add(r.id); hpShow(); };
+          who.appendChild(fold);
+        }
+        if (sub) who.appendChild(mk('span', 'raidSub', '↳ '));
+        who.appendChild(document.createTextNode(r.name ? latin(r.name) : '—'));
+        if (group && !sub) who.appendChild(mk('small', 'raidPlayers', TP(group.length, 'recorded by {n} player', 'recorded by {n} players')));
         if (r.hl) who.appendChild(mk('small', '', T('headless')));
         if (r.rr || r.imported) who.appendChild(mk('small', '', r.rr ? T('Imported from Raid Review') : T('imported')));
-        if (historyInfo.held && historyInfo.held.has(r.id)) { const tag = mk('small', 'recHeld', '★ ' + T('Record')); tag.title = T('Holds one of the records: kept, whatever the limits, until it\'s beaten'); who.appendChild(tag); }
+        if (historyInfo.held && historyInfo.held.has(r.id)) {
+          const which = recordsHeld().get(r.id) || [];
+          const tag = mk('small', 'recHeld', '★ ' + (which.length ? which.join(', ') : T('Record')));
+          tag.title = T('Holds one of the records: kept, whatever the limits, until it\'s beaten');
+          who.appendChild(tag);
+        }
         row.insertCell().textContent = sideOf(r) || '—';
         row.insertCell().textContent = placeName(r.loc);
         const out = row.insertCell(), said = outcomeOf(r);
@@ -12114,26 +13524,128 @@
         row.insertCell().textContent = new Date(r.began).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
         // (the raid's kills, and how many of them the player whose game recorded it made)
         row.insertCell().textContent = (r.kills || 0) + (r.mine ? ' (' + T('{n} by {who}', { n: r.mine, who: r.name ? latin(r.name) : T('the player') }) + ')' : '');
+        // the bots (not counted yet: an older raid, counted in the background, or one still being recorded). On a phone
+        // the kinds are said in the Bots line, as the card has no room for three more.
+        const bk = r.bk && typeof r.bk === 'object' ? r.bk : null, cnt = v => Number.isFinite(v) ? String(v) : '—';
+        const bots = row.insertCell();
+        bots.className = 'num';
+        bots.textContent = r.st && Number.isFinite(r.bots) ? String(r.bots) : '—';
+        if (bk) bots.appendChild(mk('small', 'botKinds', ' (' + [T('Scavs') + ' ' + cnt(bk.s), T('Bosses') + ' ' + cnt(bk.b), T('PMCs') + ' ' + cnt(bk.p)].join(' · ') + ')'));
+        for (const v of [bk && bk.s, bk && bk.b, bk && bk.p]) { const c = row.insertCell(); c.className = 'num botKind'; c.textContent = bk ? cnt(v) : '—'; }
         const acts = row.insertCell();
         acts.className = 'acts';
         acts.append(hpLink(mk('a', 'btn', T('View')), r.id, 'overview'), hpLink(mk('a', 'btn', T('Map')), r.id, 'map'));
         for (const link of acts.children) link.addEventListener('click', e => e.stopPropagation());
         row.onclick = e => { if (e.ctrlKey || e.metaKey) window.open(hpUrl(r.id, 'overview')); else hpGo(r.id, 'overview'); };
+      };
+      // (a page of them at a time, newest first: how many a page is picked under the table, kept in prefs.hpPerPage)
+      const per = HP_PER.includes(prefs.hpPerPage) ? prefs.hpPerPage : HP_PER[0], pages = Math.max(1, Math.ceil(groups.length / per));
+      hpListPage = Math.min(Math.max(0, hpListPage), pages - 1);
+      const from = hpListPage * per, shown = groups.slice(from, from + per);
+      for (const g of shown) {
+        const many = g.length > 1 ? g : null;
+        addRow(g[0], many, false);
+        if (many && hpOpenRaids.has(g[0].id)) for (const r of g.slice(1)) addRow(r, many, true);
       }
       const roll = mk('div', 'tableRoll');
       roll.appendChild(table);
       box.appendChild(roll);
-      box.appendChild(mk('p', 'winNote hpShowing', TP(listed.length, 'Showing {n} raid', 'Showing {n} raids')));
+      box.appendChild(hpPager(pages, from, shown.length, groups.length, per));
     }
     hpCredits(box);
   }
   let hpManage = false;
+  // Which records each raid holds: raid id -> their names. As the server works out which are kept for a record
+  // (Recorder.RecordHolders): each player's own raids (not a headless's, nor the map scanner's runs), the first of the
+  // best of each. Worked out again when the list of raids is new.
+  let recHeldOf = null, recHeldFor = null;
+  function recordsHeld() {
+    if (recHeldFor === historyRaids && recHeldOf) return recHeldOf;
+    recHeldFor = historyRaids;
+    recHeldOf = new Map();
+    const num = v => Number.isFinite(v) ? v : 0, out = r => r.exit === 'Survived' && r.exitName !== 'Map scan';
+    const kinds = [[T('Most kills'), r => num(r.mine)], [T('Most looted'), r => num(r.loot)], [T('Best loot'), r => r.best ? num(r.best.v) : 0],
+      [T('Most bots'), r => num(r.bots)], [T('Most damage taken'), r => num(r.hurt)],
+      [T('Longest raid extracted'), r => out(r) ? num(r.ms) - num(r.lead) : 0],
+      [T('Most loot extracted'), r => out(r) ? ('gain' in r ? num(r.gain) : num(r.loot)) : 0]];
+    const by = new Map();
+    for (const r of historyRaids || []) {
+      if (r.hl || r.exitName === 'Map scan') continue;
+      const key = r.sid || r.name || '';
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(r);
+    }
+    for (const list of by.values()) for (const [name, of] of kinds) {
+      let top = null;
+      for (const r of list) if (!top || of(r) > of(top)) top = r;
+      if (top && of(top) > 0) { if (!recHeldOf.has(top.id)) recHeldOf.set(top.id, []); recHeldOf.get(top.id).push(name); }
+    }
+    return recHeldOf;
+  }
+  // The raid list's pages: which one is shown (from 0; back to the first when the page is opened again), and how many
+  // raids a page can be set to
+  let hpListPage = 0;
+  const HP_PER = [25, 50, 100];
+  // under the table: which raids are shown of how many, the way to the pages before and after (and each page by its
+  // number, the first and last always, with … between), and how many raids a page has
+  function hpPager(pages, from, count, total, per) {
+    const bar = mk('div', 'hpPager');
+    bar.appendChild(mk('span', 'hpShowing', pages > 1 ? T('Raids {from}–{to} of {n}', { from: from + 1, to: from + count, n: total })
+      : TP(total, 'Showing {n} raid', 'Showing {n} raids')));
+    // (the new page from its top: the table's heading at the top of the view)
+    const go = n => { hpListPage = n; hpShow(); const head = $('hpBody').querySelector('.hpRaidsHead'); if (head) head.scrollIntoView({ block: 'start' }); };
+    if (pages > 1) {
+      const nav = mk('div', 'hpPages');
+      const btn = (label, n, tip, on) => {
+        const b = mk('button', on ? 'on' : '', label);
+        b.type = 'button';
+        if (tip) b.title = tip;
+        if (n === null || on) b.disabled = true; else b.onclick = () => go(n);
+        nav.appendChild(b);
+      };
+      const at = hpListPage;
+      btn('‹ ' + T('Previous'), at > 0 ? at - 1 : null);
+      const nums = [...new Set([0, at - 2, at - 1, at, at + 1, at + 2, pages - 1])].filter(n => n >= 0 && n < pages).sort((x, y) => x - y);
+      nums.forEach((n, i) => {
+        if (i && n - nums[i - 1] > 1) nav.appendChild(mk('span', 'hpGap', '…'));
+        btn(String(n + 1), n, '', n === at);
+      });
+      btn(T('Next') + ' ›', at < pages - 1 ? at + 1 : null);
+      bar.appendChild(nav);
+    }
+    const size = mk('label', 'hpPerPage');
+    size.appendChild(mk('span', '', T('Raids per page')));
+    const pick = mk('select');
+    for (const n of HP_PER) { const o = mk('option', '', String(n)); o.value = String(n); o.selected = n === per; pick.appendChild(o); }
+    pick.onchange = () => { prefs.hpPerPage = +pick.value; save(); hpListPage = Math.floor(from / prefs.hpPerPage); hpShow(); };
+    size.appendChild(pick);
+    bar.appendChild(size);
+    return bar;
+  }
   // The records of every raid kept: how many, how long, and the best and worst of them, each a way into its raid.
   // (A raid recorded before these were counted is counted by the server once, in the background: see "counting".)
   // Each game that has Satellite records its own raids, as its own player: in a Fika raid every friend's game and the
   // headless record it too. The records are everybody's together to begin with (All), with a leaderboard of the
   // players, or one player's, picked in the tabs over them. A headless's raids aren't anybody's.
   const whoseRaid = r => r.sid || r.name || '';
+  // A Fika raid is recorded by every player's game in it: recordings with one raid id ("rid", the host's name for the
+  // raid) are one raid. Listed as one, the longest recording first (the one that saw most of it), each player's own
+  // under it. In the order given (newest first), each group where its newest recording is.
+  const raidTime = r => (r.ms || 0) - (r.lead || 0);
+  function raidGroups(raids) {
+    const groups = [], by = new Map();
+    for (const r of raids) {
+      const k = typeof r.rid === 'string' && r.rid ? r.rid : '', g = k ? by.get(k) : null;
+      if (g) g.push(r);
+      else { const one = [r]; groups.push(one); if (k) by.set(k, one); }
+    }
+    for (const g of groups) if (g.length > 1) g.sort((x, y) => raidTime(y) - raidTime(x));
+    return groups;
+  }
+  // the other players' recordings of a raid
+  const sameRaid = a => a && typeof a.rid === 'string' && a.rid ? (historyRaids || []).filter(r => r.rid === a.rid && r.id !== a.id) : [];
+  // the raids whose other players' recordings are shown (by the first recording's id)
+  const hpOpenRaids = new Set();
   // what a raid got out with: what the player had on them as they extracted (newer recordings), else what they picked
   // up in it; nothing for a raid they didn't get out of (or the map scanner's runs)
   // What a raid got the player, extracted: what they got out with less what they went in with ("gain", the server
@@ -12248,6 +13760,111 @@
   const killSaid = d => d.gas ? T('Gas explosion') : [d.w || '', Number.isFinite(d.m) ? d.m + ' m' : '', PARTS[d.bp] || ''].filter(Boolean).join(', ');
   function rvSection(box, title) { const h = mk('h3', 'winSub', title); box.appendChild(h); return h; }
 
+  // The raid's map on its Overview, small: the map's pictures (the small ones, as the Map tab shows far out), the players'
+  // paths (a headless's raid has none: the PMC bots' then, thin), where each began, and a mark where each kill was in the
+  // colour of who was killed, ringed when it was a player's. A kill pressed: that fight, on the Map; anywhere else: the
+  // Map. Pointed at: who killed whom. Gives light(e): that kill lit (from the kill list), null for none.
+  const miniTiles = new Map();
+  function ovMiniMap(card, r, s, a, kills) {
+    const none = { light() {} };
+    const m = maps.find(x => x.loc === a.loc) || maps.find(x => x.base === baseOf(a.loc));
+    if (!m) { card.appendChild(mk('p', 'hpNone', T('Loading…'))); card.hidden = !maps.length; return none; }
+    const t = turnFor(m.loc), R = t === 90 ? [0, -1, 1, 0] : t === 180 ? [-1, 0, 0, -1] : t === 270 ? [0, 1, -1, 0] : [1, 0, 0, 1];
+    const sp = (x, y) => [R[0] * x + R[1] * y, R[2] * x + R[3] * y];
+    const c1 = sp(m.min.x, m.min.y), c2 = sp(m.max.x, m.max.y);
+    const v = { x0: Math.min(c1[0], c2[0]), y0: Math.min(c1[1], c2[1]), x1: Math.max(c1[0], c2[0]), y1: Math.max(c1[1], c2[1]) };
+    const canvas = mk('canvas', 'ovMiniCv'), ctx = canvas.getContext('2d');
+    canvas.style.aspectRatio = (v.x1 - v.x0) + ' / ' + (v.y1 - v.y0);
+    const hold = mk('div', 'ovMiniBox');
+    hold.appendChild(canvas);
+    card.appendChild(hold);
+    card.appendChild(mk('p', 'ovMiniNote', T('Where each kill was, and the paths of the players (bold) and PMC bots. Press a kill to watch it.')));
+    // who's drawn: the PMC bots thin, the players bold over them (the player whose game recorded it last, on top)
+    const paths = [...s.tracks.values()].filter(tr => tr.x.length > 1 && (PEOPLE.includes(tr.c) || tr.c === 'Enemy Player'))
+      .sort((x, y) => PEOPLE.includes(x.c) - PEOPLE.includes(y.c) || (x.c === 'Main Player') - (y.c === 'Main Player'));
+    const marks = kills.filter(e => Array.isArray(e.d.at)).map(e => ({ e, x: e.d.at[0], y: e.d.at[1], mine: PEOPLE.includes(e.d.kk), col: (KINDS[e.d.vk] || OTHER).col }));
+    let k = 1, ox = 0, oy = 0, lit = null, hover = null;
+    const at = (x, y) => { const [p, q] = sp(x, y); return [ox + (p - v.x0) * k, oy + (v.y1 - q) * k]; };
+    // the map's pictures, kept for the next raid on this map (and drawn as each arrives)
+    let pics = miniTiles.get(m.loc + '/' + m.v);
+    if (!pics) {
+      pics = [];
+      for (let row = 0; row < m.rows; row++) for (let col = 0; col < m.cols; col++) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = 'map/' + encodeURIComponent(m.loc) + '/' + m.v + '/' + col + '_' + row + (m.small ? '_s' : '') + '.jpg';
+        pics.push({ img, x: m.min.x + col * m.tile, y: m.min.y + row * m.tile });
+      }
+      miniTiles.set(m.loc + '/' + m.v, pics);
+    }
+    let due = 0;
+    const later = () => { if (!due) due = requestAnimationFrame(() => { due = 0; draw(); }); };
+    for (const p of pics) if (!p.img.complete) p.img.addEventListener('load', later, { once: true });
+    function draw() {
+      if (!canvas.isConnected) return;
+      const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!w || !h) return;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+      // (the whole map in the box, in the middle of it when the box is held shorter than the map: a tall map)
+      k = Math.min(w / (v.x1 - v.x0), h / (v.y1 - v.y0)); ox = (w - k * (v.x1 - v.x0)) / 2; oy = (h - k * (v.y1 - v.y0)) / 2;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#0c0d12';
+      ctx.fillRect(0, 0, w, h);
+      // (the pictures in the game's own east and north, turned as the Map tab turns them; a picture runs north down)
+      ctx.save();
+      ctx.setTransform(dpr * k * R[0], -dpr * k * R[2], dpr * k * R[1], -dpr * k * R[3], dpr * (ox - k * v.x0), dpr * (oy + k * v.y1));
+      ctx.transform(1, 0, 0, -1, 0, 0);
+      for (const p of pics) if (p.img.complete && p.img.naturalWidth) ctx.drawImage(p.img, p.x - 0.05, -(p.y + m.tile) - 0.05, m.tile + 0.1, m.tile + 0.1);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(8, 9, 14, 0.35)';
+      ctx.fillRect(0, 0, w, h);
+      // the paths (a jump of over 40 m, a transit or a lost marker, isn't drawn as a line)
+      ctx.lineJoin = ctx.lineCap = 'round';
+      for (const tr of paths) {
+        const col = (KINDS[tr.c] || OTHER).col, main = tr.c === 'Main Player', thin = !PEOPLE.includes(tr.c);
+        ctx.beginPath();
+        for (let i = 0; i < tr.x.length; i++) {
+          const [px, py] = at(tr.x[i], tr.y[i]);
+          if (!i || Math.hypot(tr.x[i] - tr.x[i - 1], tr.y[i] - tr.y[i - 1]) > 40) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'; ctx.lineWidth = thin ? 2.4 : main ? 4.4 : 3.4; ctx.stroke();
+        ctx.strokeStyle = col; ctx.globalAlpha = thin ? 0.55 : 0.95; ctx.lineWidth = thin ? 1.1 : main ? 2.4 : 1.6; ctx.stroke();
+        ctx.globalAlpha = 1;
+        // where they came in
+        const [sx, sy] = at(tr.x[0], tr.y[0]);
+        ctx.beginPath(); ctx.arc(sx, sy, thin ? 2.5 : 4, 0, 7); ctx.fillStyle = '#0c0d12'; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+      // the kills: a cross in the colour of who was killed, a player's own kill ringed; the one pointed at or lit, big
+      for (const q of marks) {
+        const [px, py] = at(q.x, q.y), big = q === hover || (lit && q.e === lit), r0 = big ? 6.5 : 4;
+        q.sx = px; q.sy = py;
+        if (q.mine || big) { ctx.beginPath(); ctx.arc(px, py, r0 + 3.5, 0, 7); ctx.strokeStyle = big ? '#fff' : 'rgba(255, 255, 255, 0.75)'; ctx.lineWidth = 1.4; ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(px - r0, py - r0); ctx.lineTo(px + r0, py + r0); ctx.moveTo(px + r0, py - r0); ctx.lineTo(px - r0, py + r0);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)'; ctx.lineWidth = big ? 5 : 4; ctx.stroke();
+        ctx.strokeStyle = q.col; ctx.lineWidth = big ? 2.6 : 2; ctx.stroke();
+      }
+    }
+    const near = ev => {
+      const b = canvas.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+      let best = null, d = 11;
+      for (const q of marks) { const dd = Math.hypot(q.sx - x, q.sy - y); if (dd < d) { d = dd; best = q; } }
+      return best;
+    };
+    const said = q => { const d = q.e.d, victim = q.e.nm ? latin(q.e.nm) : ONE[d.vk] || d.vk || ''; return clockText(q.e.rt) + '  ' + (d.kn ? latin(d.kn) + ' ' + T('killed') + ' ' + victim : victim + ' ' + T('died')) + (killSaid(d) ? '  ·  ' + killSaid(d) : ''); };
+    canvas.onmousemove = ev => {
+      const q = near(ev);
+      if (q === hover) return;
+      hover = q;
+      canvas.title = q ? said(q) : T('Watch it on the map');
+      canvas.style.cursor = 'var(--cur-hand)';
+      draw();
+    };
+    canvas.onmouseleave = () => { if (hover) { hover = null; draw(); } };
+    canvas.onclick = ev => { const q = near(ev); if (q) viewKill(q.e); else hpGo(a.id, 'map'); };
+    // (drawn once it's laid out, and again as its size changes)
+    if (window.ResizeObserver) new ResizeObserver(later).observe(canvas); else requestAnimationFrame(draw);
+    return { light(e) { if (lit !== e) { lit = e; draw(); } } };
+  }
   // a card on the Overview: a title and what's in it
   function rvCard(box, title, cls) {
     const card = mk('section', 'ovCard' + (cls ? ' ' + cls : ''));
@@ -12255,7 +13872,20 @@
     box.appendChild(card);
     return card;
   }
+  // a screen wide enough for the Overview's column down the right (the raid's map beside everything else)
+  const ovWide = window.matchMedia('(min-width: 1900px)');
+  ovWide.addEventListener?.('change', () => { if (HIST && hp.id && hp.tab === 'overview') hpShow(); });
   function rvOverview(box, r, s) {
+    // (wide: the page grows, and its right is a column of its own with the map, kept in sight while scrolling down)
+    let rail = null;
+    if (ovWide.matches) {
+      const grid = mk('div', 'ovGrid'), main = mk('div', 'ovMain');
+      rail = mk('aside', 'ovRail');
+      grid.append(main, rail);
+      box.classList.add('ovWide');
+      box.appendChild(grid);
+      box = main;
+    }
     const a = r.about, people = raidPeople(r), end = r.events.find(e => e.k === 'end'), kills = r.events.filter(e => e.k === 'kill');
     const persons = people.filter(p => PEOPLE.includes(p.kind)).length, bots = people.filter(p => p.id !== null && !PEOPLE.includes(p.kind)).length;
     const me = people.find(p => p.kind === 'Main Player') || null, out = outcomeOf(a);
@@ -12266,6 +13896,10 @@
     const how = a.exit ? spaced(EXITS[a.exit] || a.exit) : out.text, via = a.exit === 'Survived' && a.exitName ? exitShown(a) : '';
     tile(how, via ? T('Outcome') + ' · ' + via : T('Outcome'), 'out ' + out.cls, [out.text, out.tip].filter(Boolean).join('\n'));
     tile(clockText(r.total), T('Time in raid'));
+    // (when it was played: the time it began, big, its date under it; from when to when, pointed at)
+    const lang = document.documentElement.lang || undefined, began = new Date(a.began), ended = Number.isFinite(a.ms) ? new Date(a.began + a.ms) : null;
+    const played = began.toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' }) + (ended ? ' – ' + ended.toLocaleTimeString(lang, { timeStyle: 'short' }) : '');
+    tile(began.toLocaleTimeString(lang, { timeStyle: 'short' }), began.toLocaleDateString(lang, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), '', T('Date and time') + ': ' + played);
     // (whose game recorded it: theirs, by name, as in a Fika raid it may be a friend's)
     const whose = a.name ? latin(a.name) : T('Player');
     tile(me ? String(me.kills) : '—', T('Kills by {who}', { who: whose }));
@@ -12281,7 +13915,7 @@
     box.appendChild(cards);
     // the raid's facts
     const facts = rvCard(cards, T('The raid')), table = mk('table', 'facts');
-    for (const [label, value] of [[T('Map'), placeName(a.loc)], [T('Extract'), exitShown(a) || (end && exitSaid(end.d.ex, a)) || (out.cls === 'cut' ? T('None (the raid didn\'t end)') : '—')],
+    for (const [label, value] of [[T('Date and time'), played], [T('Map'), placeName(a.loc)], [T('Extract'), exitShown(a) || (end && exitSaid(end.d.ex, a)) || (out.cls === 'cut' ? T('None (the raid didn\'t end)') : '—')],
       [T('Players'), persons], [T('Bots'), bots], [T('Mods seen'), (s.mods || []).concat((s.has || []).filter(k => k !== 'RUAF Remnant' && k !== 'ISB WT')).join(', ') || '—'],
       [T('Recorded by'), (a.name ? latin(a.name) : '—') + (a.hl ? ' (' + T('headless') + ')' : '')],
       [T('Source'), a.rr ? T('Imported from Raid Review') : a.imported ? T('Imported from another Satellite') : T('Recorded by Satellite')]]) {
@@ -12289,10 +13923,23 @@
       row.insertCell().textContent = label;
       row.insertCell().textContent = value;
     }
+    // (a Fika raid: each other player's game recorded it too, as their own: a way to theirs)
+    const others = sameRaid(a);
+    if (others.length) {
+      const row = table.insertRow();
+      row.insertCell().textContent = T('Also recorded by');
+      const cell = row.insertCell();
+      others.forEach((o, i) => {
+        if (i) cell.appendChild(document.createTextNode(', '));
+        cell.appendChild(hpLink(mk('a', 'linkBtn', o.name ? latin(o.name) : '—'), o.id, 'overview'));
+      });
+    }
     facts.appendChild(table);
     const watchBtn = mk('a', 'btn ovMap', '▶ ' + T('Watch it on the map'));
     hpLink(watchBtn, a.id, 'map');
     facts.appendChild(watchBtn);
+    // the raid's map: where each kill was and the players' paths (in the column on the right when there's room)
+    const mini = ovMiniMap(rvCard(rail || cards, T('Map'), 'ovMini'), r, s, a, kills);
     // every kill, in order: the player's own lit; each a way to that fight on the map
     const feed = rvCard(cards, T('Kills') + ' · ' + kills.length, 'ovFeed');
     if (!kills.length) feed.appendChild(mk('p', 'hpNone', T('Nobody was killed in this raid.')));
@@ -12308,6 +13955,9 @@
       line.append(who, mk('small', '', killSaid(d)));
       line.title = T('Watch this fight on the map');
       line.onclick = () => viewKill(e);
+      // (pointed at: the kill lit on the map beside it)
+      line.onmouseenter = () => mini.light(e);
+      line.onmouseleave = () => mini.light(null);
       feed.appendChild(line);
     }
     // the player's own raid: what they did, and the best of what they picked up
@@ -12326,12 +13976,14 @@
         mine.appendChild(mk('h4', '', T('Best loot')));
         for (const { e, v } of best) {
           const row = mk('div', 'ovLoot');
-          row.append(mk('span', '', (e.d.i || '') + (e.d.q > 1 ? ' ×' + e.d.q : '')), mk('b', '', roubles(v)));
+          row.append(mk('span', '', lootItemSaid(e.d) + countSaid(e.d.tpl, e.d.q)), mk('b', '', roubles(v)));
           row.lastChild.style.color = worthCol(v);
           mine.appendChild(row);
         }
       }
     }
+    // (four cards, the map among them: two by two, none left alone on a row)
+    cards.classList.toggle('four', cards.children.length === 4);
     // who came in together (people, and bots that came as a group)
     const teams = new Map();
     for (const p of people) if (p.team) { if (!teams.has(p.team)) teams.set(p.team, []); teams.get(p.team).push(p); }
@@ -12576,7 +14228,7 @@
       } else if (e.k === 'loot' || e.k === 'drop') {
         const worth = lootWorth(d);
         rows.push({ t: e.rt, who: name || ONE[d.wk] || '', kind: d.wk, act: e.k === 'loot' ? 'looted' : d.g ? 'threw' : 'dropped',
-          text: (d.i || '') + (d.q > 1 ? ' ×' + d.q : '') + (Number.isFinite(worth) && worth ? ' · ' + roubles(worth) : '') + (d.ad === 1 ? ' · ' + T('from the airdrop') : ''), at: d.at, id: e.p ? idOf(e.p) : null });
+          text: (d.i || '') + countSaid(d.tpl, d.q) + (Number.isFinite(worth) && worth ? ' · ' + roubles(worth) : '') + (d.ad === 1 ? ' · ' + T('from the airdrop') : ''), at: d.at, id: e.p ? idOf(e.p) : null });
       } else if (e.k === 'door') {
         rows.push({ t: e.rt, who: name, kind: '', act: 'door', text: doorSaid(d), at: d.at, id: e.p ? idOf(e.p) : null });
       } else if (e.k === 'left') {
@@ -12924,7 +14576,8 @@
   // ORBIT's plans), the loot, and every setting of what a replay shows. Within a tab, a fold for each sort of thing, open
   // or shut as it was left (prefs.hpOpen); a tab with one fold has it open, without its title. Only the tab shown is
   // worked out again as the replay goes, about once a second while it plays; never the fold being typed in.
-  const SIDE_TABS = [['events', T('Events')], ['bots', T('Bots')], ['loot', T('Loot')], ['presets', T('Presets')], ['settings', T('Settings')]];
+  // (2026-12-09: its presets and settings are in the Settings window, opened by Menu)
+  const SIDE_TABS = [['events', T('Events')], ['bots', T('Bots')], ['loot', T('Loot')]];
   // [key, title, fill, open to begin with, tab]
   const HP_SECTIONS = [
     ['events', T('Raid events'), sideEvents, true, 'events'],
@@ -12939,9 +14592,7 @@
     ['orbit', T('ORBIT main objectives'), sideOrbit, false, 'bots'],
     ['hear', T('Ghost hearing'), sideHear, false, 'bots'],
     ['fields', T('Fields'), sideFields, false, 'bots'],
-    ['loot', T('Loot'), sideLoot, true, 'loot'],
-    ['presets', T('Presets'), sidePresets, true, 'presets'],
-    ['settings', T('Settings'), sideSettings, true, 'settings']];
+    ['loot', T('Loot'), sideLoot, true, 'loot']];
   if (!prefs.hpOpen || typeof prefs.hpOpen !== 'object' || Array.isArray(prefs.hpOpen)) prefs.hpOpen = {};
   if (!SIDE_TABS.some(x => x[0] === prefs.hpTab)) prefs.hpTab = 'events';
   // its head: what it is, and a way to put it away (the map then has the width; a tab on the edge brings it back)
@@ -13055,7 +14706,7 @@
     ['orbit', T('ORBIT on the map'), ['optOrbitMain', 'optOrbitRush', 'optOrbitTactics', 'optOrbitLines', 'optOrbitNames', 'optOrbitFights', 'optOrbitHear', 'optOrbitField', 'optPhobosField']],
     ['floors', T('Floors'), ['optFloorOnly', 'optFloorDim', 'optFloorGrey', 'optFloorHide', 'optOtherLoot']],
     ['loot', T('Loot'), ['optContainerStyle', 'optContainerScale', 'optPrices', 'optWorth', 'optPeek', 'optWishMarks', 'optTipGear', 'optTipCarry', 'optSecureShown', 'optItemNames', 'optModTints', 'optRoofLoot', 'optRoofTotals', 'optRoofTotalsUnder']],
-    ['feed', T('Kill feed'), ['optFeed', 'optFeedMine', 'optFeedPmc', 'optFeedBoss', 'optFeedAi', 'optFeedNames', 'optFeedRows', 'optFeedKeep', 'optFeedBox', 'optFeedBg']],
+    ['feed', T('Kill feed'), ['optFeed', 'optFeedMine', 'optFeedPmc', 'optFeedBoss', 'optFeedAi', 'optFeedNames', 'optFeedRows', 'optFeedKeep', 'optFeedBox', 'optFeedTeams', 'optFeedBg']],
     ['screen', T('Screen'), ['optMapLight', 'optTurn', 'optLowPower']],
     ['colours', T('Colours'), []]];
   // ---- copying settings over from the other page --------------------------------------------------------------
@@ -13067,8 +14718,8 @@
     ['onMap', T('On the map'), ['shots', 'lootFloats', 'floatWorth', 'hitFlash', 'killLines', 'grenades', 'switches', 'killKeep', 'trailMs', 'minimap']],
     ['orbit', T('ORBIT on the map'), ['orbitMain', 'orbitRush', 'orbitTactics', 'orbitLines', 'orbitNames', 'orbitFights', 'orbitHear', 'orbitField', 'phobosField']],
     ['floors', T('Floors'), ['floorOnly', 'floorDim', 'floorGrey', 'floorHide', 'otherLoot']],
-    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
-    ['feed', T('Kill feed'), ['feed', 'feedMine', 'feedPmc', 'feedBoss', 'feedAi', 'feedNames', 'feedRows', 'feedKeep', 'feedBox', 'feedBg']],
+    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'fullItemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
+    ['feed', T('Kill feed'), ['feed', 'feedMine', 'feedPmc', 'feedBoss', 'feedAi', 'feedNames', 'feedRows', 'feedKeep', 'feedBox', 'feedTeams', 'feedBg']],
     ['screen', T('Screen'), ['mapLight', 'turns', 'lowPower']],
     ['colours', T('Colours'), ['cols']]];
   // the ticks, the copy button and what it says: into box
@@ -13211,7 +14862,7 @@
     box.appendChild(seg);
     const loot = things;
     if (!loot) { sideCount(box, 0); sideNone(box, T('This recording has no loot (it was made before loot was kept, or loot is switched off on the server).')); return; }
-    const nameOf = tpl => (loot.names[tpl] || {}).s || (loot.names[tpl] || {}).n || tpl, priceOf = tpl => (loot.names[tpl] || {}).p || 0;
+    const nameOf = tpl => itemSaid(loot.names[tpl], tpl), priceOf = tpl => (loot.names[tpl] || {}).p || 0;
     const rows = loot.loose.map(i => ({ name: nameOf(i.tpl), n: i.n, worth: i.worth, where: 'ground', at: [i.x, i.y] }));
     // (what's in a container or on a body: where that container or body is, so it can be gone to as well)
     const spotOf = new Map();
@@ -13470,7 +15121,7 @@
     if (reason === 'visible-contact-handoff') return T('Switched to a visible target');
     return codeSaid(reason);
   }
-  const SAMPLED_SAIN_ACTIONS = { 'SAIN:Reload': T('Reloading'), 'SAIN:SeekCover': T('Moving to cover'), 'SAIN:RushEnemy': T('Pushing') };
+  const SAMPLED_SAIN_ACTIONS = { 'SAIN:Reload': T('Reloading'), 'SAIN:RushEnemy': T('Pushing') };
   function currentAction(m, brain, compact = false) {
     if (!brain) return '';
     if (brain.by === 'ORBIT') {
@@ -13480,7 +15131,7 @@
     }
     const dc = m.dc || '';
     if (!brain.ghost && /^(SAIN|COMET)/i.test(m.ly || '') && modOn('SAIN') && /^SAIN:(?!None$|Peace$).+/.test(dc))
-      return SAMPLED_SAIN_ACTIONS[dc] || cometMove(dc.slice(5));
+      return dc === 'SAIN:SeekCover' ? T((m.still || 0) >= 3 ? 'Holding cover' : 'Taking cover') : SAMPLED_SAIN_ACTIONS[dc] || cometMove(dc.slice(5));
     if (brain.fight && brain.by === 'SAIN') return 'SAIN · ' + T('Combat');
     if (brain.by === 'COMET' && m.cm) {
       const label = m.cm === 'Storm' ? T('Squad assault') : brain.text;
@@ -13494,7 +15145,7 @@
   }
   function orbitGoalName(o) {
     if (isFullLootSweep(o)) return T('Full loot sweep');
-    if (o.Type === 'LootValue') return T('Loot value');
+    if (o.Type === 'LootValue') return T('Loot area');
     if (o.Type === 'Kills') return o.KillAmbush ? T('Kill ambush') : T('Looking for kills');
     return spaced(String(o.OperationName || o.QuestTitle || o.Type || ''));
   }
@@ -13622,7 +15273,7 @@
   }
 
   function blastEvent(e, t) {
-    return { t, pid: e.p, x: e.d.at[0], y: e.d.at[1], name: e.d.i || '', confirmed: true };
+    return { t, pid: e.p, x: e.d.at[0], y: e.d.at[1], name: lootItemSaid(e.d, true), confirmed: true };
   }
 
   const noSignals = Object.freeze([]);
@@ -14299,7 +15950,7 @@
   function sideInv(box, r, s) {
     box.textContent = '';
     const loot = things;
-    const priceOf = tpl => loot && (loot.names[tpl] || {}).p || 0, nameOf = tpl => loot && ((loot.names[tpl] || {}).s || (loot.names[tpl] || {}).n) || tpl;
+    const priceOf = tpl => loot && (loot.names[tpl] || {}).p || 0, nameOf = tpl => loot ? itemSaid(loot.names[tpl], tpl) : tpl;
     const worth = (items, side) => (items || []).reduce((n, i) => n + (cantLoot(loot.names, i, side) ? 0 : priceOf(i[0]) * (i[1] || 1)), 0);
     const byPid = new Map();
     for (const [id, t] of s.tracks) if (t.pid) byPid.set(t.pid, [id, t]);
@@ -14617,7 +16268,7 @@
   // Each comes as an event (see Recorded in the game's plugin), live and in a replay.
   //   switchNow: every switch as it stands, by its id (the latest "switch" event of each)
   //   orbitMain, orbitField: ORBIT's latest snapshot of each ("s": as ORBIT gives it, places as the game's x, y, z)
-  let switchNow = new Map(), orbitMain = null, orbitField = null, phobosField = null, hitFlashes = [], magNow = new Map();
+  let switchNow = new Map(), padlockOff = new Set(), orbitMain = null, orbitField = null, phobosField = null, hitFlashes = [], magNow = new Map();
   // COMET's magazine stages, as said (Raid Review's words)
   const MAG_SAID = { queued: T('Magazine dropped in a quick reload'), started: T('Going back for a dropped magazine'), arrived: T('Getting ready to pick up a magazine'),
     'pickup-wait': T('Getting ready to pick up a magazine'), 'pickup-started': T('Picking up a magazine'), 'pickup-ready': T('Picking up a magazine'),
@@ -14764,7 +16415,7 @@
     return [squad.SquadId, goal.X, goal.Z, goal.Y, goal.KillsRoamStartedAt].join('/');
   }
   function orbitGoalDetail(o, state, squad) {
-    if (o.Type === 'LootValue') return Number.isFinite(o.LootValueTotal) ? roubles(o.LootValueTotal) : '';
+    if (o.Type === 'LootValue') return Number.isFinite(o.LootValueTotal) ? T('{worth} of loot', { worth: roubles(o.LootValueTotal) }) : '';
     if (state === 'done' || state === 'failed') return '';
     const at = replay ? replay.mainTimes.get(orbitMain?.n) : orbitReceivedAt;
     const age = at == null ? 0 : Math.max(0, ((replay ? replay.at : performance.now()) - at) / 1000);
@@ -14788,6 +16439,40 @@
     }
     if (remaining != null) return (approximate ? '~' : '') + T('{t} left', { t: clockText(Math.max(0, Math.ceil(remaining)) * 1000) });
     return o.Type === 'Kills' && o.KillsRoamTargetDuration > 0 ? T('Target duration {t}', { t: clockText(o.KillsRoamTargetDuration * 1000) }) : '';
+  }
+  // What a goal's marker is there to say, in words: what the squad was sent to do there, and what its state means
+  function orbitGoalSaid(o, n) {
+    const worth = Number.isFinite(o.LootValueTotal) ? roubles(o.LootValueTotal) : '?';
+    const letter = orbitLetter(o);
+    if (letter === 'F') return T('Squad {n} is sent to search this whole area, every container and loose item: {worth} of loot was in it at raid start.', { n, worth });
+    if (o.Type === 'LootValue') return T("Squad {n} is sent to loot this area, one of the map's richest: {worth} of loot was in it at raid start.", { n, worth });
+    if (o.Type === 'Kills') return o.KillAmbush ? T('Squad {n} is sent to lie in wait here and ambush whoever comes.', { n }) : T('Squad {n} is sent to roam this area, hunting for kills.', { n });
+    if (letter === 'Q') return T('Squad {n} is sent here for a quest.', { n });
+    if (letter === 'A') return T('Squad {n} is sent to this airdrop.', { n });
+    if (letter === 'E') return T('Squad {n} is to camp an extract here before it leaves.', { n });
+    if ('SBRNC'.includes(letter)) return T('Squad {n} is sent to rush the places ringed around here.', { n });
+    return T('Squad {n} is sent here: {what}.', { n, what: orbitGoalName(o) });
+  }
+  function orbitStateSaid(o, state) {
+    if (state === 'planned') return T("Not started yet: it's one of the squad's goals for this raid.");
+    if (state === 'active') return T("They're doing it now.");
+    if (state === 'paused') return o.Type === 'LootValue' ? T("They started it, then a fight broke out or they left the area. They'll come back to it.") : T('They started it, then stopped for now.');
+    return '';
+  }
+  // The size of ORBIT's squares (a loot goal is one, its marker at the middle): as ORBIT's field says, else worked out
+  // from two loot goals in different squares; 0 when neither is known yet
+  function orbitCellSize() {
+    const f = orbitField && orbitField.d ? orbitField.d.s : null;
+    if (f && f.CellSize > 0) return f.CellSize;
+    const seen = [];
+    for (const squad of list(orbitMain && orbitMain.d ? orbitMain.d.s : null)) {
+      for (const o of list(squad.MainObjectives)) {
+        if (!o || o.Type !== 'LootValue' || !Number.isFinite(o.CellX) || !Number.isFinite(o.X)) continue;
+        for (const p of seen) if (p.CellX !== o.CellX) { const size = (o.X - p.X) / (o.CellX - p.CellX); if (size > 0) return size; }
+        seen.push(o);
+      }
+    }
+    return 0;
   }
   function orbitStateText(o, state, squad) {
     const detail = orbitGoalDetail(o, state, squad);
@@ -14863,6 +16548,25 @@
           ctx.fillText(label, at[0], at[1] - rr - 2 * scale);
         }
         if (!plans && !shown) return;
+        // a loot goal is a square of ORBIT's, not a spot: the square, its middle the marker
+        const cell = o.Type === 'LootValue' ? orbitCellSize() : 0;
+        if (cell > 0) {
+          const h = cell / 2, corners = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([dx, dz]) => toScreen(o.X + dx, o.Z + dz));
+          ctx.beginPath();
+          corners.forEach((c, i) => i ? ctx.lineTo(c[0], c[1]) : ctx.moveTo(c[0], c[1]));
+          ctx.closePath();
+          ctx.fillStyle = orbitStateColors[state];
+          const was = ctx.globalAlpha;
+          ctx.globalAlpha = was * 0.08;
+          ctx.fill();
+          ctx.globalAlpha = was * (shown ? 0.9 : 0.6);
+          ctx.setLineDash([8 * scale, 6 * scale]);
+          ctx.lineWidth = (shown ? 2 : 1.5) * scale;
+          ctx.strokeStyle = orbitStateColors[state];
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = was;
+        }
         if (s[0] < -30 || s[1] < -30 || s[0] > vw + 30 || s[1] > vh + 30) return;
         ctx.beginPath();
         ctx.moveTo(s[0], s[1] - r * 1.25); ctx.lineTo(s[0] + r * 1.25, s[1]); ctx.lineTo(s[0], s[1] + r * 1.25); ctx.lineTo(s[0] - r * 1.25, s[1]);
@@ -14879,7 +16583,7 @@
         ctx.fillText(orbitLetter(o), s[0], s[1] + 0.5);
         const captionVisible = shown || state === 'active' || state === 'paused';
         if (captionVisible) {
-          const caption = T('Squad {n}', { n: squad.SquadId }) + ' · ' + status;
+          const caption = T('Squad {n}', { n: squad.SquadId }) + ' · ' + what + ' · ' + status;
           ctx.font = Math.round(11 * scale) + 'px ' + FONT;
           ctx.lineWidth = 3 * scale; ctx.strokeStyle = '#101622';
           ctx.strokeText(caption, s[0], s[1] + r * 2.1); ctx.fillStyle = orbitStateColors[state];
@@ -14892,9 +16596,13 @@
           ctx.strokeText(detail, s[0], y); ctx.fillStyle = orbitStateColors[state];
           ctx.fillText(detail, s[0], y);
         }
+        // by the pointer: what the squad was sent to do there, and what its state means, in words
+        const stage = o.CampFailure || o.OperationState || o.CampState || o.AirdropStage || '';
+        const stateSaid = orbitStateSaid(o, state);
         thingsDrawn.push({ x: s[0], y: s[1], r: r * 1.4, tip: { title: 'ORBIT · ' + what,
-          lines: [status, detail, o.OperationStep ? words(o.OperationStep) + orbitStepCount(o) : '',
-            o.QuestTitle || '', o.CampFailure || o.OperationState || o.CampState || o.AirdropStage || '',
+          lines: [orbitGoalSaid(o, squad.SquadId), status + (stateSaid ? ': ' + stateSaid : ''), o.Type === 'LootValue' ? '' : detail,
+            o.OperationStep ? words(o.OperationStep) + orbitStepCount(o) : '', o.QuestTitle || '',
+            stage.toLowerCase() === state ? '' : stage,
             T('Squad:') + ' ' + here.map(m => m.t || ONE[m.c] || m.c).join(', ')] } });
       });
     }
@@ -14966,7 +16674,7 @@
       return;
     }
     // (a grenade thrown isn't a drop: its arc and burst show it, Settings > Grenades)
-    if (prefs.lootFloats === false || replaySeeking || (e.k === 'loot' && !eventListed(e, 'loot', prefs.floatWorth)) || (e.k === 'drop' && (e.d.g || isHidden(e.d.wk || 'None') || prefs.areaKinds.includes(e.d.wk)))) return;
+    if (prefs.lootFloats === false || replaySeeking || (e.k === 'loot' && !eventListed(e, 'all', prefs.floatWorth)) || (e.k === 'drop' && (e.d.g || isHidden(e.d.wk || 'None') || prefs.areaKinds.includes(e.d.wk)))) return;
     let at = Array.isArray(e.d.at) ? e.d.at : null;
     if (!at) {
       const m = e.p ? live.find(o => o.pid === e.p && o.c !== 'Corpse') : null;
@@ -14977,7 +16685,7 @@
     lootFloats = lootFloats.filter(f => now - f.at < FLOAT_MS);
     const row = lootFloats.filter(f => Math.hypot(f.x - at[0], f.y - at[1]) < 5).length;
     lootFloats.push({ x: at[0], y: at[1], z: at[2], at: now, row,
-      text: (e.k === 'drop' ? '− ' : '+ ') + e.d.i + (e.d.q > 1 ? ' ×' + e.d.q : '') + (e.d.ad === 1 ? ' · ' + T('airdrop') : ''), who: e.d.wk === 'Main Player' || !e.nm ? '' : latin(e.nm),
+      text: (e.k === 'drop' ? '− ' : '+ ') + lootItemSaid(e.d, true) + countSaid(e.d.tpl, e.d.q, false) + (e.d.ad === 1 ? ' · ' + T('airdrop') : ''), who: e.d.wk === 'Main Player' || !e.nm ? '' : latin(e.nm),
       col: e.k === 'drop' ? '#b9bcc8' : e.d.qi ? LAYERS.quest.col : Number.isFinite(worth) ? worthCol(worth) : '#e8e9eb' });
     if (lootFloats.length > 40) lootFloats.shift();
     dirty = true;
@@ -15043,7 +16751,7 @@
   showModes();
   // (the history page has no menu, and the Raid list only beside a replay's map: see hpShow)
   togglePanel(HIST || phone.matches ? false : prefs.panel !== undefined ? !!prefs.panel : window.innerWidth >= 900, false);
-  toggleSide(HIST ? false : prefs.side !== undefined ? !!prefs.side : window.innerWidth >= 900, false);
+  toggleSide(HIST || phone.matches ? false : prefs.side !== undefined ? !!prefs.side : window.innerWidth >= 900, false);
   // the page's address ending in ?menu=loot (or raid, quests, map, settings): the menu starts open on that tab.
   // ?menu=history (the address of the raid history before it had a page of its own) goes to that page.
   const asked = new URLSearchParams(location.search).get('menu');

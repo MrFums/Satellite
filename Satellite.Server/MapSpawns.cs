@@ -26,8 +26,10 @@ namespace Satellite.Server;
 //    "names":{tpl:{..}}}                                                   as for api/places
 public partial class LiveMapRoute
 {
-    // what a loose spawn point lists, at most (and every rare one past that)
-    private const int MostAtPoint = 40;
+    // what a loose spawn point lists, at most (and every rare one past that); when that would leave out no more than
+    // WholeTail, all of them ("…and 4 less likely things" was a line the page could as well have listed). The rest of a
+    // longer list is kept here and sent for one point when its card is opened (api/spawnrest).
+    private const int MostAtPoint = 40, WholeTail = 10;
     // worth (roubles) that makes an item rare enough to list at a point however unlikely it is there
     private const double RareWorth = 40000;
     // the raids rolled to work out the chances of the containers in no group (see BoxChances)
@@ -36,6 +38,8 @@ public partial class LiveMapRoute
     private readonly Lock _spawnsLock = new();
     // made once for each location, and kept packed too: it runs to megabytes
     private readonly Dictionary<string, (Answer Answer, int Flea)> _spawns = new(StringComparer.Ordinal);
+    // what each location's loose points leave out (see MostAtPoint), by the point's place in "loose"
+    private readonly Dictionary<string, Dictionary<int, List<KeyValuePair<string, double>>>> _spawnRests = new(StringComparer.Ordinal);
 
     // What SPT's seasonal events do to loot now (SeasonalEventService). OffItems: the items of the events that aren't
     // on, which SPT's loot leaves out, but only while no event at all is on (then it leaves none out). Christmas:
@@ -106,10 +110,10 @@ public partial class LiveMapRoute
         }
     }
 
-    private Answer SpawnsFor(string location)
+    private Answer SpawnsFor(string location, bool history = false)
     {
         location = WithoutSnow(location);
-        if (!LocationName().IsMatch(location) || LayersOff.Contains("loose"))
+        if (!LocationName().IsMatch(location) || LayersOffFor(history).Contains("loose"))
         {
             return new Answer("{\"none\":true}", null);
         }
@@ -143,6 +147,31 @@ public partial class LiveMapRoute
         return answer;
     }
 
+    // What one loose point leaves out (see MostAtPoint), for its card: {"rest":[[tpl,share],..],"names":{..}}, likeliest
+    // first. i: the point's place in api/spawns' "loose".
+    private Answer SpawnRestFor(string location, string at, bool history = false)
+    {
+        location = WithoutSnow(location);
+        if (!int.TryParse(at, out var i) || SpawnsFor(location, history).Text.StartsWith("{\"none\"", StringComparison.Ordinal))
+        {
+            return new Answer("{\"rest\":[]}", null);
+        }
+
+        List<KeyValuePair<string, double>>? rest;
+        lock (_spawnsLock)
+        {
+            rest = _spawnRests.TryGetValue(location, out var all) && all.TryGetValue(i, out var found) ? found : null;
+        }
+
+        var list = new JsonArray();
+        foreach (var (tpl, share) in rest ?? [])
+        {
+            list.Add(new JsonArray(tpl, Math.Round(share, 5)));
+        }
+
+        return new Answer(new JsonObject { ["rest"] = list, ["names"] = Names((rest ?? []).Select(r => r.Key).ToHashSet(StringComparer.Ordinal)) }.ToJsonString(), null);
+    }
+
     private string MakeSpawns(string location)
     {
         // a version a mod swapped in ("Interchange~backport") has the location's own tables
@@ -163,6 +192,7 @@ public partial class LiveMapRoute
 
         var named = new HashSet<string>(StringComparer.Ordinal);
         var loose = new JsonArray();
+        var rests = new Dictionary<int, List<KeyValuePair<string, double>>>();
         // an item searched for even when it's unlikely at a point: a key, a valuable, an intel item, or worth a lot
         var rare = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool Rare(string tpl)
@@ -253,6 +283,15 @@ public partial class LiveMapRoute
                 // the likeliest, and every rare one however unlikely (so a search finds a key where it can be)
                 var ranked = shares.OrderByDescending(s => s.Value).ToList();
                 var listed = ranked.Take(MostAtPoint).Concat(ranked.Skip(MostAtPoint).Where(s => Rare(s.Key))).ToList();
+                if (ranked.Count - listed.Count <= WholeTail)
+                {
+                    listed = ranked;
+                }
+                else
+                {
+                    rests[loose.Count] = ranked.Except(listed).ToList();
+                }
+
                 foreach (var (tpl, share) in listed)
                 {
                     named.Add(tpl);
@@ -375,15 +414,19 @@ public partial class LiveMapRoute
                     continue;
                 }
 
+                // SPT draws with replacement while duplicates are allowed and fewer are wanted than its list holds;
+                // otherwise without, except that money is never taken off the list (a cash register of roubles and
+                // one rare 0.2 BTC draws roubles again and again: it doesn't hold the BTC just because it draws two)
+                var grouped = items.GroupBy(i => i.Tpl).Select(g => (Tpl: g.Key, Weight: g.Sum(i => i.Weight))).OrderByDescending(i => i.Weight).ToList();
+                var without = counts.Select(c => (int)c.Count).Where(n => n > 0 && (!duplicates || n >= pool.Count)).Distinct()
+                    .ToDictionary(n => n, n => WithoutReplacement(grouped, n));
                 var list = new JsonArray();
-                foreach (var (tpl, weight) in items.GroupBy(i => i.Tpl).Select(g => (g.Key, g.Sum(i => i.Weight))).OrderByDescending(i => i.Item2))
+                foreach (var (tpl, weight) in grouped)
                 {
-                    // At least one of it among the draws, over how many draws there are. SPT draws with replacement.
-                    // With duplicates switched off it draws without replacement: that's taken as with, a little low
-                    // for the likeliest.
+                    // at least one of it among the draws, over how many draws there are
                     var share = weight / itemTotal;
                     var atLeastOne = counts.Sum(c => c.Weight / countTotal
-                        * (c.Count <= 0 ? 0 : 1 - Math.Pow(1 - share, c.Count)));
+                        * (c.Count <= 0 ? 0 : without.TryGetValue((int)c.Count, out var drawn) ? drawn[tpl] : 1 - Math.Pow(1 - share, c.Count)));
                     named.Add(tpl);
                     list.Add(new JsonArray(tpl, Math.Round(atLeastOne, 4)));
                 }
@@ -412,6 +455,11 @@ public partial class LiveMapRoute
                 named.Add(tpl);
                 list.Add(tpl);
             }
+        }
+
+        lock (_spawnsLock)
+        {
+            _spawnRests[location] = rests;
         }
 
         return new JsonObject
@@ -578,6 +626,100 @@ public partial class LiveMapRoute
     // A map's loose or static loot multiplier (configs/location.json "looseLootMultiplier", "staticLootMultiplier"): the
     // server's own copy when it hands it out, else the file; its "default" when the map has none, as SPT does; 1 when
     // neither has one
+    // SPT's money, never taken off a container's list as it's drawn (ItemHelper.GetMoneyTpls)
+    private static readonly HashSet<string> MoneyTpls = ["5449016a4bdc2d6f028b456f", "569668774bdc2da2298b4568", "5696686a4bdc2da3298b456a", "5d235b4d86f7742e017bc88a"];
+
+    // How likely each item is to be drawn at least once in n draws without replacement, money put back each time
+    // (ProbabilityObjectArray.DrawAndRemove with the money whitelist): worked out over every set of the others taken
+    // so far, while they're few; past that, as with replacement (a little low for the likeliest).
+    private static Dictionary<string, double> WithoutReplacement(List<(string Tpl, double Weight)> items, int n)
+    {
+        var others = items.Where(i => !MoneyTpls.Contains(i.Tpl)).ToList();
+        var moneyWeight = items.Where(i => MoneyTpls.Contains(i.Tpl)).Sum(i => i.Weight);
+        var total = items.Sum(i => i.Weight);
+        var result = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var i in items)
+        {
+            result[i.Tpl] = MoneyTpls.Contains(i.Tpl) ? 1 - Math.Pow(1 - i.Weight / total, n) : 0;
+        }
+
+        // no money and at least as many draws as things: every one is in
+        if (moneyWeight <= 0 && n >= items.Count)
+        {
+            foreach (var i in items)
+            {
+                result[i.Tpl] = 1;
+            }
+
+            return result;
+        }
+
+        if (others.Count > 14)
+        {
+            foreach (var i in others)
+            {
+                result[i.Tpl] = 1 - Math.Pow(1 - i.Weight / total, n);
+            }
+
+            return result;
+        }
+
+        // the chance of each set of the others having been taken, draw by draw
+        var k = others.Count;
+        var sets = new double[1 << k];
+        var takenWeight = new double[1 << k];
+        for (var mask = 1; mask < sets.Length; mask++)
+        {
+            var low = System.Numerics.BitOperations.TrailingZeroCount(mask);
+            takenWeight[mask] = takenWeight[mask & (mask - 1)] + others[low].Weight;
+        }
+
+        sets[0] = 1;
+        for (var draw = 0; draw < n; draw++)
+        {
+            var next = new double[sets.Length];
+            for (var mask = 0; mask < sets.Length; mask++)
+            {
+                var p = sets[mask];
+                if (p == 0)
+                {
+                    continue;
+                }
+
+                var left = total - takenWeight[mask];
+                if (left <= 0)
+                {
+                    next[mask] += p;
+                    continue;
+                }
+
+                next[mask] += p * moneyWeight / left;
+                for (var j = 0; j < k; j++)
+                {
+                    if ((mask & (1 << j)) == 0)
+                    {
+                        next[mask | (1 << j)] += p * others[j].Weight / left;
+                    }
+                }
+            }
+
+            sets = next;
+        }
+
+        for (var mask = 1; mask < sets.Length; mask++)
+        {
+            for (var j = 0; j < k; j++)
+            {
+                if ((mask & (1 << j)) != 0)
+                {
+                    result[others[j].Tpl] += sets[mask];
+                }
+            }
+        }
+
+        return result;
+    }
+
     private double MapMultiplier(Dictionary<string, double>? fromServer, string key, string id)
     {
         try

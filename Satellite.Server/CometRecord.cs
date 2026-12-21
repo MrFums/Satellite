@@ -102,21 +102,44 @@ public partial class LiveMapRoute
         }
 
         var rid = ridAt.GetString() ?? "";
-        Recording? to = _recording.TryGetValue(id, out var now) && now.Rid == rid ? now
-            : _ended.TryGetValue(id, out var was) && was.Rid == rid ? was : null;
         var (on, debug, most) = CometSettings();
-        if (to == null || to.Dropped || !on || !RecordOn())
+        if (rid.Length == 0 || !on || !RecordOn())
         {
             return true;
         }
 
+        // COMET decides on the raid's host only. A Fika headless (or a player hosting) has no recording of its own
+        // under its id, or not the only one: each player's game records the raid from the host's reports, under the
+        // player's id, with the host's name for the raid as its other one (Shared). Every recording of this raid,
+        // going on or just over, gets the decisions. They used to be looked for under the sender's id alone, so a
+        // headless's never reached any recording.
+        var targets = new List<Recording>();
+        foreach (var of in _recording.Values.Concat(_ended.Values))
+        {
+            if (!of.Dropped && (Named(of, rid) || of.Shared == rid) && !targets.Contains(of))
+            {
+                targets.Add(of);
+            }
+        }
+
+        foreach (var to in targets)
+        {
+            CometInto(to, list, debug, most);
+        }
+
+        return true;
+    }
+
+    // a second's decisions into one recording's .comet.gz
+    private void CometInto(Recording to, JsonElement list, bool debug, long most)
+    {
         var keep = _cometFiles.GetOrAdd(to.Id, _ => new CometFile());
         var file = Path.Combine(HistoryFolder, to.Id + ".comet.gz");
         lock (keep.Lock)
         {
             if (keep.Full || to.Dropped)
             {
-                return true;
+                return;
             }
 
             var size = File.Exists(file) ? new FileInfo(file).Length : 0;
@@ -124,7 +147,7 @@ public partial class LiveMapRoute
             {
                 keep.Full = true;
                 logger.Warning($"[Satellite] Raid {to.Id}: COMET's decisions came to more than history.cometMb; the rest of them aren't recorded.");
-                return true;
+                return;
             }
 
             try
@@ -161,8 +184,6 @@ public partial class LiveMapRoute
                 logger.Debug($"[Satellite] COMET's decisions not recorded: {ex.Message}");
             }
         }
-
-        return true;
     }
 
     // (a column: no tabs or line ends, not too long)

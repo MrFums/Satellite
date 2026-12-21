@@ -8,7 +8,7 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <OutputType>Library</OutputType>
-        <Version>1.1.1</Version>
+        <Version>1.2.0</Version>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <DebugType>none</DebugType>
         <!-- Don't put this PC's folder path into the built DLL. -->
@@ -30,12 +30,12 @@
         <EmbeddedResource Include="..\config.jsonc" LogicalName="Satellite.config.jsonc" />
     </ItemGroup>
 
-    <!-- Raid recording (the server's Recorder, the History tab and replays) is only built with -p:Recording=true (build.ps1 -Recording):
-         it isn't in public releases yet. -->
-    <PropertyGroup Condition="'$(Recording)' == 'true'">
+    <!-- Raid recording (the server's Recorder, the History tab and replays) is built unless -p:Recording=false
+         (build.ps1 -NoRecording). Raid history is in every release since 1.1.0. -->
+    <PropertyGroup Condition="'$(Recording)' != 'false'">
         <DefineConstants>$(DefineConstants);RECORDING</DefineConstants>
     </PropertyGroup>
-    <ItemGroup Condition="'$(Recording)' != 'true'">
+    <ItemGroup Condition="'$(Recording)' == 'false'">
         <Compile Remove="Recorder.cs;RaidReviewImport.cs;CometRecord.cs" />
     </ItemGroup>
 

@@ -75,7 +75,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
 <div id="toasts"></div>
 
 <header id="bar" class="ui">
-  <button id="brand" type="button" title="Satellite 1.1.1, made by Fums. Press for the credits and the map licence"><img src="icon.svg" alt="" width="30" height="30"><b class="word">Satellite</b><span class="ver">1.1.1</span></button>
+  <button id="brand" type="button" title="Satellite 1.2.0, made by Fums. Press for the credits and the map licence"><img src="icon.svg" alt="" width="30" height="30"><b class="word">Satellite</b><span class="ver">1.2.0</span></button>
   <!-- the two sides of Satellite, one lit: the live map of the raid being played, and the raids played before -->
   <nav id="modeNav" data-rec aria-label="Live map or raid history"><a id="modeLive" href="./" title="The live map of the raid being played">Live map</a><a id="histRaids" href="raids/" title="The raids played before: to watch again and look into">Raid history</a></nav>
   <div id="status" title=""><span id="dot"></span><span id="statusText">Connecting…</span></div>
@@ -86,6 +86,8 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
   <label id="findBox" title="Find loot, containers holding it, locks by their key, switches, spawn points, quests and extracts, by name (/ to type here, Escape clears). Loot is found as the Loot tab is set to show it: what's in this raid, what can spawn, or both."><input id="find" type="search" placeholder="Find loot, keys, switches, spawns…" autocomplete="off" spellcheck="false"><small id="findCount"></small><button id="findClear" type="button" title="Clear the search: back to the map as it was (Escape)" aria-label="Clear the search" hidden>&#10005;</button></label>
   <span id="barGrow" aria-hidden="true"></span>
   <!-- raid recording: on (red, blinking while the raid shown is recorded) or stopped; pressed, it stops or starts it -->
+  <!-- how long the raid shown has gone on, by the game's own raid clock -->
+  <span id="raidTime" title="How long the raid has gone on" hidden></span>
   <button id="recBtn" data-rec type="button" hidden><i></i><span id="recText">REC</span></button>
   <button id="listBtn" type="button" title="Who is in the raid: the list beside the map (P)">Raid list</button>
   <button id="follow" type="button" title="Keep the player in the middle (;)">Follow</button>
@@ -97,7 +99,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
 </header>
 <!-- on a phone: the map's own buttons, down its right edge (see placeQuick). The map list is the select's own, laid
      over the first button unseen, like the language picker -->
-<div id="mapTools" class="ui"><label id="mapPick" title="Map"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/></svg><span class="lbl">Map</span></label><a id="histQuick" data-rec href="raids/" title="The raids played before: to watch again and look into"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/></svg><span class="lbl">History</span></a></div>
+<div id="mapTools" class="ui"><label id="mapPick" title="Map"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/></svg><span class="lbl">Map</span></label><button id="raidQuick" type="button" title="Who is in the raid: the menu's Raid tab"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6.5" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="5" cy="17.5" r="1.3"/><path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/></svg><span class="lbl">Raid list</span></button><a id="histQuick" data-rec href="raids/" title="The raids played before: to watch again and look into"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/></svg><span class="lbl">History</span></a></div>
 <div id="findList" class="ui" hidden></div>
 <div id="mapMenu" class="ui" hidden></div>
 <div id="mapSub" class="ui" hidden></div>
@@ -176,7 +178,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
           <option value="0">Anything</option><option value="5000">5,000 ₽</option><option value="10000">10,000 ₽</option>
           <option value="20000">20,000 ₽</option><option value="50000">50,000 ₽</option><option value="100000">100,000 ₽</option>
           <option value="200000">200,000 ₽</option></select></label>
-        <label class="row range" title="What things are worth on the map, in the Raid list and in replays. Raids already recorded keep their totals and records as priced when they were played. Most it sells for: the flea price or the best trader's, whichever pays more; the trader's only, while your level is below the flea's or the item can't go on the flea. Trader only: the best trader's price, of the traders you have unlocked. Flea only: its prices (Better Flea's, when it's in). Handbook only: the handbook's price of each, for a game played without the flea. Set for this server: every page showing it changes too."><span>Prices</span><select id="optPrices">
+        <label class="row range" title="What things are worth on the map, in the Raid list and in replays. Raids already recorded keep their totals and records as priced when they were played. Most it sells for: the flea price or the best trader's, whichever pays more; the trader's for an item that can't go on the flea. Trader only: the most any trader pays. Nobody's level or traders count. Flea only: its prices (Better Flea's, when it's in). Handbook only: the handbook's price of each, for a game played without the flea. Set for this server: every page showing it changes too."><span>Prices</span><select id="optPrices">
           <option value="most">Most it sells for</option><option value="trader">Trader only</option><option value="flea">Flea only</option><option value="handbook">Handbook only</option></select></label>
       </details>
       <details class="group" data-group="lootWish" open>
@@ -200,6 +202,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
         <div id="filtersLoot" class="filterGrid"></div>
         <label class="row" title="What's in containers, bodies and airdrops, and what bots wear and carry, by the pointer, in the Raid list and in Best loot. Off: you only see what's lying about. Containers then show only up close, all alike."><input type="checkbox" id="optPeek"><span>Show what's inside things</span></label>
         <label class="row" title="The short name of each piece of loose loot, once zoomed in close enough"><input type="checkbox" id="optItemNames"><span>Item names</span></label>
+        <label class="row" title="Items by their full names in the lists, cards and boxes by the pointer (&quot;5.45x39mm T gs ammo pack (120 pcs)&quot;, not &quot;T&quot;). Off: the game's short names. Names written on the map stay short."><input type="checkbox" id="optFullNames"><span>Full item names</span></label>
         <label class="row" title="The name at the top of an item's tooltip in the colour another mod gives it in the game (ODT's Item Info, for one). Worth keeps its own colours."><input type="checkbox" id="optModTints"><span>Mods' name colours</span></label>
         <label class="row range" title="With Rough areas only on, under Loose loot: how big each area is. Its worth is rounded (394,000 is shown as ~400k)."><span>Rough area size <small id="lootCellText"></small></span><input type="range" id="optLootCell" min="20" max="150" step="10"></label>
       </details>
@@ -269,6 +272,8 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
         <label class="row" title="Loot a started quest wants found in raid, marked with a tick in its own colour wherever it lies, whatever it's worth, and FIR in a container's list. In a raid only."><input type="checkbox" id="optFirItems"><span>Found-in-raid needs</span></label>
         <label class="row"><input type="checkbox" id="optQuestPlaces"><span>Quest places</span></label>
         <label class="row sub" title="Off: the places of every quest, started or not."><input type="checkbox" id="optMyQuestPlaces"><span>Only my quests' places</span></label>
+        <label class="row" style="display:none" title="Things the main story (the story chapters) sends you for, in their own colour: apart from the traders' quest items."><input type="checkbox" id="optStoryItems"><span>Story items</span></label>
+        <label class="row" style="display:none" title="The places the main story sends you to, in the story items' colour."><input type="checkbox" id="optStoryPlaces"><span>Story places</span></label>
         <label class="row" title="In a Fika raid: the quest items and places of the friends in it too, each saying whose quest it is."><input type="checkbox" id="optFriendQuests"><span>Friends' quests</span></label>
         <div class="legend"><span><b class="star">★</b>Quest place</span><span><b class="quest">!</b>Quest item</span></div>
       </details>
@@ -378,6 +383,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
           <option value="3">3</option><option value="5">5</option><option value="8">8</option><option value="12">12</option></select></label>
         <label class="row sub" title="The latest kills stay on the screen, as many as Rows at once, until newer ones take their place. Off: each goes after a few seconds."><input type="checkbox" id="optFeedKeep"><span>Keep the latest on screen</span></label>
         <label class="row sub" title="The kills together in one box, each with the raid time it happened, instead of a bubble round each."><input type="checkbox" id="optFeedBox"><span>All in one box</span></label>
+        <label class="row sub" title="After each name in the feed, a badge with the team number of a player or PMC who came in with others, in their team's colour, as on the map."><input type="checkbox" id="optFeedTeams"><span>Team numbers</span></label>
         <label class="row range" title="Which corner of the screen the kill feed sits in. By the menu: the bottom corner on the menu's side. On a phone it stays at the bottom, clear of the menu."><span>Position</span><select id="optFeedPos">
           <option value="auto">By the menu</option><option value="bl">Bottom left</option><option value="br">Bottom right</option><option value="tl">Top left</option><option value="tr">Top right</option><option value="free">Where I put it</option></select></label>
         <label class="row range" title="How dark the feed's background is. All the way left: none."><span>Background <small id="feedBgText"></small></span><input type="range" id="optFeedBg" min="0" max="100" step="5"></label>
@@ -500,7 +506,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
       </details>
       <div id="about">
         <img src="icon.svg" alt="" width="32" height="32">
-        <div><b>Satellite</b> <span class="ver">1.1.1</span><br><small>by <b>Fums</b></small></div>
+        <div><b>Satellite</b> <span class="ver">1.2.0</span><br><small>by <b>Fums</b></small></div>
       </div>
       <p class="credit">Map scans by Fums, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>.</p>
       <p class="credit">Use, share and change them with credit. Not for sale.</p>
@@ -514,7 +520,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
   <span id="scaleBar" hidden></span>
   <span id="cursorAt"></span>
   <span id="playerAt"></span>
-  <button id="credit" type="button" title="Satellite 1.1.1, made by Fums. Press for the credits and the map licence">Satellite · © Fums</button>
+  <button id="credit" type="button" title="Satellite 1.2.0, made by Fums. Press for the credits and the map licence">Satellite · © Fums</button>
 </footer>
 
 <div id="hint" class="ui">H hide controls · M menu · P raid · L loot · Q quests · / find</div>

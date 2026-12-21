@@ -51,7 +51,8 @@
     // airdrop crates, coming down and landed (what's in them goes by "containerContents")
     "airdrops": true
   },
-  // What else the map may show. false: the game doesn't send it and the server never passes it on.
+  // What else the live map may show. false: the live map never gets it (Raid history goes by its own: "history"
+  // "layers", below; off in both, the game doesn't even gather it).
   "layers": {
     // items lying about, quest items among them
     "looseLoot": true,
@@ -82,6 +83,17 @@
     "cometDebug": false,
     // the most COMET's decisions may take for one raid (MB): the rest of that raid's are left out
     "cometMb": 100,
+    // What a raid's replay may show of the "layers" above, as there. A layer the live map keeps off is still recorded
+    // here: a raid with one in it opens on the History tab only once it's over. false: that layer isn't recorded.
+    "layers": {
+      "looseLoot": true,
+      "containerContents": true,
+      "locks": true,
+      "switches": true,
+      "spawnPoints": true,
+      "botDetails": true,
+      "botLoot": true
+    },
     // What a raid's replay may show, kind by kind, as "markers" above says for the live map. A kind the live map keeps
     // off can still be recorded here: a raid with one in it opens on the History tab only once it's over, so nobody
     // sees what the live map hides while the raid goes on. false: that kind isn't recorded.

@@ -50,6 +50,9 @@ namespace Satellite.Client
             public string Side;
             public bool Person;
             public bool PlayerScav;
+            // an AI player scav's "player": the PMC name SPT gives it (as a player's scav has its owner's), when its
+            // own name doesn't already say it ("scav (PMC)")
+            public string MainName;
             // a bot: how hard it is ("easy" to "impossible"), SAIN's personality for it, the brain layer deciding
             // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move COMET
             // has it making in a fight
@@ -536,6 +539,8 @@ namespace Satellite.Client
                 {
                     dot.Difficulty = info.Settings.BotDifficulty.ToString();
                     dot.PlayerScav = IsPlayerScav(player.Side, info.Settings.Role, info.MainProfileNickname, info.Nickname);
+                    dot.MainName = dot.PlayerScav && !string.IsNullOrEmpty(info.MainProfileNickname)
+                        && (info.Nickname == null || !info.Nickname.Contains(" (")) ? info.MainProfileNickname : null;
                 }
             }
             catch (Exception)
@@ -1538,6 +1543,12 @@ namespace Satellite.Client
             if (dot.PlayerScav)
             {
                 to.Append(",\"psc\":1");
+                // "mn": the PMC name it plays as
+                if (!string.IsNullOrEmpty(dot.MainName))
+                {
+                    to.Append(",\"mn\":");
+                    Text(to, dot.MainName);
+                }
             }
 
             if (dot.Person && dot.Player != null && FikaSide.Downed(dot.Player))
