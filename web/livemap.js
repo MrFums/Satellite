@@ -663,7 +663,7 @@
   let serverLost = false;
   let zoomState = null;         // auto zoom: true indoors, false outdoors, null not applied yet
   let stateWanted = null, stateSince = 0;
-  let tiles = [];               // the map's tiles: { img, col, row, at, want }
+  let tiles = [];               // the map's tiles: { col, row, at } (drawn by picFrame)
   let tilesPrint = '';
   // the floor shown: of one building (place), over the view from above; place 0 is none
   let floorShown = { place: 0, n: 0 };
@@ -1362,30 +1362,20 @@
     const lap = lapNow();
     if (lapShown && (layersEl.classList.contains('zooming') ? lap < lapShown * 2 && lap > lapShown / 2 : Math.abs(lap - lapShown) < lapShown * 0.2)) return;
     lapShown = lap;
-    for (const t of tiles) layTile(t.img);
     for (const t of floorTiles) layTile(t.img);
   }
-  // the pictures fetched ahead while the map zooms (see refreshTiles), by their address, and what they were for
-  let tilesAhead = '';
   // big pictures arrived, waiting to be swapped in: six a frame
   const swapsDue = [];
-  // (none while the map zooms: each one swapped in makes the browser draw the map's layer again there, and a zoom started
-  // again just after one stopped stuttered while the rest went in; they wait for it to settle)
   function swapSome() {
-    if (!layersEl.classList.contains('zooming')) for (const f of swapsDue.splice(0, 6)) f();
+    for (const f of swapsDue.splice(0, 6)) f();
     if (swapsDue.length) requestAnimationFrame(swapSome);
   }
-  const aheadImgs = new Map();
-  // Every tile shows its small picture; the ones in view show the big one once the map is close enough to tell.
-  // A picture is swapped once the new one has arrived, so nothing flickers.
+  // The floor shown (the map's own picture is picFrame's): its tiles show their small pictures; the ones in view show
+  // the big one once the map is close enough to tell, or is zooming to where it is. A picture is swapped once the new
+  // one has arrived, so nothing flickers.
   function refreshTiles() {
-    if (!map) return;
-    // (not swapped in while it zooms: a picture swapped in makes the browser draw the map again, and mid-zoom it
-    // stuttered. The small pictures stretch meanwhile, and the big ones the zoom is heading for are fetched and
-    // unpacked, not shown; once it has settled they're swapped in at once, as it's drawn sharp, with nothing left
-    // to wait for. A map just opened has none yet: those are put in at once.)
-    const moving = !!tilesPrint && layersEl.classList.contains('zooming');
-    const big = !map.small || zoom * map.tile * (pixelRatio()) > 330;
+    if (!map || !floorTiles.length) return;
+    const big = !map.small || Math.max(zoom, zoomTarget) * map.tile * (pixelRatio()) > 330;
     // the ground the screen's corners show, whichever way the map is turned
     const corners = [toMap(0, 0), toMap(vw, 0), toMap(0, vh), toMap(vw, vh)];
     const a = [Math.min(...corners.map(c => c[0])), Math.min(...corners.map(c => c[1]))];
@@ -1394,39 +1384,215 @@
     const row0 = Math.floor((a[1] - map.min.y) / map.tile - 0.5), row1 = Math.floor((b[1] - map.min.y) / map.tile + 0.5);
     const print = [map.loc, map.v, big, col0, col1, row0, row1, floorShown.place, floorShown.n].join();
     if (print === tilesPrint) return;
-    const all = tiles.map(t => [t, 0]).concat(floorTiles.map(t => [t, t.n || floorShown.n]));
-    if (moving) {
-      if (print === tilesAhead) return;
-      tilesAhead = print;
-      for (const [t, n] of all) {
-        const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
-        const want = tileSrc(t, !map.small || (big && near), n);
-        if (t.want === want || aheadImgs.has(want)) continue;
-        // (kept a while, so the picture stays unpacked till it's wanted; the oldest let go past a few screens' worth)
-        const pre = new Image();
-        pre.src = want;
-        if (pre.decode) pre.decode().catch(() => {});
-        aheadImgs.set(want, pre);
-        if (aheadImgs.size > 160) aheadImgs.delete(aheadImgs.keys().next().value);
-      }
-      return;
-    }
     tilesPrint = print;
-    for (const [t, n] of all) {
+    for (const t of floorTiles) {
       const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
-      const want = tileSrc(t, !map.small || (big && near), n);
+      const want = tileSrc(t, !map.small || (big && near), t.n || floorShown.n);
       if (t.want === want) continue;
       const first = !t.want;
       t.want = want;
       if (first) { t.img.src = want; continue; }
-      // (unpacked before it's swapped in, away from the page's drawing: swapped in packed, it was unpacked as the map
-      // was drawn, and a zoom going on stuttered)
+      // (unpacked before it's swapped in, away from the page's drawing)
       const next = new Image();
       next.src = want;
-      // (a few a frame: dozens swapped in at once as a zoom settled held the page up for a sixth of a second)
       const swap = () => { swapsDue.push(() => { if (t.want === want) t.img.src = want; }); if (swapsDue.length === 1) requestAnimationFrame(swapSome); };
       if (next.decode) next.decode().then(swap, swap); else next.onload = swap;
     }
+  }
+
+  // THE MAP'S PICTURE: drawn on a canvas of its own (#mapPic) under everything, at the screen's own sharpness, at every
+  // frame that moves or zooms it. (It was a page of pictures the browser kept as one layer and only stretched while it
+  // zoomed: a blur till a moment after the zoom stopped.) Each tile is drawn from the most detailed picture of it that
+  // has come, and the ones a zoom is heading for are asked for as the wheel turns, not once it has stopped. Under them
+  // lies the whole map small (mapPic.overs), so there's never a hole.
+  const mapPic = { box: $('mapPic'), cv: null, g: null, at: '', dirty: true, tick: 0, have: new Map(), coming: new Set(), bytes: 0, map: null, overs: [], overLeft: 0, asked: '', stillAt: 0 };
+  mapPic.cv = mapPic.box.firstElementChild;
+  mapPic.g = mapPic.cv.getContext('2d');
+  mapPic.cv.addEventListener('contextrestored', () => { mapPic.dirty = true; });
+  // how big a tile's picture is at each level: its small picture, its big one at half size, its big one
+  const PIC_SIZE = { s: 256, m: 512, l: 1024 };
+  // how much of them is kept unpacked, in bytes (what's on the screen is always kept)
+  const picRoom = () => (phoneNow ? 110 : 320) * 1048576;
+  function picDrop(key) {
+    const p = mapPic.have.get(key);
+    if (!p) return;
+    mapPic.have.delete(key);
+    mapPic.bytes -= p.bytes;
+    if (p.img.close) p.img.close();
+  }
+  // a map opened: the last one's pictures let go, and this one's small picture put together
+  function picOpen() {
+    for (const key of [...mapPic.have.keys()]) picDrop(key);
+    mapPic.coming.clear();
+    mapPic.map = map;
+    mapPic.asked = '';
+    mapPic.dirty = true;
+    const mine = map, across = Math.max(map.cols, map.rows);
+    const px = Math.max(16, Math.min(256, Math.floor((phoneNow ? 2048 : 3072) / across)));
+    const over = document.createElement('canvas');
+    over.width = map.cols * px;
+    over.height = map.rows * px;
+    const g = over.getContext('2d');
+    g.imageSmoothingQuality = 'medium';
+    mapPic.overs = [{ cv: over, px }];
+    const left = tiles.slice();
+    mapPic.overLeft = left.length;
+    const next = () => {
+      const t = mapPic.map === mine && left.shift();
+      if (!t) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.fetchPriority = 'low';
+      const done = ok => {
+        if (mapPic.map !== mine) return;
+        if (ok) try { g.drawImage(img, t.col * px, (mine.rows - 1 - t.row) * px, px, px); } catch (e) { /* no picture of it */ }
+        mapPic.dirty = true;
+        if (--mapPic.overLeft === 0) {
+          // and smaller still, by halves: drawn far smaller than it is, a picture shimmers as the map moves
+          for (let o = mapPic.overs[0]; o.px > 48;) {
+            const half = document.createElement('canvas');
+            half.width = Math.max(1, o.cv.width >> 1);
+            half.height = Math.max(1, o.cv.height >> 1);
+            const h = half.getContext('2d');
+            h.imageSmoothingQuality = 'medium';
+            h.drawImage(o.cv, 0, 0, half.width, half.height);
+            o = { cv: half, px: o.px / 2 };
+            mapPic.overs.push(o);
+          }
+        }
+        next();
+      };
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      img.src = tileSrc(t, false, 0);
+    };
+    for (let i = 0; i < 12; i++) next();
+  }
+  // which picture of a tile a zoom needs ('' : the whole map's small one does)
+  function picLevel(z) {
+    const px = z * map.tile * pixelRatio();
+    if (px <= mapPic.overs[0].px * 1.1) return '';
+    return px <= 330 && map.small ? 's' : px <= 600 ? 'm' : 'l';
+  }
+  // the tiles on the screen at a zoom that holds one spot of the ground (east, north) at one of the screen, nearest first
+  function picTiles(z, at, ground) {
+    const [a, b] = spin(ground[0], ground[1]);
+    const place = (sx, sy) => unspin(a + (sx - at[0]) / z, b - (sy - at[1]) / z);
+    const p = place(0, 0), q = place(vw, vh);
+    const cut = (v, most) => Math.max(0, Math.min(most, v));
+    const c0 = cut(Math.floor((Math.min(p[0], q[0]) - map.min.x) / map.tile - 0.25), map.cols), c1 = cut(Math.floor((Math.max(p[0], q[0]) - map.min.x) / map.tile + 0.25), map.cols - 1);
+    const r0 = cut(Math.floor((Math.min(p[1], q[1]) - map.min.y) / map.tile - 0.25), map.rows), r1 = cut(Math.floor((Math.max(p[1], q[1]) - map.min.y) / map.tile + 0.25), map.rows - 1);
+    const gc = (ground[0] - map.min.x) / map.tile - 0.5, gr = (ground[1] - map.min.y) / map.tile - 0.5, list = [];
+    for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) list.push({ col, row, at: row * map.cols + col, far: Math.hypot(col - gc, row - gr) });
+    return list.sort((x, y) => x.far - y.far);
+  }
+  async function picFetch(t, level) {
+    const key = t.at + level, mine = map;
+    mapPic.coming.add(key);
+    let img = null;
+    try {
+      const answer = await fetch(tileSrc(t, level !== 's', 0), { priority: 'high' });
+      if (!answer.ok) throw new Error(answer.status);
+      const blob = await answer.blob(), size = PIC_SIZE[level];
+      if (mapPic.map !== mine) return;
+      // (unpacked by the browser on the side, not as it's drawn)
+      try {
+        img = level === 'm' ? await createImageBitmap(blob, { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium' }) : await createImageBitmap(blob);
+      } catch (e) {
+        img = await createImageBitmap(blob);
+      }
+    } catch (e) { /* there's no such picture, or the server is away: the small one stays, and it's not asked for over and over */ }
+    if (mapPic.map !== mine) { if (img && img.close) img.close(); return; }
+    mapPic.coming.delete(key);
+    if (!img) { mapPic.have.set(key, { img: { width: 0 }, bytes: 0, used: mapPic.tick, retry: performance.now() + 5000 }); return; }
+    const bytes = img.width * img.height * 4;
+    mapPic.have.set(key, { img, bytes, used: mapPic.tick, fresh: true });
+    mapPic.bytes += bytes;
+    mapPic.dirty = true;
+    mapPic.asked = '';
+  }
+  // asks for what's needed: first where the map is, or is zooming to; then, with the map still, what zooming in at the
+  // pointer would need, so that's here before the wheel turns
+  function picAsk(now, zooming) {
+    const at = (zooming && zoomAt) || [vw / 2, vh / 2], z = zooming ? zoomTarget : zoom, ground = toMap(at[0], at[1]);
+    if (zooming || mapPic.at !== mapPic.lastAt) { mapPic.stillAt = now; mapPic.lastAt = mapPic.at; }
+    const ahead = !zooming && now - mapPic.stillAt > 150 && !phoneNow && !prefs.lowPower && !dragging && pointerAt && zoom < zoomMax * 0.95;
+    const print = [z.toFixed(4), ground[0].toFixed(0), ground[1].toFixed(0), turn, vw, vh, ahead ? pointerAt.map(v => Math.round(v / 60)).join() : ''].join();
+    if (print === mapPic.asked) return;
+    const level = picLevel(z);
+    const want = level ? picTiles(z, at, ground).map(t => [t, level]) : [];
+    if (ahead) {
+      const near = Math.min(zoomMax, zoom * 2.5), l = picLevel(near);
+      if (l) for (const t of picTiles(near, pointerAt, toMap(pointerAt[0], pointerAt[1])).slice(0, 24)) want.push([t, l]);
+    }
+    let all = true;
+    for (const [t, l] of want) {
+      const key = t.at + l, p = mapPic.have.get(key);
+      if (p) { p.used = mapPic.tick; if (!p.retry || p.retry > now) continue; mapPic.have.delete(key); }
+      if (mapPic.coming.has(key)) continue;
+      if (mapPic.coming.size >= 8) { all = false; break; }
+      picFetch(t, l);
+    }
+    if (all) mapPic.asked = print;
+    if (mapPic.bytes > picRoom()) {
+      const old = [...mapPic.have].filter(e => e[1].bytes && e[1].used < mapPic.tick - 1).sort((x, y) => x[1].used - y[1].used);
+      for (const [key] of old) { if (mapPic.bytes <= picRoom()) break; picDrop(key); }
+    }
+  }
+  function picFrame(now, zooming) {
+    if (mapPic.map !== map) picOpen();
+    const ratio = pixelRatio(), W = Math.round(vw * ratio), H = Math.round(vh * ratio);
+    const at = [panX, panY, zoom, turn, W, H].join();
+    const draw = mapPic.dirty || at !== mapPic.at;
+    if (draw) mapPic.tick++;
+    mapPic.at = at;
+    picAsk(now, zooming);
+    if (!draw) return;
+    mapPic.dirty = false;
+    const cv = mapPic.cv, g = mapPic.g;
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+      cv.style.width = vw + 'px';
+      cv.style.height = vh + 'px';
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, W, H);
+    // the ground as the picture has it: metres east, metres down (south), turned as the map is
+    const k = zoom * ratio, c = turn === 0 ? 1 : turn === 180 ? -1 : 0, s = turn === 90 ? -1 : turn === 270 ? 1 : 0;
+    g.setTransform(k * c, k * s, -k * s, k * c, (vw / 2 + panX) * ratio, (vh / 2 + panY) * ratio);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'medium';
+    const level = picLevel(zoom), order = level === 's' ? ['s', 'm', 'l'] : level === 'm' ? ['m', 'l', 's'] : ['l', 'm', 's'];
+    const found = [];
+    let whole = !level;
+    // (a few new ones a frame: each is handed to the graphics card as it's first drawn)
+    let room = zooming ? 12 : 24;
+    if (level) {
+      for (const t of picTiles(zoom, [vw / 2, vh / 2], toMap(vw / 2, vh / 2))) {
+        let p = null;
+        for (const l of order) {
+          const q = mapPic.have.get(t.at + l);
+          if (!q || !q.bytes) continue;
+          if (q.fresh) {
+            const cost = l === 'l' ? 4 : l === 'm' ? 1 : 0.25;
+            if (room < cost) { mapPic.dirty = true; continue; }
+            room -= cost;
+            q.fresh = false;
+          }
+          p = q;
+          break;
+        }
+        if (p) { p.used = mapPic.tick; found.push([t, p.img]); } else whole = true;
+      }
+    }
+    if (whole) {
+      const px = map.tile * k, over = [...mapPic.overs].reverse().find(o => o.px >= px * 0.9) || mapPic.overs[0];
+      g.drawImage(over.cv, map.min.x, -(map.min.y + map.rows * map.tile), map.cols * map.tile, map.rows * map.tile);
+    }
+    // each laid a pixel over its square, so no line shows between two
+    const lap = 1 / k;
+    for (const [t, img] of found) g.drawImage(img, map.min.x + t.col * map.tile - lap / 2, -(map.min.y + (t.row + 1) * map.tile) - lap / 2, map.tile + lap, map.tile + lap);
   }
 
   // Shows floor n of one roofed place: that floor's pictures, cut to the place's shape, over the rest of the map
@@ -1769,7 +1935,8 @@
     floorEl.textContent = '';
     const on = !!(f && place > 0 && n > 0);
     floorEl.hidden = !on;
-    layersEl.classList.toggle('dim', on);
+    mapPic.box.classList.toggle('dim', on);
+    sharpZoom = zoom;
     if ($('floorShade')) $('floorShade').hidden = !on;
     dirty = true;
     const badge = $('floorBadge');
@@ -2321,23 +2488,8 @@
     tiles = [];
     tilesPrint = '';
     lapShown = 0;
-    // the map's own tiles, all in one box: Grey round a floor greys the box, once, not each of a thousand tiles
-    // (Firefox drew every tile's filter on its own each time the map moved, and was slow in buildings)
-    const tilesEl = document.createElement('div');
-    tilesEl.id = 'mapTiles';
-    layersEl.appendChild(tilesEl);
     for (let row = 0; row < map.rows; row++) {
-      for (let col = 0; col < map.cols; col++) {
-        const img = new Image();
-        img.alt = '';
-        img.draggable = false;
-        img.decoding = 'async';
-        img.bx = (map.min.x + col * map.tile);
-        img.by = -(map.min.y + (row + 1) * map.tile);
-        layTile(img);
-        tilesEl.appendChild(img);
-        tiles.push({ img, col, row, at: row * map.cols + col, want: '' });
-      }
+      for (let col = 0; col < map.cols; col++) tiles.push({ col, row, at: row * map.cols + col });
     }
     // over the map while a floor is shown, under that floor: the rest of the map darkened (Settings > View > "Map round
     // a floor"), one layer for the whole map so moving and zooming cost nothing more
@@ -2361,7 +2513,7 @@
     floorPick = null;
     stage.classList.remove('canOpen');
     $('reveal').hidden = !(prefs.pressOpen && map.floors && map.floors.buildings);
-    layersEl.classList.remove('dim');
+    mapPic.box.classList.remove('dim');
     $('floorBadge').hidden = true;
     places = null;
     lootTable = null;
@@ -9588,21 +9740,20 @@
   let zoomingNow = false;
   let drawnAt = -1e9, fullAt = -1e9, owedFull = false, owedLive = false, drawLiveOnly = false;
   let zoomSettle = 0;
-  // The map's layer (#layers, see livemap.css) drawn again sharp at the zoom it's at: given up as a layer for a frame
-  // or two, then made one again, now at this zoom. Done a moment after a zoom stops, or once the zoom has been changed
-  // in a step (a map opened, a jump to somebody); a zoom that starts meanwhile takes it back at once.
-  let sharpZoom = 0, sharpening = 0;
-  function sharpen() {
-    sharpZoom = zoom;
-    cancelAnimationFrame(sharpening);
-    layersEl.classList.add('sharp');
-    sharpening = requestAnimationFrame(() => { sharpening = requestAnimationFrame(() => { sharpening = 0; layersEl.classList.remove('sharp'); }); });
-  }
-  function unsharpen() {
-    if (!sharpening) return;
-    cancelAnimationFrame(sharpening);
-    sharpening = 0;
-    layersEl.classList.remove('sharp');
+  // The floor shown (#layers, see livemap.css). While the map moves or zooms the browser keeps it as a layer and only
+  // moves and stretches it; given up as one ("sharp") it's drawn at the zoom it's at. It is that all the while the map
+  // is still, and for a frame or two at steps of a zoom. (Given up for only two frames once a zoom had stopped, it was
+  // now and then not drawn again in time, and a floor stayed soft until the next zoom. The map's own picture isn't in
+  // it: that one is drawn sharp at every frame, see picFrame.)
+  let sharpZoom = 0, floorAt = '', floorStill = 0, sharpFor = 0;
+  function keepFloorSharp(now, zooming) {
+    if (!floorTiles.length) return;
+    const at = [panX, panY, zoom, turn].join();
+    if (at !== floorAt) { floorAt = at; floorStill = now; }
+    if (zooming && (zoom > sharpZoom * 1.2 || zoom < sharpZoom / 1.6)) { sharpZoom = zoom; sharpFor = 3; }
+    const sharp = now - floorStill > 80 || sharpFor > 0;
+    if (sharpFor > 0) sharpFor--;
+    if (sharp !== layersEl.classList.contains('sharp')) layersEl.classList.toggle('sharp', sharp);
   }
   function frame(now) {
     playHeld();
@@ -9795,20 +9946,16 @@
       }
       layTiles();
       refreshTiles();
+      picFrame(now, zooming);
       layersEl.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')' + (turn ? ' rotate(' + -turn + 'deg)' : '');
       keepSpawnCard();
-      // While it zooms, the pictures as drawn are only stretched (smooth, a little soft); a moment after it stops,
-      // drawn again sharp at the size it settled on. (Drawn again at every step of a zoom, the browser stuttered.)
-      // That moment is long enough for a zoom stopped and started again (a wheel turned in bursts) to go on as one;
-      // and the big pictures are ready by then (fetched while it zoomed, see refreshTiles), so being drawn sharp is
-      // all there is to it.
-      // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
+      keepFloorSharp(now, zooming);
       if (zooming) {
-        unsharpen();
+        // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
         if (!layersEl.classList.contains('zooming')) layersEl.classList.add('zooming');
         clearTimeout(zoomSettle);
-        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); sharpen(); }, 350);
-      } else if (zoom !== sharpZoom && !zoomSettle) sharpen();
+        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); }, 80);
+      }
     }
 
     sinceStatus += dt;
@@ -10790,7 +10937,7 @@
     $(id).value = prefs[key];
     $(id).oninput = e => { prefs[key] = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
   }
-  const mapLight = () => { $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
+  const mapLight = () => { $('mapPic').style.filter = $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
   $('optMapLight').value = prefs.mapLight;
   $('optMapLight').oninput = e => { prefs.mapLight = +e.target.value || 100; save(); mapLight(); };
   mapLight();
@@ -13028,12 +13175,8 @@
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, mini.base.width, mini.base.height);
       g.setTransform(k * e1[0], -k * e1[1], k * e2[0], -k * e2[1], (mini.ox - mini.k * v.min.x) * ratio, (mini.oy + mini.k * v.max.y) * ratio);
-      let whole = true;
-      for (const t of tiles) {
-        if (!t.img.complete || !t.img.naturalWidth) { whole = false; continue; }
-        const x0 = map.min.x + t.col * map.tile, y0 = map.min.y + t.row * map.tile;
-        try { g.drawImage(t.img, x0, y0 + map.tile, map.tile, -map.tile); } catch (e) { whole = false; }
-      }
+      const over = mapPic.map === map ? mapPic.overs[0] : null, whole = !!over && mapPic.overLeft === 0;
+      if (over) g.drawImage(over.cv, map.min.x, map.min.y + map.rows * map.tile, map.cols * map.tile, -map.rows * map.tile);
       mini.whole = whole;
     }
     // where everybody has been: the heat map's own picture, small (see heatPicture)

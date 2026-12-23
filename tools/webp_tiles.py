@@ -12,9 +12,9 @@ Run by build.ps1 on the copy of the maps that goes into the release zips, and by
 of captures ends. The server packs a capture's tiles a few seconds after it's complete: --wait waits that long at most
 for a capture folder that has its tiles loose still. Needs Pillow (pip install pillow).
 
-    python webp_tiles.py <folder> --most-px-per-metre 12 [--shrink-quality 70]
+    python webp_tiles.py <folder> --most-px-per-metre 12 [--shrink-quality 78]
 
-Shrinks a map for a release, about three quarters off with nothing a player sees lost. Only build.ps1 runs it, and
+Shrinks a map for a release, about three quarters off with nothing a player sees lost (at quality 70 the grass went flat). Only build.ps1 runs it, and
 only on the copy that goes into a zip, never on the scans themselves:
   - a tile sharper than the cap is made smaller to fit it (a 64 m tile of 1024 pixels, 16 a metre, becomes 768);
   - a floor's tile (0_1_f2.jpg) has everything outside the map's buildings, and a few metres round them, made one
@@ -253,7 +253,7 @@ def main():
     parser.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument('--wait', type=float, default=0)
     parser.add_argument('--most-px-per-metre', type=float, default=0)
-    parser.add_argument('--shrink-quality', type=int, default=70)
+    parser.add_argument('--shrink-quality', type=int, default=78)
     args = parser.parse_args()
     try:
         import PIL  # noqa: F401

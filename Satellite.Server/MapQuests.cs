@@ -183,6 +183,42 @@ public partial class LiveMapRoute
         return null;
     }
 
+    // What a quest is called on the page: its own name, else its chapter's, else that of the quest it comes after (the
+    // game's hidden steps have a blank name: "Tour" for the place on Customs that a step after Tour's has you pass).
+    // Null: nothing in the game says, so the page leaves it out rather than show the game's id.
+    private string? TitleOf(string questId, Func<string, string> text)
+    {
+        var next = new Queue<string>([questId]);
+        var seen = new HashSet<string>(StringComparer.Ordinal) { questId };
+        while (next.TryDequeue(out var at))
+        {
+            if (text(at + " name") is { Length: > 0 } name && !string.IsNullOrWhiteSpace(name))
+            {
+                return name;
+            }
+
+            if (!templates.Quests.TryGetValue(at, out var quest))
+            {
+                continue;
+            }
+
+            if ((OwnName(quest) ?? ChapterName(at, text)) is { } other)
+            {
+                return other;
+            }
+
+            foreach (var before in (quest.Conditions?.AvailableForStart ?? []).Where(c => c.ConditionType == "Quest").SelectMany(c => Values(c.Target)))
+            {
+                if (seen.Add(before))
+                {
+                    next.Enqueue(before);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private JsonObject? _questZones;
     private JsonArray? _storyZones;
     private HashSet<string>? _storyItems;
@@ -360,7 +396,9 @@ public partial class LiveMapRoute
         var list = new JsonArray();
         foreach (var status in statuses ?? [])
         {
-            if (status.Status != QuestStatusEnum.Started || !templates.Quests.TryGetValue(status.QId, out var quest))
+            if (status.Status != QuestStatusEnum.Started || !templates.Quests.TryGetValue(status.QId, out var quest)
+                || quest.NotDisplayedQuest == true // a hidden step: the game shows it nowhere
+                || TitleOf(quest.Id.ToString(), text) is not { } title)
             {
                 continue;
             }
@@ -408,7 +446,7 @@ public partial class LiveMapRoute
             var started = new JsonObject
             {
                 ["id"] = quest.Id.ToString(),
-                ["name"] = text(quest.Id + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? ChapterName(quest.Id.ToString(), text) ?? quest.Id.ToString(),
+                ["name"] = title,
                 ["trader"] = text(quest.TraderId + " Nickname"),
                 ["goals"] = goals
             };
@@ -489,7 +527,7 @@ public partial class LiveMapRoute
                             (quest.IsStoryQuest == true ? story : traders).Add(zone);
                             if (!_questZones.ContainsKey(zone))
                             {
-                                _questZones[zone] = Text(questId + " name") is { Length: > 0 } name ? name : OwnName(quest) ?? "";
+                                _questZones[zone] = TitleOf(questId.ToString(), Text) ?? "";
                             }
                         }
                     }

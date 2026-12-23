@@ -156,8 +156,6 @@ function Label([string] $loc) {
 function AddonZip([string] $loc) {
     if ($loc -match '^factory4_(day|night)(~.+)$') { return "$name-Addon-$(Label ('factory' + $Matches[2]))" }
     if ($loc -match '^bigmap(~.+)$') { return "$name-Addon-$(Label ('customs' + $Matches[1]))" }
-    # (Tutorial-Backport's location: by what it is, not its id)
-    if ($loc -ceq 'Sandbox_start') { return "$name-Addon-Tutorial" }
     "$name-Addon-$(Label $loc)"
 }
 
@@ -239,8 +237,8 @@ function PackTiles([string] $mapsDir, [switch] $Shrink) {
 # the game's own locations; any other map (a version of one, after a "~", or a map a mod adds) is an add-on
 # (SPT 5.0, the game's 1.3.5: Icebreaker and Terminal are the game's own now, and Labs has a dark version of its own.
 # Labyrinth and Terminal are in the game's list but not open to raids in SPT 5.0's database yet; their maps stay in.)
-$gameMaps = 'bigmap', 'factory4_day', 'factory4_night', 'Icebreaker', 'Interchange', 'laboratory', 'laboratory_dark',
-    'Labyrinth', 'Lighthouse', 'RezervBase', 'Sandbox', 'Sandbox_high', 'Shoreline', 'TarkovStreets', 'Terminal', 'Woods'
+$gameMaps = 'bigmap', 'factory4_day', 'factory4_night', 'factory_event', 'Icebreaker', 'Interchange', 'laboratory', 'laboratory_dark', 'laboratory_event',
+    'Labyrinth', 'Lighthouse', 'RezervBase', 'Sandbox', 'Sandbox_high', 'Sandbox_start', 'Shoreline', 'TarkovStreets', 'Terminal', 'Woods'
 $addonFolders = @()
 $snowMaps = @()
 $mapsFrom = Join-Path $SPTPath "SPT_Runtime\user\mods\$name\maps"
@@ -350,6 +348,9 @@ if (-not $NoInstall -and -not $addonsOnly) {
         Copy-Item -LiteralPath (Join-Path $root 'tools\outlines.js') -Destination $scannerDest -Force
         # and the one that makes each map's tiles WebP once it's captured (it needs Python with Pillow)
         Copy-Item -LiteralPath (Join-Path $root 'tools\webp_tiles.py') -Destination $scannerDest -Force
+        # and the places known to be played on (boxes, loot, spawns, quests' places): the capture's floors go by them
+        $things = Join-Path $root 'Satellite.Scanner\things'
+        if (Test-Path -LiteralPath $things) { Copy-Item -LiteralPath $things -Destination $scannerDest -Recurse -Force }
         try { Copy-Item -LiteralPath $scannerDll -Destination $scannerDest -Force -ErrorAction Stop; Write-Host "Installed the map scanner to $scannerDest" }
         catch { Write-Warning "Couldn't copy the map scanner into $scannerDest. Close the game and build again. ($($_.Exception.Message))" }
     }
