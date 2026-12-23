@@ -22,6 +22,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
 </head>
 <body>
 <div id="stage">
+  <div id="mapPic"><canvas></canvas></div>
   <div id="layers"></div>
   <canvas id="markers"></canvas>
 </div>
@@ -271,8 +272,6 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
         <label class="row" title="Loot a started quest wants found in raid, marked with a tick in its own colour wherever it lies, whatever it's worth, and FIR in a container's list. In a raid only."><input type="checkbox" id="optFirItems"><span>Found-in-raid needs</span></label>
         <label class="row"><input type="checkbox" id="optQuestPlaces"><span>Quest places</span></label>
         <label class="row sub" title="Off: the places of every quest, started or not."><input type="checkbox" id="optMyQuestPlaces"><span>Only my quests' places</span></label>
-        <label class="row" style="display:none" title="Things the main story (the story chapters) sends you for, in their own colour: apart from the traders' quest items."><input type="checkbox" id="optStoryItems"><span>Story items</span></label>
-        <label class="row" style="display:none" title="The places the main story sends you to, in the story items' colour."><input type="checkbox" id="optStoryPlaces"><span>Story places</span></label>
         <label class="row" title="In a Fika raid: the quest items and places of the friends in it too, each saying whose quest it is."><input type="checkbox" id="optFriendQuests"><span>Friends' quests</span></label>
         <div class="legend"><span><b class="star">★</b>Quest place</span><span><b class="quest">!</b>Quest item</span></div>
       </details>

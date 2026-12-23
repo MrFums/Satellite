@@ -2,7 +2,7 @@
   // Which version of this file it is: the server adds what a newer Satellite brings, keeping your own settings
   "configVersion": 3,
   // What the web map may show, for everyone who opens the page. The game always reports these. The page starts
-  // with enemy PMCs, scavs, guards and bosses turned off, and each viewer can turn them on for their own page.
+  // with all of them on, and each viewer can turn any of them off for their own page.
   // false: the server never passes that kind on, so no page can show it. Restart the server after a change.
   // (Raid history goes by its own: "history" "markers", below.)
   "markers": {

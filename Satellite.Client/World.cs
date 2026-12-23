@@ -417,7 +417,9 @@ namespace Satellite.Client
             Alive.Clear();
             foreach (var player in world.AllAlivePlayersList)
             {
-                if (player == null)
+                // (the game never takes a bot that dies on a mounted gun off this list: Player.OnDead lets go of the gun
+                // and skips OnDeadCoroutine, which does it. Its health says it's dead)
+                if (player == null || Dead(player))
                 {
                     continue;
                 }
@@ -822,7 +824,7 @@ namespace Satellite.Client
             }
         }
 
-        private static bool Dead(Player player)
+        internal static bool Dead(Player player)
         {
             try
             {

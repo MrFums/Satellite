@@ -362,7 +362,15 @@ namespace Satellite.Client
             }
 
             AliveNow.Clear();
-            AliveNow.AddRange(world.AllAlivePlayersList);
+            foreach (var player in world.AllAlivePlayersList)
+            {
+                // (one that died on a mounted gun is still on the game's list: see World)
+                if (player != null && !World.Dead(player))
+                {
+                    AliveNow.Add(player);
+                }
+            }
+
             var to = Report;
             to.Length = 0;
             to.Append("{\"loc\":");

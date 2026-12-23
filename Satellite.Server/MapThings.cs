@@ -627,7 +627,6 @@ public partial class LiveMapRoute
     }
 
     // ---- names and prices -------------------------------------------------------------------------------------------
-
     private const string KeyNode = "543be5e94bdc2df1348b4568";
     // what every magazine comes from: a spare one is said to be a magazine on the page, as its short name often says only
     // the gun ("VSS/VAL")
@@ -635,14 +634,7 @@ public partial class LiveMapRoute
     // the kinds of item said by their full names on the page, their short names not saying what they are: a poster's is
     // the picture ("Ritual" for "Ritual poster", "Rinaki" for "Killa fangirl poster"), a round's or an ammo pack's the
     // round without its calibre ("FMJ" for "5.45x39mm FMJ")
-    private static readonly System.Text.RegularExpressions.Regex OpenedCrateRegex =
-        new(@"^(?:Opened|Unlocked) (\p{Ll}.*)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    private static System.Text.RegularExpressions.Regex OpenedCrate() => OpenedCrateRegex;
-
-    // (BattlePassDocument: game 1.3's season documents, short names only "Test", "User", "Medical", "PMC" and the like:
-    // "Test" by a loose spawn on Shoreline looked like something left in by mistake)
-    private static readonly HashSet<string> FullNameKinds = new(StringComparer.Ordinal) { "Flyer", "Ammo", "AmmoBox", "BattlePassDocument" };
+    private static readonly HashSet<string> FullNameKinds = new(StringComparer.Ordinal) { "Flyer", "Ammo", "AmmoBox" };
     // what all money comes from (roubles, dollars, euros, GP coins)
     private const string MoneyNode = "543be5dd4bdc2deb348b4569";
 
@@ -945,22 +937,9 @@ public partial class LiveMapRoute
                 : id,
             ["s"] = shortName ?? ""
         };
-        // Game 1.3 names its padlocked crates on the maps "Opened technical supply crate", "Unlocked medical supply crate"
-        // (lc_crate_tech_lock, lc_crate_med_lock..): as a map's container it's just the crate, the page saying
-        // "(padlocked)" itself. Only the maps' containers: an "Unlocked weapon crate (Rare)" in the stash means it.
-        if (KindName(id) == "LootContainer")
-        {
-            foreach (var key in new[] { "n", "s" })
-            {
-                if (entry[key]?.GetValue<string>() is { } said && OpenedCrate().Match(said) is { Success: true } m)
-                {
-                    entry[key] = char.ToUpperInvariant(m.Groups[1].Value[0]) + m.Groups[1].Value[1..];
-                }
-            }
-        }
         // "sa": the page says its full name, not its short one: the short one is another item's too ("Poster" for 31
         // posters, "BEAR" for a dogtag and caps), it's only a kind of item's name ("Keycard": see _kindWords), one of its
-        // family's is (see _fullFamilies), or it's a poster, round, ammo pack or season document (see FullNameKinds)
+        // family's is (see _fullFamilies), or it's a poster, round or ammo pack (see FullNameKinds)
         if (!string.IsNullOrWhiteSpace(shortName) && !string.IsNullOrWhiteSpace(name)
             && (SharedShortNames().Contains(shortName) || KindWord(shortName) || InFullFamily(name) || FullNameKinds.Contains(KindName(id))))
         {

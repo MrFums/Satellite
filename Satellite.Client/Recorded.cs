@@ -354,7 +354,7 @@ namespace Satellite.Client
                 var best = DoorReach * DoorReach;
                 foreach (var player in _world.AllAlivePlayersList)
                 {
-                    if (player == null)
+                    if (player == null || World.Dead(player))
                     {
                         continue;
                     }

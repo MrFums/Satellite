@@ -133,7 +133,7 @@
   // the game's names for its locations
   const PLACES = {
     bigmap: T('Customs'), factory4_day: T('Factory'), factory4_night: T('Factory (night)'), Woods: T('Woods'), Shoreline: T('Shoreline'),
-    Interchange: T('Interchange'), RezervBase: T('Reserve'), laboratory: T('The Lab'), laboratory_dark: T('The Lab (dark)'), Lighthouse: T('Lighthouse'),
+    Interchange: T('Interchange'), RezervBase: T('Reserve'), laboratory: T('The Lab'), Lighthouse: T('Lighthouse'),
     TarkovStreets: T('Streets of Tarkov'), Sandbox: T('Ground Zero'), Sandbox_high: T('Ground Zero (21+)'), Labyrinth: T('The Labyrinth'),
     // (SageSPT's Tutorial-Backport: the 1.0 tutorial as a location of its own)
     Sandbox_start: T('Tutorial')
@@ -250,9 +250,6 @@
   const LAYERS = {
     quest: { name: T('Quest items'), col: '#ffbf00', server: 'loose' },
     questZones: { name: T('Quest places'), col: '#ffbf00', server: null },
-    // the main story's (the game's story chapters): apart from the traders' quests (2026-12-09)
-    story: { name: T('Story items'), col: '#5ec8ff', server: 'loose' },
-    storyZones: { name: T('Story places'), col: '#5ec8ff', server: null },
     firItems: { name: T('Found-in-raid needs'), col: '#f5a3ff', server: 'loose' },
     btrRoad: { name: T('BTR road and stops'), col: '#a3c45c', server: null },
     loose: { name: T('Loose loot'), col: '#6fd38f', server: 'loose' },
@@ -663,7 +660,7 @@
   let serverLost = false;
   let zoomState = null;         // auto zoom: true indoors, false outdoors, null not applied yet
   let stateWanted = null, stateSince = 0;
-  let tiles = [];               // the map's tiles: { img, col, row, at, want }
+  let tiles = [];               // the map's tiles: { col, row, at } (drawn by picFrame)
   let tilesPrint = '';
   // the floor shown: of one building (place), over the view from above; place 0 is none
   let floorShown = { place: 0, n: 0 };
@@ -1362,30 +1359,20 @@
     const lap = lapNow();
     if (lapShown && (layersEl.classList.contains('zooming') ? lap < lapShown * 2 && lap > lapShown / 2 : Math.abs(lap - lapShown) < lapShown * 0.2)) return;
     lapShown = lap;
-    for (const t of tiles) layTile(t.img);
     for (const t of floorTiles) layTile(t.img);
   }
-  // the pictures fetched ahead while the map zooms (see refreshTiles), by their address, and what they were for
-  let tilesAhead = '';
   // big pictures arrived, waiting to be swapped in: six a frame
   const swapsDue = [];
-  // (none while the map zooms: each one swapped in makes the browser draw the map's layer again there, and a zoom started
-  // again just after one stopped stuttered while the rest went in; they wait for it to settle)
   function swapSome() {
-    if (!layersEl.classList.contains('zooming')) for (const f of swapsDue.splice(0, 6)) f();
+    for (const f of swapsDue.splice(0, 6)) f();
     if (swapsDue.length) requestAnimationFrame(swapSome);
   }
-  const aheadImgs = new Map();
-  // Every tile shows its small picture; the ones in view show the big one once the map is close enough to tell.
-  // A picture is swapped once the new one has arrived, so nothing flickers.
+  // The floor shown (the map's own picture is picFrame's): its tiles show their small pictures; the ones in view show
+  // the big one once the map is close enough to tell, or is zooming to where it is. A picture is swapped once the new
+  // one has arrived, so nothing flickers.
   function refreshTiles() {
-    if (!map) return;
-    // (not swapped in while it zooms: a picture swapped in makes the browser draw the map again, and mid-zoom it
-    // stuttered. The small pictures stretch meanwhile, and the big ones the zoom is heading for are fetched and
-    // unpacked, not shown; once it has settled they're swapped in at once, as it's drawn sharp, with nothing left
-    // to wait for. A map just opened has none yet: those are put in at once.)
-    const moving = !!tilesPrint && layersEl.classList.contains('zooming');
-    const big = !map.small || zoom * map.tile * (pixelRatio()) > 330;
+    if (!map || !floorTiles.length) return;
+    const big = !map.small || Math.max(zoom, zoomTarget) * map.tile * (pixelRatio()) > 330;
     // the ground the screen's corners show, whichever way the map is turned
     const corners = [toMap(0, 0), toMap(vw, 0), toMap(0, vh), toMap(vw, vh)];
     const a = [Math.min(...corners.map(c => c[0])), Math.min(...corners.map(c => c[1]))];
@@ -1394,39 +1381,215 @@
     const row0 = Math.floor((a[1] - map.min.y) / map.tile - 0.5), row1 = Math.floor((b[1] - map.min.y) / map.tile + 0.5);
     const print = [map.loc, map.v, big, col0, col1, row0, row1, floorShown.place, floorShown.n].join();
     if (print === tilesPrint) return;
-    const all = tiles.map(t => [t, 0]).concat(floorTiles.map(t => [t, t.n || floorShown.n]));
-    if (moving) {
-      if (print === tilesAhead) return;
-      tilesAhead = print;
-      for (const [t, n] of all) {
-        const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
-        const want = tileSrc(t, !map.small || (big && near), n);
-        if (t.want === want || aheadImgs.has(want)) continue;
-        // (kept a while, so the picture stays unpacked till it's wanted; the oldest let go past a few screens' worth)
-        const pre = new Image();
-        pre.src = want;
-        if (pre.decode) pre.decode().catch(() => {});
-        aheadImgs.set(want, pre);
-        if (aheadImgs.size > 160) aheadImgs.delete(aheadImgs.keys().next().value);
-      }
-      return;
-    }
     tilesPrint = print;
-    for (const [t, n] of all) {
+    for (const t of floorTiles) {
       const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
-      const want = tileSrc(t, !map.small || (big && near), n);
+      const want = tileSrc(t, !map.small || (big && near), t.n || floorShown.n);
       if (t.want === want) continue;
       const first = !t.want;
       t.want = want;
       if (first) { t.img.src = want; continue; }
-      // (unpacked before it's swapped in, away from the page's drawing: swapped in packed, it was unpacked as the map
-      // was drawn, and a zoom going on stuttered)
+      // (unpacked before it's swapped in, away from the page's drawing)
       const next = new Image();
       next.src = want;
-      // (a few a frame: dozens swapped in at once as a zoom settled held the page up for a sixth of a second)
       const swap = () => { swapsDue.push(() => { if (t.want === want) t.img.src = want; }); if (swapsDue.length === 1) requestAnimationFrame(swapSome); };
       if (next.decode) next.decode().then(swap, swap); else next.onload = swap;
     }
+  }
+
+  // THE MAP'S PICTURE: drawn on a canvas of its own (#mapPic) under everything, at the screen's own sharpness, at every
+  // frame that moves or zooms it. (It was a page of pictures the browser kept as one layer and only stretched while it
+  // zoomed: a blur till a moment after the zoom stopped.) Each tile is drawn from the most detailed picture of it that
+  // has come, and the ones a zoom is heading for are asked for as the wheel turns, not once it has stopped. Under them
+  // lies the whole map small (mapPic.overs), so there's never a hole.
+  const mapPic = { box: $('mapPic'), cv: null, g: null, at: '', dirty: true, tick: 0, have: new Map(), coming: new Set(), bytes: 0, map: null, overs: [], overLeft: 0, asked: '', stillAt: 0 };
+  mapPic.cv = mapPic.box.firstElementChild;
+  mapPic.g = mapPic.cv.getContext('2d');
+  mapPic.cv.addEventListener('contextrestored', () => { mapPic.dirty = true; });
+  // how big a tile's picture is at each level: its small picture, its big one at half size, its big one
+  const PIC_SIZE = { s: 256, m: 512, l: 1024 };
+  // how much of them is kept unpacked, in bytes (what's on the screen is always kept)
+  const picRoom = () => (phoneNow ? 110 : 320) * 1048576;
+  function picDrop(key) {
+    const p = mapPic.have.get(key);
+    if (!p) return;
+    mapPic.have.delete(key);
+    mapPic.bytes -= p.bytes;
+    if (p.img.close) p.img.close();
+  }
+  // a map opened: the last one's pictures let go, and this one's small picture put together
+  function picOpen() {
+    for (const key of [...mapPic.have.keys()]) picDrop(key);
+    mapPic.coming.clear();
+    mapPic.map = map;
+    mapPic.asked = '';
+    mapPic.dirty = true;
+    const mine = map, across = Math.max(map.cols, map.rows);
+    const px = Math.max(16, Math.min(256, Math.floor((phoneNow ? 2048 : 3072) / across)));
+    const over = document.createElement('canvas');
+    over.width = map.cols * px;
+    over.height = map.rows * px;
+    const g = over.getContext('2d');
+    g.imageSmoothingQuality = 'medium';
+    mapPic.overs = [{ cv: over, px }];
+    const left = tiles.slice();
+    mapPic.overLeft = left.length;
+    const next = () => {
+      const t = mapPic.map === mine && map === mine && left.shift();
+      if (!t) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.fetchPriority = 'low';
+      const done = ok => {
+        if (mapPic.map !== mine) return;
+        if (ok) try { g.drawImage(img, t.col * px, (mine.rows - 1 - t.row) * px, px, px); } catch (e) { /* no picture of it */ }
+        mapPic.dirty = true;
+        if (--mapPic.overLeft === 0) {
+          // and smaller still, by halves: drawn far smaller than it is, a picture shimmers as the map moves
+          for (let o = mapPic.overs[0]; o.px > 48;) {
+            const half = document.createElement('canvas');
+            half.width = Math.max(1, o.cv.width >> 1);
+            half.height = Math.max(1, o.cv.height >> 1);
+            const h = half.getContext('2d');
+            h.imageSmoothingQuality = 'medium';
+            h.drawImage(o.cv, 0, 0, half.width, half.height);
+            o = { cv: half, px: o.px / 2 };
+            mapPic.overs.push(o);
+          }
+        }
+        next();
+      };
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      img.src = tileSrc(t, false, 0);
+    };
+    for (let i = 0; i < 12; i++) next();
+  }
+  // which picture of a tile a zoom needs ('' : the whole map's small one does)
+  function picLevel(z) {
+    const px = z * map.tile * pixelRatio();
+    if (px <= mapPic.overs[0].px * 1.1) return '';
+    return px <= 330 && map.small ? 's' : px <= 600 ? 'm' : 'l';
+  }
+  // the tiles on the screen at a zoom that holds one spot of the ground (east, north) at one of the screen, nearest first
+  function picTiles(z, at, ground) {
+    const [a, b] = spin(ground[0], ground[1]);
+    const place = (sx, sy) => unspin(a + (sx - at[0]) / z, b - (sy - at[1]) / z);
+    const p = place(0, 0), q = place(vw, vh);
+    const cut = (v, most) => Math.max(0, Math.min(most, v));
+    const c0 = cut(Math.floor((Math.min(p[0], q[0]) - map.min.x) / map.tile - 0.25), map.cols), c1 = cut(Math.floor((Math.max(p[0], q[0]) - map.min.x) / map.tile + 0.25), map.cols - 1);
+    const r0 = cut(Math.floor((Math.min(p[1], q[1]) - map.min.y) / map.tile - 0.25), map.rows), r1 = cut(Math.floor((Math.max(p[1], q[1]) - map.min.y) / map.tile + 0.25), map.rows - 1);
+    const gc = (ground[0] - map.min.x) / map.tile - 0.5, gr = (ground[1] - map.min.y) / map.tile - 0.5, list = [];
+    for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) list.push({ col, row, at: row * map.cols + col, far: Math.hypot(col - gc, row - gr) });
+    return list.sort((x, y) => x.far - y.far);
+  }
+  async function picFetch(t, level) {
+    const key = t.at + level, mine = map;
+    mapPic.coming.add(key);
+    let img = null;
+    try {
+      const answer = await fetch(tileSrc(t, level !== 's', 0), { priority: 'high' });
+      if (!answer.ok) throw new Error(answer.status);
+      const blob = await answer.blob(), size = PIC_SIZE[level];
+      if (mapPic.map !== mine) return;
+      // (unpacked by the browser on the side, not as it's drawn)
+      try {
+        img = level === 'm' ? await createImageBitmap(blob, { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium' }) : await createImageBitmap(blob);
+      } catch (e) {
+        img = await createImageBitmap(blob);
+      }
+    } catch (e) { /* there's no such picture, or the server is away: the small one stays, and it's not asked for over and over */ }
+    if (mapPic.map !== mine) { if (img && img.close) img.close(); return; }
+    mapPic.coming.delete(key);
+    if (!img) { mapPic.have.set(key, { img: { width: 0 }, bytes: 0, used: mapPic.tick, retry: performance.now() + 5000 }); return; }
+    const bytes = img.width * img.height * 4;
+    mapPic.have.set(key, { img, bytes, used: mapPic.tick, fresh: true });
+    mapPic.bytes += bytes;
+    mapPic.dirty = true;
+    mapPic.asked = '';
+  }
+  // asks for what's needed: first where the map is, or is zooming to; then, with the map still, what zooming in at the
+  // pointer would need, so that's here before the wheel turns
+  function picAsk(now, zooming) {
+    const at = (zooming && zoomAt) || [vw / 2, vh / 2], z = zooming ? zoomTarget : zoom, ground = toMap(at[0], at[1]);
+    if (zooming || mapPic.at !== mapPic.lastAt) { mapPic.stillAt = now; mapPic.lastAt = mapPic.at; }
+    const ahead = !zooming && now - mapPic.stillAt > 150 && !phoneNow && !prefs.lowPower && !dragging && pointerAt && zoom < zoomMax * 0.95;
+    const print = [z.toFixed(4), ground[0].toFixed(0), ground[1].toFixed(0), turn, vw, vh, ahead ? pointerAt.map(v => Math.round(v / 60)).join() : ''].join();
+    if (print === mapPic.asked) return;
+    const level = picLevel(z);
+    const want = level ? picTiles(z, at, ground).map(t => [t, level]) : [];
+    if (ahead) {
+      const near = Math.min(zoomMax, zoom * 2.5), l = picLevel(near);
+      if (l) for (const t of picTiles(near, pointerAt, toMap(pointerAt[0], pointerAt[1])).slice(0, 24)) want.push([t, l]);
+    }
+    let all = true;
+    for (const [t, l] of want) {
+      const key = t.at + l, p = mapPic.have.get(key);
+      if (p) { p.used = mapPic.tick; if (!p.retry || p.retry > now) continue; mapPic.have.delete(key); }
+      if (mapPic.coming.has(key)) continue;
+      if (mapPic.coming.size >= 8) { all = false; break; }
+      picFetch(t, l);
+    }
+    if (all) mapPic.asked = print;
+    if (mapPic.bytes > picRoom()) {
+      const old = [...mapPic.have].filter(e => e[1].bytes && e[1].used < mapPic.tick - 1).sort((x, y) => x[1].used - y[1].used);
+      for (const [key] of old) { if (mapPic.bytes <= picRoom()) break; picDrop(key); }
+    }
+  }
+  function picFrame(now, zooming) {
+    if (mapPic.map !== map) picOpen();
+    const ratio = pixelRatio(), W = Math.round(vw * ratio), H = Math.round(vh * ratio);
+    const at = [panX, panY, zoom, turn, W, H].join();
+    const draw = mapPic.dirty || at !== mapPic.at;
+    if (draw) mapPic.tick++;
+    mapPic.at = at;
+    picAsk(now, zooming);
+    if (!draw) return;
+    mapPic.dirty = false;
+    const cv = mapPic.cv, g = mapPic.g;
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+      cv.style.width = vw + 'px';
+      cv.style.height = vh + 'px';
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, W, H);
+    // the ground as the picture has it: metres east, metres down (south), turned as the map is
+    const k = zoom * ratio, c = turn === 0 ? 1 : turn === 180 ? -1 : 0, s = turn === 90 ? -1 : turn === 270 ? 1 : 0;
+    g.setTransform(k * c, k * s, -k * s, k * c, (vw / 2 + panX) * ratio, (vh / 2 + panY) * ratio);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'medium';
+    const level = picLevel(zoom), order = level === 's' ? ['s', 'm', 'l'] : level === 'm' ? ['m', 'l', 's'] : ['l', 'm', 's'];
+    const found = [];
+    let whole = !level;
+    // (a few new ones a frame: each is handed to the graphics card as it's first drawn)
+    let room = zooming ? 12 : 24;
+    if (level) {
+      for (const t of picTiles(zoom, [vw / 2, vh / 2], toMap(vw / 2, vh / 2))) {
+        let p = null;
+        for (const l of order) {
+          const q = mapPic.have.get(t.at + l);
+          if (!q || !q.bytes) continue;
+          if (q.fresh) {
+            const cost = l === 'l' ? 4 : l === 'm' ? 1 : 0.25;
+            if (room < cost) { mapPic.dirty = true; continue; }
+            room -= cost;
+            q.fresh = false;
+          }
+          p = q;
+          break;
+        }
+        if (p) { p.used = mapPic.tick; found.push([t, p.img]); } else whole = true;
+      }
+    }
+    if (whole) {
+      const px = map.tile * k, over = [...mapPic.overs].reverse().find(o => o.px >= px * 0.9) || mapPic.overs[0];
+      g.drawImage(over.cv, map.min.x, -(map.min.y + map.rows * map.tile), map.cols * map.tile, map.rows * map.tile);
+    }
+    // each laid a pixel over its square, so no line shows between two
+    const lap = 1 / k;
+    for (const [t, img] of found) g.drawImage(img, map.min.x + t.col * map.tile - lap / 2, -(map.min.y + (t.row + 1) * map.tile) - lap / 2, map.tile + lap, map.tile + lap);
   }
 
   // Shows floor n of one roofed place: that floor's pictures, cut to the place's shape, over the rest of the map
@@ -1769,7 +1932,8 @@
     floorEl.textContent = '';
     const on = !!(f && place > 0 && n > 0);
     floorEl.hidden = !on;
-    layersEl.classList.toggle('dim', on);
+    mapPic.box.classList.toggle('dim', on);
+    sharpZoom = zoom;
     if ($('floorShade')) $('floorShade').hidden = !on;
     dirty = true;
     const badge = $('floorBadge');
@@ -2321,23 +2485,8 @@
     tiles = [];
     tilesPrint = '';
     lapShown = 0;
-    // the map's own tiles, all in one box: Grey round a floor greys the box, once, not each of a thousand tiles
-    // (Firefox drew every tile's filter on its own each time the map moved, and was slow in buildings)
-    const tilesEl = document.createElement('div');
-    tilesEl.id = 'mapTiles';
-    layersEl.appendChild(tilesEl);
     for (let row = 0; row < map.rows; row++) {
-      for (let col = 0; col < map.cols; col++) {
-        const img = new Image();
-        img.alt = '';
-        img.draggable = false;
-        img.decoding = 'async';
-        img.bx = (map.min.x + col * map.tile);
-        img.by = -(map.min.y + (row + 1) * map.tile);
-        layTile(img);
-        tilesEl.appendChild(img);
-        tiles.push({ img, col, row, at: row * map.cols + col, want: '' });
-      }
+      for (let col = 0; col < map.cols; col++) tiles.push({ col, row, at: row * map.cols + col });
     }
     // over the map while a floor is shown, under that floor: the rest of the map darkened (Settings > View > "Map round
     // a floor"), one layer for the whole map so moving and zooming cost nothing more
@@ -2361,7 +2510,7 @@
     floorPick = null;
     stage.classList.remove('canOpen');
     $('reveal').hidden = !(prefs.pressOpen && map.floors && map.floors.buildings);
-    layersEl.classList.remove('dim');
+    mapPic.box.classList.remove('dim');
     $('floorBadge').hidden = true;
     places = null;
     lootTable = null;
@@ -2404,11 +2553,6 @@
   }
   const list = v => Array.isArray(v) ? v : [];
   // a container of a sort switched off under Loot > Filters > Kinds of container
-  // The containers with a padlock on (Tarkov 1.3's: shot or blown off to open the crate), by map, from padlocks.js
-  // (made from the game's level files by tools/padlocks.py; the server's places don't say). One map's are the same in
-  // every season and version of it.
-  const PADLOCKS = new Map(Object.entries(window.SATELLITE_PADLOCKS || {}).map(([loc, ids]) => [loc, new Set(ids)]));
-  const padlocked = b => { const ids = map && PADLOCKS.get(baseOf(map.loc)); return !!ids && ids.has(b.id); };
   const boxHidden = b => prefs.boxOff.length > 0 && prefs.boxOff.includes(((places && places.names || {})[b.tpl] || {}).c || 'crate');
   // what one of a thing that can spawn is worth; money comes in stacks of no set size, so its price is said to be for one
   // Money's worth where it can spawn: the server puts a stack of between "sr" [fewest, most] wherever it spawns money
@@ -2482,8 +2626,6 @@
       pt.kind = most >= 0.5 && SPAWN_KINDS[top] ? top : 'mixed';
       // a point that spawns nothing but quest items is a quest item's: drawn and switched as those are
       pt.quest = pt.items.length > 0 && pt.items.every(i => !!(names[i[0]] || {}).q);
-      // (one the main story sends you for: drawn in the story's colour, with its own switch)
-      pt.story = pt.quest && pt.items.every(i => !!(names[i[0]] || {}).sq);
       if (pt.quest) pt.kind = 'quest';
       let k = kinds.get(pt.kind);
       if (!k) kinds.set(pt.kind, k = { kind: pt.kind, count: 0, items: new Map() });
@@ -2894,18 +3036,7 @@
     const within = (p, z) => kills(z).some(loop => inside(p, loop));
     const yard = z => z.k === 'sniper' && stops.some(s => near(s.p, z, 120))
       && (stops.some(s => within(s.p, z)) || boxes.filter(b => within(b.p, z)).length >= 2);
-    // A sniper zone that spares whoever fired a flare, with no flare extract by it ("..._flare", "...sniper..."
-    // within 100 m of its middle), is the RUAF's ground on Shoreline, by Railway Bridge (game 1.3): walked through,
-    // the guards only shooting whoever comes close (seen in game, 2026-12-17). Not drawn. (With no extracts known,
-    // Extract markers off, every zone is.)
-    const exits = here ? here.exits : [];
-    const flareExit = e => /flare|sniper/i.test(e.name);
-    const guarded = z => z.k === 'sniper' && z.flare && exits.length > 0 && !exits.some(e => {
-      if (!flareExit(e)) return false;
-      const mx = z.p.reduce((a, q) => a + q[0], 0) / z.p.length, my = z.p.reduce((a, q) => a + q[1], 0) / z.p.length;
-      return Math.hypot(e.p[0] - mx, e.p[1] - my) < 100;
-    });
-    map.zones = zoneAreas(map.rawZones.filter(z => !yard(z) && !guarded(z)));
+    map.zones = zoneAreas(map.rawZones.filter(z => !yard(z)));
     dirty = true;
   }
 
@@ -2965,9 +3096,7 @@
         const who = typeof f.name === 'string' && f.name ? latin(f.name) : T('A friend');
         return { sid: f.sid, who, list: questList(f.quests, names), fir: firOf(f.quests, names, who, new Map()) };
       }),
-      zones: answer.zones || {}, names,
-      // the places only the main story sends you to
-      storyZones: new Set(list(answer.storyZones).filter(z => typeof z === 'string'))
+      zones: answer.zones || {}, names
     } : null;
     const wished = answer && Array.isArray(answer.wish) ? answer.wish.filter(t => typeof t === 'string').sort() : null;
     wish = wished ? new Set(wished) : null;
@@ -3033,7 +3162,7 @@
     const names = raw.names || {};
     const loose = list(raw.loose).filter(r => Array.isArray(r) && r.length >= 7).map(r => ({
       id: r[0], tpl: r[1], x: r[2], y: r[3], z: r[4], n: r[5] || 1,
-      q: !!r[6] || !!(names[r[1]] || {}).q, sq: !!(names[r[1]] || {}).sq, worth: ((names[r[1]] || {}).p || 0) * (r[5] || 1)
+      q: !!r[6] || !!(names[r[1]] || {}).q, worth: ((names[r[1]] || {}).p || 0) * (r[5] || 1)
     }));
     // the bodies, each a container of what it wears and carries: [id, east, north, height, name, side, kp, profile];
     // kp is 1 for a body a person playing killed; profile is whose it was, as its corpse marker's "pid" (an older
@@ -3508,13 +3637,9 @@
         const counted = items ? items.filter(i => kindOn(names, i[0])) : null;
         const total = counted ? counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0) : 0;
         const forQuest = !!items && items.some(i => wantedFor(i[0]));
-        // (every quest item it holds for the main story: rimmed in the story's colour)
-        const forStory = forQuest && items.filter(i => wantedFor(i[0])).every(i => ((wants.items.get(i[0]) || wants.fItems.get(i[0]) || [])[0] || {}).story);
         const forFir = !!items && !forQuest && firOn && items.some(i => wants.fir.has(i[0]));
         const forWish = !!items && items.some(i => wished(i[0]));
-        const locked = padlocked(b), lockOff = locked && padlockOff.has(b.id);
-        const lockHits = locked && (hits(T('Padlock')) || hits('padlock'));
-        const match = looking && ((items || []).some(i => itemHits(i[0])) || itemHits(b.tpl) || canHits.length > 0 || lockHits);
+        const match = looking && ((items || []).some(i => itemHits(i[0])) || itemHits(b.tpl) || canHits.length > 0);
         // in a raid: the ones worth looking in, and every one up close; out of a raid, where they stand, up close
         const worth = !!items && total >= minWorth() && total > 0;
         if (looking ? !match : isHidden('Layer boxes') || !(worth || close || forQuest || forFir || forWish || prefs.allBoxes)) continue;
@@ -3523,12 +3648,11 @@
         if (match) {
           for (const i of items || []) if (itemHits(i[0])) note(nameOf(i[0]), T('In a container'), b.p);
           if (itemHits(b.tpl)) note(nameOf(b.tpl), T('Container'), b.p, 'objects');
-          if (lockHits) note(nameOf(b.tpl), T('Padlocked container'), b.p, 'objects');
           for (const name of canHits) note(name, T('Can be in a container'), b.p);
         }
         const s = onScreen(b.p[0], b.p[1]);
         if (!s) continue;
-        const rim = forQuest ? (forStory ? LAYERS.story : LAYERS.quest).col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
+        const rim = forQuest ? LAYERS.quest.col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
         const square = prefs.containerStyle === 'square';
         const markSize = size * prefs.containerScale * (square ? .4 : 1);
         const icon = square ? badge('', rim, rim, '', 'tile', markSize)
@@ -3539,14 +3663,6 @@
         else if (forFir) ring(s, ringRadius, LAYERS.firItems.col);
         else if (forWish) ring(s, ringRadius, WISH_COL);
         if (forWish) star(s, ringRadius);
-        // a padlock on it: a small lock at its top left (the wishlist's star is at the top right), green once shot off
-        if (locked) {
-          const pad = badge(lockOff ? 'i:unlocked' : 'i:lock', '#1a1a24', lockOff ? '#3ddc5a' : LAYERS.locks.col, lockOff ? '#3ddc5a' : LAYERS.locks.col, 'round', Math.max(13, markSize * .75));
-          const w = pad.width / ratio, at = Math.max(6, markSize * .5);
-          ctx.globalAlpha = away(b.p) ? Math.max(0.15, faint) : 1;
-          ctx.drawImage(pad, snap(s[0] - at - w / 2 + 1), snap(s[1] - at - w / 2 + 1), w, w);
-          ctx.globalAlpha = 1;
-        }
         // (what the box by the pointer lists: worked out only when the container is pointed at)
         const listed = () => {
           const lines = (counted || []).slice().sort((a, c) => worthOf(c[0], c[1]) - worthOf(a[0], a[1])).slice(0, 10)
@@ -3555,7 +3671,6 @@
           if (items && !items.length) lines.push(T('Empty'));
           else if (items && items.length > counted.length) lines.push(notShown(items.length - counted.length));
           if (b.key) lines.push(T('Key:') + ' ' + nameOf(b.key));
-          if (locked) lines.push(lockOff ? T('Its padlock has been shot off') : T('Padlocked: shoot the lock off to open it'));
           if (table && (table.boxes[b.tpl] || table.boxForced[b.id])) {
             const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]))
               .sort((a, c) => moneyMid(tn[c[0]]) - moneyMid(tn[a[0]]));
@@ -3596,12 +3711,11 @@
         const full = table && (table.boxes[b.tpl] || table.boxForced[b.id]) ? byKind => {
           const tn = table.names, all = boxPool(table, b), can = all.filter(i => kindOn(tn, i[0]));
           const there = table.boxChance[b.id];
-          const sub = [locked ? (lockOff ? T('Its padlock has been shot off') : T('Padlocked: shoot the lock off to open it')) : '',
-            there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : ''].filter(Boolean).join(' · ');
+          const sub = there !== undefined && there < 1 ? T('There in {p} of raids', { p: percent(there) }) : '';
           return { title: nameOf(b.tpl), sub, byKind: !!byKind,
             rows: can.map(i => Object.assign(spawnRow(tn, i), { g: lootKindAt((tn[i[0]] || {}).g) })), hidden: all.length - can.length };
         } : null;
-        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, box: b, table, tip: { title: nameOf(b.tpl) + (locked && !lockOff ? ' (' + T('padlocked') + ')' : '') + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); }, get bags() { return byKind(); }, bagW: 340 } });
+        thingsDrawn.push({ x: s[0], y: s[1], r: Math.max(4, markSize / 2), full, box: b, table, tip: { title: nameOf(b.tpl) + (total ? ' · ' + roubles(total) : ''), tint: tintOf(b.tpl), get lines() { return listed(); }, get bags() { return byKind(); }, bagW: 340 } });
       }
 
       // Where loose loot can spawn: a hollow ring each, in the colour of the dearest thing it can spawn of the kinds
@@ -3614,7 +3728,7 @@
         // the kinds shown stay as they are: worked out again for all of them every frame, it took most of a zoom's
         // frames on a map full of spawn points)
         if (canMemo.key !== holdKey || canMemo.table !== lootTable) canMemo = { key: holdKey, table: lootTable };
-        const least = minWorth(), questHid = isHidden('Layer quest'), storyHid = isHidden('Layer story');
+        const least = minWorth(), questHid = isHidden('Layer quest');
         const mark = Math.max(size, 20 * scale), ringR = r * 0.95;
         for (const pt of lootTable.points) {
           // (off the screen and not searched for: nothing more to work out. Most of the map's thousands are, and they
@@ -3634,7 +3748,7 @@
           const match = looking && pt.canHit;
           // a quest item's: with the quest items' switch, whatever it's worth; only the player's quests' while those are asked for
           const wanted = pt.quest && mine ? can.map(i => wants.items.get(i[0]) || wants.fItems.get(i[0])).find(Boolean) : null;
-          if (pt.quest && !looking && ((pt.story ? storyHid : questHid) || (mine && !wanted))) continue;
+          if (pt.quest && !looking && (questHid || (mine && !wanted))) continue;
           if (looking ? !match : (!pt.quest && best < least) || gone(pt.p)) continue;
           found++;
           if (match) for (const i of can) if (tnHits(i[0])) note((tn[i[0]] || {}).n || i[0], T('Can spawn'), [pt.x, pt.y]);
@@ -3643,7 +3757,7 @@
           const pictured = pt.quest || (pictures && !!SPAWN_GLYPH[pt.kind]);
           if (pictured) {
             // (a quest item's: the quest items' diamond, dark, since it's where one can be and not one seen there)
-            if (pt.quest) { const qc = (pt.story ? LAYERS.story : LAYERS.quest).col; put(s, pt.p, badge('!', '#1a1a24', qc, qc, 'diamond', size)); }
+            if (pt.quest) { const qc = LAYERS.quest.col; put(s, pt.p, badge('!', '#1a1a24', qc, qc, 'diamond', size)); }
             else put(s, pt.p, badge(SPAWN_GLYPH[pt.kind], '#1a1a24', worthCol(best), SPAWN_INK, 'round', mark));
           } else {
             // (the same ring, drawn once per colour and size and stamped: thousands of these on a map zoomed out, each
@@ -3661,13 +3775,10 @@
       }
 
       // the places quests send you: the player's quests', or every quest's
-      if ((!isHidden('Layer questZones') || !isHidden('Layer storyZones')) && quests) {
+      if (!isHidden('Layer questZones') && quests) {
         for (const z of shown.zones) {
           const want = wants.zones.get(z.id) || wants.fZones.get(z.id);
-          // a place of the main story: with its own switch and colour
-          const story = want ? !!want[0].story : quests.storyZones.has(z.id);
-          if (isHidden(story ? 'Layer storyZones' : 'Layer questZones')) continue;
-          const zc = (story ? LAYERS.story : LAYERS.quest).col;
+          const zc = LAYERS.quest.col;
           const quest = want ? want[0].name + (want[2] ? ' · ' + want[2] : '') : minePlaces ? null : quests.zones[z.id];
           if (!quest) continue;
           const goal = want ? want[1].text : '';
@@ -3761,8 +3872,7 @@
         const fir = !quest && firOn ? wants.fir.get(it.tpl) : null;
         const onWish = !quest && wished(it.tpl);
         const match = looking && itemHits(it.tpl);
-        const story = quest && it.sq && !(want && !want[0].story);
-        if (looking ? !match : quest ? isHidden(story ? 'Layer story' : 'Layer quest') : fir ? gone([it.x, it.y, it.z])
+        if (looking ? !match : quest ? isHidden('Layer quest') : fir ? gone([it.x, it.y, it.z])
           : onWish ? isHidden('Layer loose') || gone([it.x, it.y, it.z])
           : isHidden('Layer loose') || it.worth < minWorth() || !kindOn(names, it.tpl) || gone([it.x, it.y, it.z])) continue;
         found++;
@@ -3780,7 +3890,7 @@
         const s = onScreen(it.x, it.y);
         if (!s) { if (want && !strip) questOff.push({ p: [it.x, it.y], t: nameOf(it.tpl) }); continue; }
         if (quest) {
-          put(s, [it.x, it.y, it.z], badge('!', (story ? LAYERS.story : LAYERS.quest).col, '#0c0c12', '#0c0c12', 'diamond', size * 1.05));
+          put(s, [it.x, it.y, it.z], badge('!', LAYERS.quest.col, '#0c0c12', '#0c0c12', 'diamond', size * 1.05));
         } else if (fir) {
           put(s, [it.x, it.y, it.z], badge('i:fir', LAYERS.firItems.col, '#0c0c12', '#0c0c12', 'hex', size * 0.95));
         } else if (onWish) {
@@ -3806,7 +3916,7 @@
         const named = match || (marked && zoom >= 3) || (prefs.itemNames && close);
         // (an ordinary thing's name only where it doesn't land on a name already written: close together, the names
         // were written over each other and none could be read)
-        if (named) write(short, 10 * scale, s[0], s[1] + (marked ? size * 0.7 : r * 1.3), quest ? (story ? LAYERS.story : LAYERS.quest).col : fir ? LAYERS.firItems.col : wishBadge ? WISH_COL : '#e8e9eb', away([it.x, it.y, it.z]) ? 0.5 : 0.95, match || marked ? null : namesTaken, namesTaken);
+        if (named) write(short, 10 * scale, s[0], s[1] + (marked ? size * 0.7 : r * 1.3), quest ? LAYERS.quest.col : fir ? LAYERS.firItems.col : wishBadge ? WISH_COL : '#e8e9eb', away([it.x, it.y, it.z]) ? 0.5 : 0.95, match || marked ? null : namesTaken, namesTaken);
         // its worth beside its name, in its colour as a container's is (a quest item says whose quest instead)
         const whose = w => w && w[2] ? T("{who}'s quest", { who: w[2] }) : '';
         const why = want ? want[0].name + (want[1].text ? ': ' + want[1].text : '') : it.q ? T('Quest item') : '';
@@ -7108,7 +7218,7 @@
   // what's in containers, on bodies and on bots may be shown
   const peeking = () => !!prefs.peek && lootReal();
   // (the history page leaves the quests out: they'd be the quests the player has now, not those of the raid recorded)
-  const HIST_NO = ['Layer quest', 'Layer questZones', 'Layer story', 'Layer storyZones', 'Layer firItems'];
+  const HIST_NO = ['Layer quest', 'Layer questZones', 'Layer firItems'];
   const isHidden = c => HIST && HIST_NO.includes(c) ? true
     : c === 'Layer lootSpawns' ? !lootCan() || prefs.spawnPoints === false
     : (c === 'Layer loose' || c === 'Layer bodies') && !lootReal() ? true
@@ -7253,7 +7363,7 @@
   function colorGroups() {
     return [[T('The page'), ['Page primary', 'Page secondary']], [T('People and bots'), FILTER_GROUPS[0][1]],
       [T('On the map'), FILTER_GROUPS[1][1].filter(k => k !== 'Extract')],
-      [T('Loot'), ['Layer quest', 'Layer questZones', 'Layer story', 'Layer storyZones', 'Layer firItems'].concat(FILTER_GROUPS[2][1])]];
+      [T('Loot'), ['Layer quest', 'Layer questZones', 'Layer firItems'].concat(FILTER_GROUPS[2][1])]];
   }
   function setCol(key, col) {
     const look = colLook(key);
@@ -7431,7 +7541,7 @@
         edge: true, edgeKinds: EDGE.slice(), edgeQuests: true, edgeExits: true }) },
     { id: 'min', name: T('Minimal'), says: T('Only what matters, without the clutter: everybody in the raid, without what each is up to; loot worth 50,000 ₽ or more; your quests; your extracts and the airdrop. No bot plans, no shot lines.'),
       patch: () => Object.assign(shownOnly(Object.keys(KINDS).concat([
-        'Layer quest', 'Layer questZones', 'Layer story', 'Layer storyZones', 'Layer firItems', 'Layer loose', 'Layer boxes', 'Layer locks', 'Zone mine', 'Zone sniper'])), botSwitches(false), {
+        'Layer quest', 'Layer questZones', 'Layer firItems', 'Layer loose', 'Layer boxes', 'Layer locks', 'Zone mine', 'Zone sniper'])), botSwitches(false), {
         loot: 'real', peek: true, worth: 50000, wishOnly: false, lootArea: false, itemNames: false, lootFloats: false,
         allCorpses: false, myCorpses: false, botKills: false, seenDead: true, corpseKind: true,
         myExits: true, goneExits: false, secretExits: false, switches: false, lightSwitches: false,
@@ -7440,7 +7550,7 @@
         edge: true, edgeKinds: EDGE_ABLE.slice(), edgeQuests: true, edgeExits: true }) },
     { id: 'fair', name: T('Fair play'), says: T("Only what you'd know in the game: you, your friends, the kills you make, your extracts, quest places, power switches and the airdrop. No bots, no loot or what spawned, no quest items, no alerts, nothing that gives away where anybody else is."),
       patch: () => Object.assign(shownOnly(['Main Player', 'Friendly Player', 'Corpse', 'Extract', 'Transit', 'Airdrop',
-        'Layer questZones', 'Layer storyZones', 'Layer btrRoad', 'Layer locks', 'Layer switches', 'Zone mine', 'Zone sniper']), botSwitches(false), {
+        'Layer questZones', 'Layer btrRoad', 'Layer locks', 'Layer switches', 'Zone mine', 'Zone sniper']), botSwitches(false), {
         loot: 'off', peek: false, wishOnly: false, lootFloats: false,
         allCorpses: false, myCorpses: true, botKills: false, seenDead: true, corpseKind: true,
         myExits: true, goneExits: false, secretExits: false, switches: true, lightSwitches: false, heat: false,
@@ -7681,8 +7791,7 @@
       const here = goals.some(x => x.at.length) || sameLoc(q.loc, map && map.base)
         || q.goals.some(g => list(g.locs).some(l => sameLoc(l, map && map.base)));
       return { q, goals, here };
-    // (the main story's quests last, under a heading of their own)
-    }).sort((a, b) => (a.q.story ? 1 : 0) - (b.q.story ? 1 : 0) || (b.here ? 1 : 0) - (a.here ? 1 : 0) || a.q.name.localeCompare(b.q.name));
+    }).sort((a, b) => (b.here ? 1 : 0) - (a.here ? 1 : 0) || a.q.name.localeCompare(b.q.name));
     const print = JSON.stringify([!!quests, map && map.loc, inRaidHere(), rows.map(r => [r.q.id, r.q.who || '', r.goals.map(x => x.g.id + ':' + x.at.length)])]);
     if (print === questsPrint) return;
     questsPrint = print;
@@ -7690,17 +7799,9 @@
     box.textContent = '';
     if (!quests) { box.textContent = T('No quests: the game shown hasn\'t been heard from.'); return; }
     if (!rows.length) { box.textContent = T('No quests started.'); return; }
-    let storyHead = false;
     for (const { q, goals, here } of rows) {
-      if (q.story && !storyHead) {
-        storyHead = true;
-        const head = document.createElement('div');
-        head.className = 'segHead story';
-        head.textContent = T('Main story');
-        box.appendChild(head);
-      }
       const item = document.createElement('details');
-      item.className = 'quest' + (here ? ' here' : '') + (q.story ? ' story' : '');
+      item.className = 'quest' + (here ? ' here' : '');
       item.open = here;
       const head = document.createElement('summary');
       const elsewhere = !here && q.loc ? locationName(q.loc) : '';
@@ -8210,8 +8311,6 @@
         eventsSeen.add(e.n);
         otherEvents.push(e);
         if (e.k === 'loot') fromAirdrop(e);
-        // (a crate's padlock shot or blown off: its padlock mark goes green)
-        if (e.k === 'door' && e.d && e.d.pl && e.d.pc && e.d.id && !padlockOff.has(e.d.id)) { padlockOff.add(e.d.id); dirty = true; }
         if (fresh && (e.k === 'loot' || e.k === 'door')) floatLoot(e);
         if (otherEvents.length > 600) {
           // (doors go first: a busy map's doors aren't to push the pick-ups out)
@@ -8270,7 +8369,6 @@
       liveHearing = [];
       killEvents = [];
       switchNow = new Map();
-      padlockOff = new Set();
       magNow = new Map();
       orbitMain = orbitField = phobosField = null;
       huntSnapshot = null; huntsByMember.clear();
@@ -8465,7 +8563,7 @@
   // a door opened, shut or unlocked (the game's plugin says by whom: the one nearest it)
   // (a recording from before the plugin knew how a door last stood says "Interacting" for before: shut then could be
   // an unlock as well, so it isn't guessed)
-  const doorSaid = d => d.pl ? (d.gr ? (d.pc ? T('Blew a padlock off a crate') : T('Blew a padlock off a door')) : (d.pc ? T('Shot a padlock off a crate') : T('Shot a padlock off a door'))) : d.was === 'Locked' ? T('Unlocked a door') : d.st === 'Open' ? T('Opened a door') : d.was === 'Open' ? T('Shut a door') : T('Used a door');
+  const doorSaid = d => d.was === 'Locked' ? T('Unlocked a door') : d.st === 'Open' ? T('Opened a door') : d.was === 'Open' ? T('Shut a door') : T('Used a door');
   // A pick-up from an airdrop's crate: one by an airdrop on the map as it's picked up (worked out once, then kept on
   // the event, so the lists say it later too)
   function fromAirdrop(e) {
@@ -9717,21 +9815,20 @@
   let zoomingNow = false;
   let drawnAt = -1e9, fullAt = -1e9, owedFull = false, owedLive = false, drawLiveOnly = false;
   let zoomSettle = 0;
-  // The map's layer (#layers, see livemap.css) drawn again sharp at the zoom it's at: given up as a layer for a frame
-  // or two, then made one again, now at this zoom. Done a moment after a zoom stops, or once the zoom has been changed
-  // in a step (a map opened, a jump to somebody); a zoom that starts meanwhile takes it back at once.
-  let sharpZoom = 0, sharpening = 0;
-  function sharpen() {
-    sharpZoom = zoom;
-    cancelAnimationFrame(sharpening);
-    layersEl.classList.add('sharp');
-    sharpening = requestAnimationFrame(() => { sharpening = requestAnimationFrame(() => { sharpening = 0; layersEl.classList.remove('sharp'); }); });
-  }
-  function unsharpen() {
-    if (!sharpening) return;
-    cancelAnimationFrame(sharpening);
-    sharpening = 0;
-    layersEl.classList.remove('sharp');
+  // The floor shown (#layers, see livemap.css). While the map moves or zooms the browser keeps it as a layer and only
+  // moves and stretches it; given up as one ("sharp") it's drawn at the zoom it's at. It is that all the while the map
+  // is still, and for a frame or two at steps of a zoom. (Given up for only two frames once a zoom had stopped, it was
+  // now and then not drawn again in time, and a floor stayed soft until the next zoom. The map's own picture isn't in
+  // it: that one is drawn sharp at every frame, see picFrame.)
+  let sharpZoom = 0, floorAt = '', floorStill = 0, sharpFor = 0;
+  function keepFloorSharp(now, zooming) {
+    if (!floorTiles.length) return;
+    const at = [panX, panY, zoom, turn].join();
+    if (at !== floorAt) { floorAt = at; floorStill = now; }
+    if (zooming && (zoom > sharpZoom * 1.2 || zoom < sharpZoom / 1.6)) { sharpZoom = zoom; sharpFor = 3; }
+    const sharp = now - floorStill > 80 || sharpFor > 0;
+    if (sharpFor > 0) sharpFor--;
+    if (sharp !== layersEl.classList.contains('sharp')) layersEl.classList.toggle('sharp', sharp);
   }
   function frame(now) {
     playHeld();
@@ -9924,20 +10021,16 @@
       }
       layTiles();
       refreshTiles();
+      picFrame(now, zooming);
       layersEl.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')' + (turn ? ' rotate(' + -turn + 'deg)' : '');
       keepSpawnCard();
-      // While it zooms, the pictures as drawn are only stretched (smooth, a little soft); a moment after it stops,
-      // drawn again sharp at the size it settled on. (Drawn again at every step of a zoom, the browser stuttered.)
-      // That moment is long enough for a zoom stopped and started again (a wheel turned in bursts) to go on as one;
-      // and the big pictures are ready by then (fetched while it zoomed, see refreshTiles), so being drawn sharp is
-      // all there is to it.
-      // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
+      keepFloorSharp(now, zooming);
       if (zooming) {
-        unsharpen();
+        // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
         if (!layersEl.classList.contains('zooming')) layersEl.classList.add('zooming');
         clearTimeout(zoomSettle);
-        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); sharpen(); }, 350);
-      } else if (zoom !== sharpZoom && !zoomSettle) sharpen();
+        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); }, 80);
+      }
     }
 
     sinceStatus += dt;
@@ -10919,7 +11012,7 @@
     $(id).value = prefs[key];
     $(id).oninput = e => { prefs[key] = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
   }
-  const mapLight = () => { $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
+  const mapLight = () => { $('mapPic').style.filter = $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
   $('optMapLight').value = prefs.mapLight;
   $('optMapLight').oninput = e => { prefs.mapLight = +e.target.value || 100; save(); mapLight(); };
   mapLight();
@@ -11033,8 +11126,7 @@
     $('lootKindsNone').onclick = all(false);
   }
   // quest items and quest places: each on or off, as the switches under "Show on this page" are
-  for (const [id, category] of [['optQuestItems', 'Layer quest'], ['optQuestPlaces', 'Layer questZones'], ['optStoryItems', 'Layer story'],
-    ['optStoryPlaces', 'Layer storyZones'], ['optFirItems', 'Layer firItems']]) {
+  for (const [id, category] of [['optQuestItems', 'Layer quest'], ['optQuestPlaces', 'Layer questZones'], ['optFirItems', 'Layer firItems']]) {
     $(id).checked = !isHidden(category);
     $(id).onchange = e => setHidden(category, !e.target.checked);
   }
@@ -11544,7 +11636,6 @@
     ghostFights = [];
     lootFloats = [];
     switchNow = new Map();
-    padlockOff = new Set();
     magNow = new Map();
     blastMarks = [];
     orbitMain = orbitField = phobosField = null;
@@ -13297,12 +13388,8 @@
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, mini.base.width, mini.base.height);
       g.setTransform(k * e1[0], -k * e1[1], k * e2[0], -k * e2[1], (mini.ox - mini.k * v.min.x) * ratio, (mini.oy + mini.k * v.max.y) * ratio);
-      let whole = true;
-      for (const t of tiles) {
-        if (!t.img.complete || !t.img.naturalWidth) { whole = false; continue; }
-        const x0 = map.min.x + t.col * map.tile, y0 = map.min.y + t.row * map.tile;
-        try { g.drawImage(t.img, x0, y0 + map.tile, map.tile, -map.tile); } catch (e) { whole = false; }
-      }
+      const over = mapPic.map === map ? mapPic.overs[0] : null, whole = !!over && mapPic.overLeft === 0;
+      if (over) g.drawImage(over.cv, map.min.x, map.min.y + map.rows * map.tile, map.cols * map.tile, -map.rows * map.tile);
       mini.whole = whole;
     }
     // where everybody has been: the heat map's own picture, small (see heatPicture)
@@ -16697,7 +16784,7 @@
   // Each comes as an event (see Recorded in the game's plugin), live and in a replay.
   //   switchNow: every switch as it stands, by its id (the latest "switch" event of each)
   //   orbitMain, orbitField: ORBIT's latest snapshot of each ("s": as ORBIT gives it, places as the game's x, y, z)
-  let switchNow = new Map(), padlockOff = new Set(), orbitMain = null, orbitField = null, phobosField = null, hitFlashes = [], magNow = new Map();
+  let switchNow = new Map(), orbitMain = null, orbitField = null, phobosField = null, hitFlashes = [], magNow = new Map();
   // COMET's magazine stages, as said (Raid Review's words)
   const MAG_SAID = { queued: T('Magazine dropped in a quick reload'), started: T('Going back for a dropped magazine'), arrived: T('Getting ready to pick up a magazine'),
     'pickup-wait': T('Getting ready to pick up a magazine'), 'pickup-started': T('Picking up a magazine'), 'pickup-ready': T('Picking up a magazine'),
