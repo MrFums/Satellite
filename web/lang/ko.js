@@ -1,5 +1,14 @@
 // Satellite's words in this language, keyed by the page's English (see web/lang.js). New words: python tools/lang_keys.py check.
 fumsLang({
+"What has happened in the raid, in a panel beside this list: what squads did together, what was picked up, and what ORBIT's ghosts did.": "레이드에서 일어난 일 (이 목록 옆 패널): 분대가 함께 한 일, 주운 것, ORBIT 유령이 한 일.",
+"What each squad is doing together. Press one, or a bot in one, to see its members.": "각 분대가 함께 하고 있는 일. 분대나 그 안의 봇을 누르면 구성원을 볼 수 있습니다.",
+"COMET actions": "COMET 행동",
+"For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.": "전체 진단을 보려면 녹화 전에 COMET의 Extended replay data와 Satellite의 history.cometDebug를 켜세요.",
+"What each bot is doing, under its name, as the mod deciding for it has it (SAIN, ORBIT, COMET...).": "각 봇이 하는 일을 이름 아래에, 판단하는 모드의 표현으로 (SAIN, ORBIT, COMET...).",
+"Under each bot's marker, always: what it is doing now, as SAIN, COMET, ORBIT, QuestingBots or Phobos has it (looting, heading for a quest, in a fight). Off: only by the pointer and in the Raid list.": "각 봇의 마커 아래에 항상: SAIN, COMET, ORBIT, QuestingBots, Phobos에 따른 현재 행동 (루팅, 퀘스트로 이동, 교전 중). 끄기: 포인터와 레이드 목록에만.",
+"A small badge by each bot for what it's doing this moment, as SAIN or COMET has it: pushing (red), falling back (blue), reloading (amber), healing (green), throwing a grenade (orange), getting to cover (grey).": "각 봇 옆에 지금 무엇을 하는지 보여주는 작은 배지 (SAIN 또는 COMET 기준): 밀고 들어감 (빨강), 물러남 (파랑), 재장전 (호박색), 치료 (초록), 수류탄 투척 (주황), 엄폐물로 이동 (회색).",
+"By each bot of the squad you point at or follow: its part in what COMET has the squad doing (Flanking, Covering a teammate), under its marker.": "가리키거나 따라가는 봇의 분대원마다: COMET이 분대에 시키는 일에서의 역할(측면 공격, 아군 엄호)을 마커 아래에 표시합니다.",
+"Over each bot while its squad carries out a COMET tactic: its part in it in a word (Support, Flank, Crossfire, Storm...), for every squad, not only the one pointed at.": "분대가 COMET 전술을 수행하는 동안 각 봇 위에: 그 안에서의 역할을 한 단어로 (지원, 측면, 교차 사격, 돌입...), 가리킨 분대만이 아니라 모든 분대에.",
 "Holding position": "위치 사수 중",
 "Waiting for an objective": "목표 대기 중",
 "Looking for loot in the area": "주변 전리품 수색 중",
@@ -1017,7 +1026,7 @@ fumsLang({
 "Map scans by Fums,": "맵 촬영: Fums,",
 "Use, share and change them with credit. Not for sale.": "출처를 밝히면 사용, 공유, 수정할 수 있습니다. 판매는 안 됩니다.",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov는 Battlestate Games의 것입니다. Satellite는 팬 모드이며 그들이 만들거나 지원하지 않습니다.",
-"Satellite 1.2.0, made by Fums. Press for the credits and the map licence": "Satellite 1.2.0, 제작 Fums. 눌러서 크레딧과 맵 라이선스 보기",
+"Satellite 2.0.0, made by Fums. Press for the credits and the map licence": "Satellite 2.0.0, 제작 Fums. 눌러서 크레딧과 맵 라이선스 보기",
 "Transits": "트랜짓",
 "Transit": "트랜짓",
 "Transit to {map}": "{map}(으)로 가는 트랜짓",

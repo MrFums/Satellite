@@ -37,7 +37,16 @@ namespace Satellite.Client
                 return;
             }
 
-            if (!raid) SainReplay.Stop();
+            if (!raid)
+            {
+#if COMET
+                if (!World.BrainsOff) Brains.Sort();
+#endif
+#if SAIN_TACTICS
+                SainReplay.Stop();
+#endif
+            }
+
             _in = raid;
             // out of the raid: what happened in its last moments (how it ended) still goes out, with the next report.
             // The raid left is kept even with nothing waiting: the game may say how it ended a moment after
@@ -54,10 +63,21 @@ namespace Satellite.Client
             if (raid) _number = 0;
             _raid = raid ? Guid.NewGuid().ToString("N") : "";
             _began = Time.realtimeSinceStartup;
+#if COMET
+            Brains.Forget();
+#endif
+#if SAIN_TACTICS
             SainSquads.Clear();
+#endif
             ContactSharing.Forget();
             Recorded.ForgetSights();
+#if SAIN_TACTICS
             if (raid) SainReplay.Start();
+#endif
+#if COMET
+            if (raid) CometLog.RaidStarted(_raid, _began);
+            else CometLog.RaidLeft();
+#endif
         }
 
         // the raid things said now belong to, and when its clock began: the one going on, else the one just left

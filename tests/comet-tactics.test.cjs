@@ -17,7 +17,7 @@ function replayView(bindings) {
     block('  const MAGAZINE_LABELS', '  const actionDock ='),
     'let actionFrame, dirty, replay; const save = () => {};',
     '({ indexGestures, indexActivities, activityAt, visibleGestures, setCometActionEnabled, actionTrack, gestureTrack, drawGestures })'
-  ].join('\n'), { T: key => key, GESTURE_MS: 3000, ...bindings });
+  ].join('\n'), { T: key => key, GESTURE_MS: 3000, sainSays: true, ...bindings });
 }
 const view = replayView({ prefs: {} });
 
@@ -67,6 +67,8 @@ test('device on and off gestures are independently opt-in on the map and replay'
   ui.setCometActionEnabled('SwitchedDevicesOn', false);
   assert.deepEqual(shown(), ['Switched tactical devices off']);
   assert.deepEqual(Array.from(replayView({ prefs }).visibleGestures(track), item => item.name), shown());
+  // COMET's own, while no SAIN says any of this: shown, as they always were
+  assert.equal(replayView({ prefs: {}, sainSays: false }).visibleGestures(track).length, 2);
 });
 
 test('accepted avoidance pulses show the motive on the right marker and replay clock', () => {

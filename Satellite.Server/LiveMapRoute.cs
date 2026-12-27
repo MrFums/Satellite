@@ -544,6 +544,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         const bool slow = false;
 #endif
         var answer = new StringBuilder(160).Append("{\"w\":").Append(slow ? 1 : watchers).Append(slow ? ",\"slow\":1" : "").Append(offAnswer);
+#if RECORDING
+        // COMET's decisions, for the raid's recording (see CometRecord)
+        if (CometAsked(session) is var comet and > 0)
+        {
+            answer.Append(",\"cm\":").Append(comet);
+        }
+#endif
         if (location != null)
         {
             answer.Append(",\"loc\":").Append(JsonSerializer.Serialize(location));
@@ -691,10 +698,18 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 #if !RECORDING
         text = Regex.Replace(text, @"\r?\n  // Raid history:[^\n]*\r?\n  ""history"": \{.*?\r?\n  \},", "", RegexOptions.Singleline);
 #endif
-        return text;
+        // what only one SPT's build has: between "// #if COMET" and "// #endif" lines, which are never written out
+#if COMET
+        return Regex.Replace(text, @"[ \t]*// #(?:if COMET|endif)[ \t]*\r?\n", "");
+#else
+        return Regex.Replace(text, @"[ \t]*// #if COMET[ \t]*\r?\n.*?// #endif[ \t]*\r?\n", "", RegexOptions.Singleline);
+#endif
     }
 
-    // Add missing sections and options with their comments, preserving the owner's existing values.
+    // An update never overwrites the owner's config, so what a newer version adds would never be in it. Each option (and
+    // each section) the shipped config has and theirs hasn't is written into theirs, with its comment, where it belongs;
+    // nothing of theirs is changed. Once, for a config from before configVersion 3: "history": "comet" false is made
+    // true (it shipped false in 1.1.0 beta 2 only until it was tried in raids).
     private static void AddMissing(string file, string shipped, Action<string> info, Action<string> warn)
     {
         try
@@ -708,6 +723,11 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
             var nl = text.Contains("\r\n") ? "\r\n" : "\n";
             var added = new List<string>();
+#if COMET
+            var old = !theirs.ContainsKey("configVersion");
+#else
+            var old = false;
+#endif
             foreach (var (name, value) in ours)
             {
                 if (!theirs.ContainsKey(name))
@@ -745,7 +765,23 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 }
             }
 
-            if (added.Count == 0)
+            var comet = false;
+            if (old)
+            {
+                var (start, end) = Section(text, "history");
+                if (start >= 0)
+                {
+                    var part = text.Substring(start, end - start);
+                    var turned = Regex.Replace(part, @"(""comet""\s*:\s*)false", "${1}true");
+                    if (turned != part)
+                    {
+                        text = text.Substring(0, start) + turned + text.Substring(end);
+                        comet = true;
+                    }
+                }
+            }
+
+            if (added.Count == 0 && !comet)
             {
                 return;
             }
@@ -756,6 +792,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 info("[Satellite] Added the new options of this version to config.jsonc (your own settings are kept): " + string.Join(", ", added) + ".");
             }
 
+            if (comet)
+            {
+                info("[Satellite] COMET's decisions are now recorded with each raid for its replay (config.jsonc: history.comet). Set it to false to stop.");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
@@ -1138,7 +1178,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string LiveCut(Session session, string report) =>
         LayerCut(Cut(report, LiveOnlyOff(), Off, session.LiveBlocked, blocked => session.LiveBlocked = blocked), LiveOnlyLayersOff(), LayersOff);
 
-    // what bots are like and are up to, out of a full report: the markers' fields and COMET's and ORBIT's events
+    // what bots are like and are up to, out of a full report: the markers' fields and SAIN's, COMET's and ORBIT's events
     private static void DropBrains(JsonObject node)
     {
         if (node["markers"] is JsonArray all)
@@ -1168,7 +1208,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     }
 
     private static bool IsBrainEvent(string kind) =>
-        kind.StartsWith("comet.", StringComparison.Ordinal) || kind.StartsWith("orbit.", StringComparison.Ordinal);
+        kind.StartsWith("sain.", StringComparison.Ordinal) || kind.StartsWith("comet.", StringComparison.Ordinal)
+        || kind.StartsWith("orbit.", StringComparison.Ordinal);
 
     // A full report on its way to the live pages or the recording, the layers off there said ("layersOff", all) and,
     // with "brains" among the ones only that side keeps off (off), what bots are up to taken out. Nothing to do while

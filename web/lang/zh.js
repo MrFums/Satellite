@@ -1,5 +1,14 @@
 // Satellite's words in this language, keyed by the page's English (see web/lang.js). New words: python tools/lang_keys.py check.
 fumsLang({
+"What has happened in the raid, in a panel beside this list: what squads did together, what was picked up, and what ORBIT's ghosts did.": "战局中发生了什么，显示在此列表旁的面板里：小队一起做了什么、捡起了什么、ORBIT 的幽灵做了什么。",
+"What each squad is doing together. Press one, or a bot in one, to see its members.": "每个小队正在一起做什么。点按一个小队或其中的机器人，查看其成员。",
+"COMET actions": "COMET 动作",
+"For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.": "要获取完整诊断，请在录制前启用 COMET 的 Extended replay data 和 Satellite 的 history.cometDebug。",
+"What each bot is doing, under its name, as the mod deciding for it has it (SAIN, ORBIT, COMET...).": "每个机器人正在做什么，显示在名字下方，按替它决策的模组的说法（SAIN、ORBIT、COMET……）。",
+"Under each bot's marker, always: what it is doing now, as SAIN, COMET, ORBIT, QuestingBots or Phobos has it (looting, heading for a quest, in a fight). Off: only by the pointer and in the Raid list.": "每个 Bot 标记下方，始终显示：它现在在做什么，来自 SAIN、COMET、ORBIT、QuestingBots 或 Phobos（搜刮、前往任务、战斗中）。关闭：只在指针旁和战局列表中显示。",
+"A small badge by each bot for what it's doing this moment, as SAIN or COMET has it: pushing (red), falling back (blue), reloading (amber), healing (green), throwing a grenade (orange), getting to cover (grey).": "每个人机旁的小徽章，表示它此刻在做什么（据 SAIN 或 COMET）：推进（红）、后撤（蓝）、换弹（琥珀）、治疗（绿）、投掷手雷（橙）、寻找掩体（灰）。",
+"By each bot of the squad you point at or follow: its part in what COMET has the squad doing (Flanking, Covering a teammate), under its marker.": "对你指向或跟随的机器人所在小队的每名成员：在 COMET 安排的小队行动中的分工（侧翼包抄、掩护队友），显示在标记下方。",
+"Over each bot while its squad carries out a COMET tactic: its part in it in a word (Support, Flank, Crossfire, Storm...), for every squad, not only the one pointed at.": "在小队执行 COMET 战术时显示于每个人机上方：它在其中的角色，用一个词表示（支援、侧翼、交叉火力、强攻……），适用于每个小队，而不只是所指向的那个。",
 "Holding position": "坚守阵地",
 "Waiting for an objective": "正等待任务",
 "Looking for loot in the area": "正在附近搜索战利品",
@@ -1017,7 +1026,7 @@ fumsLang({
 "Map scans by Fums,": "地图采集：Fums，",
 "Use, share and change them with credit. Not for sale.": "可署名使用、分享和修改，不得出售。",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov 归 Battlestate Games 所有。Satellite 是玩家自制模组，并非由其制作或支持。",
-"Satellite 1.2.0, made by Fums. Press for the credits and the map licence": "Satellite 1.2.0，作者 Fums。点击查看致谢和地图许可",
+"Satellite 2.0.0, made by Fums. Press for the credits and the map licence": "Satellite 2.0.0，作者 Fums。点击查看致谢和地图许可",
 "Transits": "转移点",
 "Transit": "转移点",
 "Transit to {map}": "前往{map}的转移点",

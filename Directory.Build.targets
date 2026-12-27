@@ -1,0 +1,17 @@
+<Project>
+
+  <!-- who says what squads and bots do in a fight (SainTactics, in Directory.Build.props) -->
+  <PropertyGroup Condition="'$(SainTactics)' == 'true'">
+    <DefineConstants>$(DefineConstants);SAIN_TACTICS</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SainTactics)' != 'true'">
+    <DefineConstants>$(DefineConstants);COMET</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SainTactics)' == 'true'">
+    <Compile Remove="Brains.Comet.cs;CometLog.cs;CometActionSamples.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SainTactics)' != 'true'">
+    <Compile Remove="SainReplay.cs;SainSquads.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- Squad tactics, door tactics and combat actions from SAIN itself (SainReplay, SainSquads, the readers in Brains).
+       Done, but it needs a SAIN that sends them, and that isn't out yet. false: none of it is compiled in, nothing looks
+       for it in SAIN, the page doesn't mention it, and COMET (as a mod of its own) says what squads do, as before.
+       true, with that SAIN out: SAIN says it, and COMET's own part, which is in SAIN by then, is left out. -->
+  <PropertyGroup>
+    <SainTactics Condition="'$(SainTactics)' == ''">false</SainTactics>
+  </PropertyGroup>
+
+</Project>

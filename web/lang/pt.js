@@ -1,5 +1,14 @@
 // Satellite's words in this language, keyed by the page's English (see web/lang.js). New words: python tools/lang_keys.py check.
 fumsLang({
+"What has happened in the raid, in a panel beside this list: what squads did together, what was picked up, and what ORBIT's ghosts did.": "O que aconteceu na incursão, num painel ao lado desta lista: o que os esquadrões fizeram juntos, o que foi pego e o que os fantasmas do ORBIT fizeram.",
+"What each squad is doing together. Press one, or a bot in one, to see its members.": "O que cada esquadrão está fazendo junto. Toque em um, ou em um bot dele, para ver seus membros.",
+"COMET actions": "Ações do COMET",
+"For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.": "Para diagnósticos completos, ative Extended replay data no COMET e history.cometDebug no Satellite antes de gravar.",
+"What each bot is doing, under its name, as the mod deciding for it has it (SAIN, ORBIT, COMET...).": "O que cada bot está a fazer, sob o nome, como o mod que decide por ele o diz (SAIN, ORBIT, COMET...).",
+"Under each bot's marker, always: what it is doing now, as SAIN, COMET, ORBIT, QuestingBots or Phobos has it (looting, heading for a quest, in a fight). Off: only by the pointer and in the Raid list.": "Abaixo do marcador de cada bot, sempre: o que ele está fazendo agora, segundo SAIN, COMET, ORBIT, QuestingBots ou Phobos (lootando, indo a uma missão, em combate). Desligado: só junto ao ponteiro e na lista da incursão.",
+"A small badge by each bot for what it's doing this moment, as SAIN or COMET has it: pushing (red), falling back (blue), reloading (amber), healing (green), throwing a grenade (orange), getting to cover (grey).": "Um pequeno emblema junto a cada bot para o que ele está fazendo agora, segundo SAIN ou COMET: avançando (vermelho), recuando (azul), recarregando (âmbar), se curando (verde), jogando uma granada (laranja), indo para a cobertura (cinza).",
+"By each bot of the squad you point at or follow: its part in what COMET has the squad doing (Flanking, Covering a teammate), under its marker.": "Junto a cada bot do esquadrão que você aponta ou segue: o papel dele no que o COMET manda o esquadrão fazer (flanquear, cobrir um colega), sob o marcador.",
+"Over each bot while its squad carries out a COMET tactic: its part in it in a word (Support, Flank, Crossfire, Storm...), for every squad, not only the one pointed at.": "Sobre cada bot enquanto o esquadrão dele executa uma tática do COMET: o papel dele nela numa palavra (Apoio, Flanco, Fogo cruzado, Assalto...), para cada esquadrão, não só o apontado.",
 "Holding position": "Mantendo a posição",
 "Waiting for an objective": "Aguardando um objetivo",
 "Looking for loot in the area": "Procurando loot na área",
@@ -1029,7 +1038,7 @@ fumsLang({
 "Map scans by Fums,": "Capturas dos mapas por Fums,",
 "Use, share and change them with credit. Not for sale.": "Use, compartilhe e altere com crédito. Sem vender.",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov pertence à Battlestate Games. Satellite é um mod de fã e não é feito nem apoiado por ela.",
-"Satellite 1.2.0, made by Fums. Press for the credits and the map licence": "Satellite 1.2.0, feito por Fums. Toque para os créditos e a licença dos mapas",
+"Satellite 2.0.0, made by Fums. Press for the credits and the map licence": "Satellite 2.0.0, feito por Fums. Toque para os créditos e a licença dos mapas",
 "Transits": "Trânsitos",
 "Transit": "Trânsito",
 "Transit to {map}": "Trânsito para {map}",

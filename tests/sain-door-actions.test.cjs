@@ -22,7 +22,7 @@ function view(fr = false, enabled = true, showAction = a => a !== "MovedHeadInCo
     section('  function movementContext(', '  const GESTURE_LABELS'),
     "const squadOver = q => q.s === 'ended' || q.u === 'ended';",
     '({ movementContext, currentAction, behaviourOf, doorAction, doorCaptionBreak, plans: DOOR_PLANS, steps: DOOR_STEPS })'
-  ].join('\n'), { cometActionEnabled: showAction, T: text => words[text] || text, modOn: () => enabled, cometMove: text => text, BEH_OF: {} });
+  ].join('\n'), { cometActionEnabled: showAction, T: text => words[text] || text, modOn: () => enabled, tacticsOn: () => enabled, cometMove: text => text, BEH_OF: {} });
 }
 const sain = { by: 'SAIN', text: 'Combat', fight: true };
 const sample = (dc, extra) => ({ dc, ly: 'SAIN : Combat Layer', pid: 'tested-pmc', ...extra });

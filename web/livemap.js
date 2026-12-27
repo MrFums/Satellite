@@ -2545,7 +2545,8 @@
       const answer = await (await fetch('api/places?loc=' + encodeURIComponent(loc) + (hist ? '&h=1' : ''))).json();
       if (!map || map.loc !== loc || !!replay !== hist) return;
       placesNone = !!(answer && answer.none);
-      places = answer && !answer.none ? readPlaces(answer) : null;
+      // (as the map asked for: some add-on maps' own files name another version of the map, and would be left out)
+      places = answer && !answer.none ? readPlaces({ ...answer, loc }) : null;
       addMore();
       placeZones();
       dirty = true;
@@ -2942,6 +2943,26 @@
     return [...seen].sort((a, b) => b[1] - a[1]).map(([name, chance]) => '   ' + name + ' · ' + percent(chance));
   };
   const percent = p => p >= 0.995 ? '100%' : p >= 0.1 ? Math.round(p * 100) + '%' : p >= 0.001 ? (p * 100).toFixed(1) + '%' : '<0.1%';
+  // The transits to other maps, by map: where each is, and where it takes you. (As the game had them in recorded raids:
+  // the server's places don't say, and the game says only while a raid's on.) A map a mod changed has its own when they
+  // differ ("Interchange~backport"), else the usual ones.
+  const TRANSITS = {
+    bigmap: [[354.31, -190.1, 2.31, 'factory4_day'], [-335.24, -205.68, 2.11, 'Interchange'], [651.7, 124.6, 1.99, 'RezervBase'], [23.67, 139.53, -1.4, 'Shoreline']],
+    factory4_day: [[23.7, 61.61, 0.84, 'Woods'], [18.51, -48.33, -0.42, 'bigmap'], [-26.54, -42.01, -4.09, 'laboratory']],
+    factory4_night: [[23.7, 61.61, 0.84, 'Woods'], [18.51, -48.33, -0.42, 'bigmap'], [-26.54, -42.01, -4.09, 'laboratory']],
+    Interchange: [[274.3, 395.93, 23.28, 'bigmap'], [263.1, -444.4, 24.1, 'TarkovStreets']],
+    'Interchange~backport': [[280.74, 434.11, 23.28, 'bigmap'], [271.85, -453.65, 24.1, 'TarkovStreets']],
+    laboratory: [[-169.08, -420.88, 1.32, 'TarkovStreets']],
+    Lighthouse: [[-338.6, -168.9, 17.5, 'Shoreline'], [-294.6, -780.1, 15.26, 'RezervBase'], [106.3, -958.1, 6.74, 'Woods']],
+    'Lighthouse~backport': [[-338.6, -168.9, 17.5, 'Shoreline'], [-296.14, -780.91, 15.26, 'RezervBase'], [107.65, -963.68, 6.74, 'Woods']],
+    RezervBase: [[238.8, -128.05, -6.25, 'Lighthouse'], [216.86, -201.05, -6.34, 'Woods'], [-196.73, -117.81, -4.54, 'bigmap']],
+    Sandbox: [[222.83, 65.72, 15.99, 'TarkovStreets']],
+    Sandbox_high: [[222.83, 65.72, 15.99, 'TarkovStreets']],
+    Shoreline: [[417.2, -217.5, -56.1, 'Lighthouse'], [-197.96, -81.08, -9.87, 'Labyrinth']],
+    TarkovStreets: [[286.67, 505.54, 3.39, 'Interchange'], [-260.05, 103.65, 2.19, 'Sandbox_high'], [206.96, 82.19, -8.38, 'laboratory']],
+    Woods: [[-153.05, 402.13, 1.07, 'bigmap'], [246.06, 369.9, -10.22, 'RezervBase'], [-362.45, 360.77, 0.82, 'factory4_day'], [494.34, 345.37, -16.77, 'Lighthouse']]
+  };
+  const transitsOf = loc => (TRANSITS[noSnow(loc)] || TRANSITS[noSnow(loc).split('~')[0]] || []).map(t => ({ p: t.slice(0, 3), to: t[3] }));
   function readPlaces(raw) {
     // who the location's boss waves can bring, how likely, and at which zones: [[role, chance, [zone, ..]], ..]
     const bosses = list(raw.bosses).filter(b => Array.isArray(b) && typeof b[0] === 'string' && Array.isArray(b[2]));
@@ -2962,6 +2983,7 @@
       spawns: list(raw.spawns).filter(s => at3(s.p)).map(s => Object.assign(s, { kind: spawnKind(s) })),
       zones: list(raw.zones).filter(z => at3(z.p) && typeof z.id === 'string'),
       exits: list(raw.exits).filter(e => at3(e.p) && typeof e.name === 'string'),
+      transits: transitsOf(raw.loc),
       stops: list(raw.stops).filter(s => at3(s.p)),
       route: oneRoad(list(raw.route).filter(line => Array.isArray(line) && line.length > 1)),
       bosses
@@ -3792,6 +3814,35 @@
           thingsDrawn.push({ x: s[0], y: s[1], r: size * 0.6, tip: { title: quest, lines: [goal, want && want[2] ? T("{who}'s quest", { who: want[2] }) : '', want && want[0].trader ? T('From {trader}', { trader: want[0].trader }) : '', want ? '' : T('Not a quest you have started')] } });
         }
       }
+
+      // Every transit: by the map's own list until the game says how this raid's are (and then as those markers; found by
+      // a search either way). Last, so nothing covers them: some are right at an extract, and their name goes over the
+      // marker there, above the extract's own.
+      if (looking || (!isHidden('Transit') && !(raidHere && live.some(m => m.c === 'Transit')))) {
+        const ways = isHidden('Extract') ? [] : shown.exits.map(e => toScreen(e.p[0], e.p[1]));
+        for (const t of shown.transits) {
+          const title = transitText(t);
+          if (looking && !hits(title) && !hits('Transit')) continue;
+          if (looking) { found++; note(title, T('Transit'), t.p, 'extracts'); }
+          const s = onScreen(t.p[0], t.p[1]);
+          if (!s) continue;
+          const col = KINDS.Transit.col, a = size * 0.45;
+          put(s, t.p, badge('', col, '#0c0c12', col, 'round', size));
+          // (the same arrow as a raid's own transits have)
+          ctx.beginPath();
+          ctx.moveTo(s[0] - a * 0.55, s[1]); ctx.lineTo(s[0] + a * 0.5, s[1]);
+          ctx.moveTo(s[0] + a * 0.06, s[1] - a * 0.45); ctx.lineTo(s[0] + a * 0.55, s[1]); ctx.lineTo(s[0] + a * 0.06, s[1] + a * 0.45);
+          ctx.lineWidth = Math.max(1.5, a * 0.24);
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = '#0c0c12';
+          ctx.stroke();
+          const near = ways.filter(q => Math.hypot(q[0] - s[0], q[1] - s[1]) < size * 2.2);
+          const top = near.length ? Math.min(s[1], ...near.map(q => q[1])) - size * 0.6 - 11 * scale * (near.length > 1 ? 2.6 : 1.3) : s[1] + size * 0.6;
+          label(title, 11 * scale, s[0], top, s[1] - size * 0.6, col);
+          if (looking) ring(s, size * 0.85);
+          thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title, lines: [] } });
+        }
+      }
     }
 
     if (loot) {
@@ -4579,7 +4630,7 @@
       return { by, text: magazineRecoveryCaption(m.dc), magazine: true };
     }
     // COMET makes its moves through SAIN's layers and two of its own, so only then is the move still the bot's
-    if (/^COMET/i.test(layer) && !(modOn('SAIN') || modOn('COMET'))) return null;
+    if (/^COMET/i.test(layer) && !tacticsOn()) return null;
     if (/^SAIN/i.test(layer) && !m.cm && !modOn('SAIN')) return null;
     if (/^Orbit/i.test(layer) && !modOn('ORBIT')) return null;
     if (/^COMET/i.test(layer) || (m.cm && /^SAIN/i.test(layer))) {
@@ -4639,7 +4690,8 @@
   // together). A switch is greyed, and can't be pressed, while the game hasn't that mod (remembered, so it's right
   // out of a raid too). With any of them on, a bot's difficulty and the game's own brain are shown as well.
   const BOT_MODS = { SAIN: "Each bot's SAIN personality, and when SAIN has it in a fight (a red ring round its marker).",
-    ORBIT: 'What ORBIT has each bot heading for, and the bots it has parked as ghosts, far from every player.' };
+    ORBIT: 'What ORBIT has each bot heading for, and the bots it has parked as ghosts, far from every player.',
+    COMET: "The move COMET has each bot making in a fight, and what its squad is doing together: tags in the Raid list, lines on the map to where each is sent, and the squad's events under the list." };
   // the line saying who killed a body, or '' when that's not known
   function killerLine(m) {
     const by = killedBy(m);
@@ -4659,22 +4711,30 @@
     return killTipKept;
   }
   const MOD_OPTIONS = [['optOrbitLines', 'ORBIT'], ['optOrbitTactics', 'ORBIT'], ['optOrbitMain', 'ORBIT'], ['optOrbitRush', 'ORBIT'], ['optOrbitField', 'ORBIT'], ['optOrbitNames', 'ORBIT'], ['optOrbitFights', 'ORBIT'], ['optOrbitHear', 'ORBIT'],
-    ['optRosterGhosts', 'ORBIT'], ['optSquadParts', 'SAIN'], ['optTacticWords', 'SAIN'], ['optPhobosField', 'Phobos']];
+    ['optRosterGhosts', 'ORBIT'], ['optSquadParts', 'tactics'], ['optTacticWords', 'tactics'], ['optPhobosField', 'Phobos']];
   const modHere = n => (prefs.brains || []).includes(n);
   // (in a replay always: what SAIN, COMET and ORBIT had the bots doing is what a replay is watched for)
   const modOn = n => modHere(n) && (HIST || prefs['bot' + n] !== false);
+  // What squads do together, and each bot's tactical move, come from COMET, or from SAIN itself once a game says so
+  // ("sainReplay"). None does yet: the plugin's part of it waits, not compiled in, for a SAIN that sends them
+  // (SainTactics in Directory.Build.props), and until then nothing on this page says or shows any of it.
+  let sainSays = false;
+  const tacticsBy = () => modHere('COMET') || !sainSays ? 'COMET' : 'SAIN';
+  const tacticsOn = () => modOn(tacticsBy());
   function nameBotDetails() {
     for (const n of Object.keys(BOT_MODS)) {
       const box = $('optBot' + n), row = $('optBot' + n + 'Row'), here = modHere(n);
       box.disabled = !here;
       box.checked = here && prefs['bot' + n] !== false;
       row.classList.toggle('unavailable', !here);
+      if (n === 'COMET') row.style.display = sainSays && !here ? 'none' : '';
       row.title = here ? T(BOT_MODS[n]) + ' ' + T("With the bot's difficulty, in the Raid list and by the pointer.")
         : prefs.brains ? T("{mod} isn't loaded in this game.", { mod: n }) : T('No game has said which mods it has yet.');
     }
     // every other switch that only does something with one of these mods: greyed the same way while it's missing (or
     // switched off above), saying why
-    for (const [id, n] of MOD_OPTIONS) {
+    for (const [id, by] of MOD_OPTIONS) {
+      const n = by === 'tactics' ? tacticsBy() : by;
       const box = $(id), row = box.closest('label');
       if (row.dataset.tip === undefined) row.dataset.tip = titleOf(row);
       const on = modOn(n);
@@ -4698,7 +4758,7 @@
     if (!modOn('SAIN')) delete m.ps;
     // (a bot ORBIT parked is drawn as a ghost whenever ORBIT is in the game, its details switch or not)
     if (!modOn('ORBIT') && !m.os) { if (!modHere('ORBIT')) delete m.gh; delete m.ob; delete m.og; }
-    if (!(modOn('SAIN') || modOn('COMET'))) { delete m.cm; delete m.sq; }
+    if (!tacticsOn()) { delete m.cm; delete m.sq; }
   }
   // what a living bot wears and carries, when asked for (off unless switched on): its worth, and the dearest first
   // Each thing is [template, how many, slot]: the slot it's worn in ("Headwear", "Backpack"), when the game's plugin
@@ -4978,7 +5038,7 @@
 
     const bot = isMapBot(m, kind);
     const effects = replay && bot && m.pid && !prefs.hpNoEvents;
-    const hop = effects && !m.gh && prefs.hpGestures !== false && (modOn('SAIN') || modOn('COMET'))
+    const hop = effects && !m.gh && prefs.hpGestures !== false && tacticsOn()
       ? markerHop(gestureTrack(replay, m.pid, chased === m.id), replay.at, r) : 0;
     if (hop > 0) {
       ctx.save();
@@ -5256,13 +5316,13 @@
         px: 9 * scale * prefs.doingScale, col: '#b4d5df', alpha });
     }
     const role = m.sq;
-    if (bot && !m.gh && role?.a && prefs.tacticWords !== false && (modOn('SAIN') || modOn('COMET')) && !squadOver(role)
+    if (bot && !m.gh && role?.a && prefs.tacticWords !== false && tacticsOn() && !squadOver(role)
         && role.u !== 'declined' && role.u !== 'interrupted') {
       lines.unshift({ tactic: true, text: tacticWord(role), px: 9.5 * scale, col: '#ffc56e', alpha });
     }
     if (lines.length && x >= 0 && x <= vw && y >= 0 && y <= vh) botLabels.push({ marker: m, id: m.id, x, y, r, top, width: 0, height: 0, lines,
       priority: m.id === chased ? 2 : m.id === rosterOver ? 1 : 0 });
-    if (bot && m.pid && prefs.hpGestures !== false && !prefs.hpNoEvents && !inArea(m) && (modOn('SAIN') || modOn('COMET')))
+    if (bot && m.pid && prefs.hpGestures !== false && !prefs.hpNoEvents && !inArea(m) && tacticsOn())
     {
       liveTactics.at = performance.now();
       drawGestures(m, replay || liveTactics, x, y - r * 2.5 - 10 * scale, scale);
@@ -6172,7 +6232,7 @@
   }
 
   function drawSquads(scale) {
-    if (!(modOn('SAIN') || modOn('COMET'))) return;
+    if (!tacticsOn()) return;
     const focus = new Set();
     for (const id of [pointed, rosterOver, chased]) {
       const m = id !== null && id !== undefined ? liveById.get(id) : null;
@@ -6965,6 +7025,7 @@
       trackUnder();
       // the kinds only a mod brings, for the mods this game has: remembered, so the switches are right out of a raid too
       if (Array.isArray(d.has) && d.has.join('|') !== (prefs.has || ['?']).join('|')) { prefs.has = d.has; save(); }
+      if (d.sainReplay && !sainSays) { sainSays = true; nameBotDetails(); }
       if (Array.isArray(d.brains) && d.brains.join('|') !== (prefs.brains || ['?']).join('|')) { prefs.brains = d.brains; save(); nameBotDetails(); }
       if (!prefs.seenInfected && live.some(m => m.c === 'Infected')) { prefs.seenInfected = true; save(); }
       for (const kind of SEEN_KINDS) if (!list(prefs.seenKinds).includes(kind) && live.some(m => m.c === kind)) { prefs.seenKinds = list(prefs.seenKinds).concat(kind); save(); filtersPrint = null; }
@@ -8558,7 +8619,7 @@
   // the last dozen, the newest first, shut until asked for; pressing one goes to that bot, when it's still on the map
   // what's picked up, and what ORBIT's ghosts do: the other events the panel lists
   let otherEvents = [];
-  const EVENT_KINDS = [['all', 'All'], ['tactic', 'Tactic', 'What each squad is doing together (SAIN). Press one, or a bot in one, to see its members.'], ['squad', 'Squads'], ['loot', 'Loot'], ['door', 'Doors', 'Doors opened, shut and unlocked, and by whom (the one nearest the door).'], ['orbit', 'ORBIT']];
+  const EVENT_KINDS = [['all', 'All'], ['tactic', 'Tactic', 'What each squad is doing together. Press one, or a bot in one, to see its members.'], ['squad', 'Squads'], ['loot', 'Loot'], ['door', 'Doors', 'Doors opened, shut and unlocked, and by whom (the one nearest the door).'], ['orbit', 'ORBIT']];
   const eventKind = e => (e.k === 'sain.squad' || e.k === 'comet.squad') ? 'squad' : e.k === 'loot' ? 'loot' : e.k === 'door' ? 'door' : 'orbit';
   // a door opened, shut or unlocked (the game's plugin says by whom: the one nearest it)
   // (a recording from before the plugin knew how a door last stood says "Interacting" for before: shut then could be
@@ -8605,7 +8666,7 @@
     // What a bot did (with its squad, or as one of ORBIT's ghosts) is told only while its kind is shown, so a kind
     // switched off isn't given away here either. Not knowing whose it is (a ghost fight): only while some bot is shown.
     if (kind === 'squad' || kind === 'orbit') {
-      if (!(kind === 'squad' ? (modOn('SAIN') || modOn('COMET')) && !prefs.areaKinds.includes('Enemy Player') : modOn('ORBIT'))) return false;
+      if (!(kind === 'squad' ? tacticsOn() && !prefs.areaKinds.includes('Enemy Player') : modOn('ORBIT'))) return false;
       const c = e.p ? kindOfPid(e.p) : null;
       return c ? !isHidden(c) && !prefs.areaKinds.includes(c) : !ROSTER.every(k => k === 'Main Player' || k === 'Friendly Player' || isHidden(k));
     }
@@ -8676,13 +8737,13 @@
       }
     }
     const shownOk = m => m.c !== 'Corpse' && !inArea(m) && !isHidden(m.c || 'None');
-    const set = tacticOf && (modOn('SAIN') || modOn('COMET')) ? live.filter(m => shownOk(m) && bandKey(m) === tacticOf.key) : [];
+    const set = tacticOf && tacticsOn() ? live.filter(m => shownOk(m) && bandKey(m) === tacticOf.key) : [];
     const pids = new Set(set.map(m => m.pid).filter(Boolean));
     const events = squadEvents.filter(e => pids.has(e.p)).slice(-8).reverse();
     const sqPrint = m => m.sq ? [m.sq.f, m.sq.s, m.sq.u, m.sq.r, m.sq.a, m.sq.x, m.sq.c].join('.') : '';
     // none picked: every squad with a tactic going, each a card that opens it
     const squads = new Map();
-    if (!set.length && (modOn('SAIN') || modOn('COMET'))) {
+    if (!set.length && tacticsOn()) {
       for (const m of live) {
         if (!shownOk(m) || m.c === 'Main Player' || !(m.sq || m.g || m.bg)) continue;
         const k = bandKey(m);
@@ -8909,7 +8970,7 @@
       button.id = 'squadBtn';
       button.type = 'button';
       button.textContent = T('Events');
-      button.title = T('What has happened in the raid, in a panel beside this list: what squads did together (SAIN), what was picked up, and what ORBIT\'s ghosts did.');
+      button.title = T('What has happened in the raid, in a panel beside this list: what squads did together, what was picked up, and what ORBIT\'s ghosts did.');
       button.onclick = () => { prefs.squadPane = !prefs.squadPane; save(); squadPanePrint = ''; showSquadPane(); };
       $('sideSort').before(button);
       pane = document.createElement('aside');
@@ -8945,7 +9006,7 @@
     pane.hidden = !open;
     if (!open) return;
     // the tabs of a mod this game hasn't (or that's switched off) are left out; one left on such a tab sees All
-    const tabOk = v => v === 'tactic' || v === 'squad' ? (modOn('SAIN') || modOn('COMET')) : v === 'orbit' ? modOn('ORBIT') : true;
+    const tabOk = v => v === 'tactic' || v === 'squad' ? tacticsOn() : v === 'orbit' ? modOn('ORBIT') : true;
     for (const b of $('squadKinds').children) b.hidden = !tabOk(b.dataset.v);
     // (the tab picked is kept, so it's back once the mod is: before the game has said which mods it has, say)
     const kind = tabOk(prefs.eventsKind) ? prefs.eventsKind : 'all';
@@ -8971,7 +9032,7 @@
     showSquadPane();
     if (!phone.matches || prefs.areaKinds.includes('Enemy Player')) return;
     const told = squadEvents.filter(e => eventListed(e, 'squad'));
-    if (!(modOn('SAIN') || modOn('COMET')) || !told.length) return;
+    if (!tacticsOn() || !told.length) return;
     const log = document.createElement('details');
     log.className = 'squadLog';
     log.open = squadLogOpen;
@@ -10533,7 +10594,7 @@
     for (const [key, title, ids] of SIDE_SETTINGS) {
       const group = setEl('details', 'group setGroup');
       group.dataset.k = key;
-      group.appendChild(setEl('summary', '', title));
+      group.appendChild(setEl('summary', '', settingsTitle(key, title)));
       if (key === 'cometActions') addCometActionSettings(group);
       for (const id of ids) {
         const home = $(id) && $(id).closest('label');
@@ -11517,6 +11578,7 @@
         if (!firstHunts.has(key)) firstHunts.set(key, t);
       }
     }
+    if (nativeTactics && !sainSays) { sainSays = true; nameBotDetails(); }
     const legacyTactics = events.some(e => typeof e.k === 'string' && e.k.startsWith('comet.'));
     const actionEvents = nativeTactics && legacyTactics ? mergeTacticalEvents(events) : events;
     whyOf.clear();
@@ -11584,7 +11646,7 @@
   }
   function readReplayFrame(r, i) {
     const frame = JSON.parse(r.lines[i]);
-    if (r.hasSampledTreatment || !frame.markers || !r.activities.bots.size) return frame;
+    if (!r.nativeTactics || r.hasSampledTreatment || !frame.markers || !r.activities.bots.size) return frame;
     // Older clients sometimes recorded treatment start/end events but no treatment on the marker.
     for (const m of frame.markers) {
       if (!m.pid || !m.ly || m.gh || m.was || m.med) continue;
@@ -15054,8 +15116,9 @@
   // The settings tab: every setting of the live map's menu (which this page hasn't) that changes what a replay shows,
   // in groups. Each is the menu's own control, mirrored: changed through it, so both pages keep the same, with its
   // name and its explanation as the menu has them. Made once; brought up to date each time it's shown.
+  const settingsTitle = (key, title) => key === 'cometActions' && sainSays ? T('Combat tactics') : title;
   const SIDE_SETTINGS = [
-    ['cometActions', T('Combat tactics'), []],
+    ['cometActions', T('COMET actions'), []],
     ['markers', T('Markers and names'), ['optBotShape', 'optMeShape', 'optScale', 'optWorldScale', 'optSizeByKind', 'optTextScale', 'optNameScale', 'optDoingScale', 'optChaseRing', 'optNames', 'optMapDifficulty', 'optMapPersonality', 'optSpreadNames', 'optMyName', 'optLatin', 'optHealth', 'optHealthAll']],
     ['people', T('People and bots'), ['optSquadMarks', 'optModTeams', 'optTeamNames', 'optSquadCols', 'optMapDoing', 'optActionIcons', 'optSightIcons', 'optShareIcons', 'optVoiceIcons', 'optTacticWords', 'optSquadParts', 'optDoorEvents']],
     ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
@@ -15175,7 +15238,7 @@
         group.dataset.k = key;
         group.open = prefs.hpOpen['set:' + key] ?? (key !== 'cometActions');
         group.ontoggle = () => { prefs.hpOpen['set:' + key] = group.open; save(); };
-        group.appendChild(mk('summary', '', title));
+        group.appendChild(mk('summary', '', settingsTitle(key, title)));
         if (key === 'cometActions') addCometActionSettings(group);
         for (const id of ids) {
           const row = sideTwin(id);
@@ -15600,7 +15663,7 @@
     return active ? orbitGoalName(active) : '';
   }
   function mapContext(m, brain) {
-    const activity = m.pid && (modOn('SAIN') || modOn('COMET')) && (replay ? activityAt(replay, m.pid) :
+    const activity = m.pid && tacticsOn() && (replay ? activityAt(replay, m.pid) :
       Array.from(liveActivities.get(m.pid) || []).filter(cometActionEnabled).map(a => ACTIVITY_LABELS.get(a)).join(' · '));
     const context = movementContext(m, brain);
     if (brain?.medical && activity === brain.text) return context;
@@ -15612,7 +15675,7 @@
   function movementContext(m, brain) {
     if (!brain) return '';
     const q = m.sq;
-    if (q && q.f === 'S06' && q.a && cometActionEnabled('PushContext') && (modOn('SAIN') || modOn('COMET')) && !brain.ghost && !squadOver(q) &&
+    if (q && q.f === 'S06' && q.a && cometActionEnabled('PushContext') && tacticsOn() && !brain.ghost && !squadOver(q) &&
         q.u !== 'interrupted' && q.u !== 'declined' && (brain.by === 'SAIN' || brain.by === 'COMET')) {
       if (q.why === 'opportunity') return T('Heard an opening');
       if (q.why === 'hurt') return T('Target looks injured');
@@ -15836,7 +15899,7 @@
   function cometActionEnabled(action) {
     return prefs.hpCometActions?.[action] ??
       (action !== 'LoweredSightsMoving' && action !== 'MovedHeadInCombat' &&
-       action !== 'SwitchedDevicesOn' && action !== 'SwitchedDevicesOff');
+       !(sainSays && (action === 'SwitchedDevicesOn' || action === 'SwitchedDevicesOff')));
   }
 
   let visibleGestureTracks = new WeakMap();
@@ -15867,7 +15930,9 @@
     filter.setAttribute('aria-label', filter.placeholder);
     group.appendChild(clearable(filter));
     const options = new Map([...GESTURE_LABELS, ...ACTIVITY_LABELS, ...MAGAZINE_LABELS]);
-    for (const [label, key] of Object.entries(nativeActionFilters)) if (!options.has(key)) options.set(key, T(label));
+    for (const [label, key] of sainSays ? Object.entries(nativeActionFilters) : []) if (!options.has(key)) options.set(key, T(label));
+    // (the ones only SAIN says)
+    if (!sainSays) for (const key of ['AdvancingWithSquad', 'CoverSquadThrow', 'PushContext', 'ReleasedGrenade', 'SquadCrossfire', 'SquadManeuver', 'SquadSecondaryEntrance', 'SwitchedDevicesOn', 'WatchingBuildingExit']) options.delete(key);
     const actions = [...options].sort((a, b) => a[1].localeCompare(b[1]));
     for (const [action, label] of actions) {
       const row = mk('label', 'row'), tick = mk('input');
@@ -16024,7 +16089,7 @@
     observer.observe(actionDock); observer.observe(actionBox);
   }
   const overlayBot = m => m && m.pid && isMapBot(m, KINDS[m.c] || OTHER) && !isHidden(m.c) && !inArea(m);
-  const activeRole = m => !m.gh && (modOn('SAIN') || modOn('COMET')) && m.sq && m.sq.a && !squadOver(m.sq) &&
+  const activeRole = m => !m.gh && tacticsOn() && m.sq && m.sq.a && !squadOver(m.sq) &&
     m.sq.u !== 'interrupted' && m.sq.u !== 'declined' ? m.sq : null;
 
   function showActionOverlay(r) {
@@ -16039,7 +16104,7 @@
       actionFrame = null;
       return;
     }
-    const track = ((modOn('SAIN') || modOn('COMET')) && gestureTrack(r, m.pid, true)) || [];
+    const track = (tacticsOn() && gestureTrack(r, m.pid, true)) || [];
     const last = lastAt(track, r.at), recent = [];
     for (let i = last; i >= 0 && r.at - track[i].t < GESTURE_MS; i--) {
       if (track[i].action === 'FacedThreatToCover' && r.at - track[i].t >= 450) continue;
@@ -16176,7 +16241,8 @@
       }
       return;
     }
-    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.') : T('No decision details recorded.')); return; }
+    if (!got.ev.length) { sideNone(box, got.state === 'error' ? T('Could not load decision details.')
+      : got.state === 'none' && !sainSays ? T('COMET\'s decisions weren\'t recorded in this raid. To record them, set "comet": true under "history" in the server\'s config.jsonc.') : T('No decision details recorded.')); return; }
     const { event: move, choice } = recentMove(got.ev, last, at);
     const d = move && move.d, selected = choice && choice.d;
     const decision = d && (d.decision || (selected && selected.decision));
@@ -16454,7 +16520,8 @@
           }
         }
         if (reports && !rows.length || !reports && (!rows.length || rows.every(e => e.d.schema == null)))
-          results.appendChild(mk('p', 'winNote', T('This archive contains a summary of the original recording.')));
+          results.appendChild(mk('p', 'winNote', r.nativeTactics ? T('This archive contains a summary of the original recording.')
+            : T('For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.')));
       } catch (err) {
         if (controller.signal.aborted || box.cometInspector !== state) return;
         results.replaceChildren(cometButton(T('Retry'), load));

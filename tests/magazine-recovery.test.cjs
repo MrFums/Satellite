@@ -33,7 +33,7 @@ function viewer({ live = false, fr = false, mods = ['SAIN'], prefs = {} } = {}) 
      let dirty = false;
      ({ brainOf, currentAction, behaviourOf, actionOf, addEvents, drawMags,
         reset() { eventsSeen.clear(); magNow.clear(); } })`
-  ].join('\n'), { replay: live ? null : {}, T: key => words[key] || key, modOn: name => mods.includes(name),
+  ].join('\n'), { replay: live ? null : {}, T: key => words[key] || key, modOn: name => mods.includes(name), tacticsOn: () => mods.includes('SAIN') || mods.includes('COMET'), sainSays: true,
     prefs, ctx, performance, vw: 4000, vh: 4000, offFloor: () => false, toScreen: (x, y) => [1000 + x, 1000 + y] });
   result.icons = () => { icons.length = 0; result.drawMags(1); return icons.slice(); };
   return result;
@@ -63,7 +63,7 @@ test('legacy replay uses only confirmed treatment intervals from the same bot', 
   const markers = [{ pid: 'a', ly: 'OrbitBrainLayer' }, { pid: 'b', ly: 'OrbitBrainLayer' }];
   const a = new Map([['UsingFirstAid', [{ t: 10, on: true }, { t: 20, on: false }]],
     ['UsingStim', [{ t: 30, on: true }]]]);
-  const r = { lines: [JSON.stringify({ markers })], times: [15], activities: { bots: new Map([['a', a]]) } };
+  const r = { nativeTactics: true, lines: [JSON.stringify({ markers })], times: [15], activities: { bots: new Map([['a', a]]) } };
   assert.deepEqual(Array.from(read(r, 0).markers, m => m.med), ['UsingFirstAid', undefined]);
   for (const t of [9, 20, 30, 45]) { r.times[0] = t; assert.equal(read(r, 0).markers[0].med, undefined); }
   r.times[0] = 15;

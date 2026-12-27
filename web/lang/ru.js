@@ -1,5 +1,14 @@
 // Satellite's words in this language, keyed by the page's English (see web/lang.js). New words: python tools/lang_keys.py check.
 fumsLang({
+"What has happened in the raid, in a panel beside this list: what squads did together, what was picked up, and what ORBIT's ghosts did.": "Что произошло в рейде, в панели рядом со списком: что отряды делали сообща, что подобрали и что делали призраки ORBIT.",
+"What each squad is doing together. Press one, or a bot in one, to see its members.": "Что делает каждый отряд вместе. Нажми на отряд или на бота в нём, чтобы увидеть его состав.",
+"COMET actions": "Действия COMET",
+"For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.": "Для полной диагностики перед записью включите Extended replay data в COMET и history.cometDebug в Satellite.",
+"What each bot is doing, under its name, as the mod deciding for it has it (SAIN, ORBIT, COMET...).": "Что делает каждый бот, под его именем, как это видит мод, решающий за него (SAIN, ORBIT, COMET...).",
+"Under each bot's marker, always: what it is doing now, as SAIN, COMET, ORBIT, QuestingBots or Phobos has it (looting, heading for a quest, in a fight). Off: only by the pointer and in the Raid list.": "Под маркером каждого бота, всегда: что он делает сейчас по данным SAIN, COMET, ORBIT, QuestingBots или Phobos (лутает, идёт к квесту, в бою). Выкл.: только при наведении и в списке рейда.",
+"A small badge by each bot for what it's doing this moment, as SAIN or COMET has it: pushing (red), falling back (blue), reloading (amber), healing (green), throwing a grenade (orange), getting to cover (grey).": "Небольшой значок у каждого бота о том, что он делает в этот момент, по данным SAIN или COMET: давит (красный), отходит (синий), перезаряжается (янтарный), лечится (зелёный), бросает гранату (оранжевый), идёт в укрытие (серый).",
+"By each bot of the squad you point at or follow: its part in what COMET has the squad doing (Flanking, Covering a teammate), under its marker.": "У каждого бота отряда, на которого вы наводите или за которым следите: его роль в том, что COMET поручил отряду (обход с фланга, прикрытие товарища), под маркером.",
+"Over each bot while its squad carries out a COMET tactic: its part in it in a word (Support, Flank, Crossfire, Storm...), for every squad, not only the one pointed at.": "Над каждым ботом, пока его отряд выполняет тактику COMET: его роль в ней одним словом (Поддержка, Фланг, Перекрёстный огонь, Штурм...), для каждого отряда, а не только для выбранного.",
 "Holding position": "Удерживает позицию",
 "Waiting for an objective": "Ждёт назначения цели",
 "Looking for loot in the area": "Ищет добычу поблизости",
@@ -1037,7 +1046,7 @@ fumsLang({
 "Map scans by Fums,": "Снимки карт: Fums,",
 "Use, share and change them with credit. Not for sale.": "Используйте, делитесь и изменяйте с указанием автора. Не продавать.",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov принадлежит Battlestate Games. Satellite — фанатский мод, они его не делали и не поддерживают.",
-"Satellite 1.2.0, made by Fums. Press for the credits and the map licence": "Satellite 1.2.0, автор: Fums. Нажмите, чтобы увидеть авторов и лицензию карт",
+"Satellite 2.0.0, made by Fums. Press for the credits and the map licence": "Satellite 2.0.0, автор: Fums. Нажмите, чтобы увидеть авторов и лицензию карт",
 "Transits": "Переходы",
 "Transit": "Переход",
 "Transit to {map}": "Переход на {map}",

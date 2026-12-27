@@ -21,7 +21,7 @@ namespace Satellite.Client
     {
         public const string Guid = "com.fums.satellite";
         public const string Name = "Fums-Satellite";
-        public const string Version = "1.2.0";
+        public const string Version = "2.0.0";
 
         private const string PushRoute = "/satellite/api/push";
 
@@ -143,6 +143,9 @@ namespace Satellite.Client
                 Events.Tick(World.InRaid());
                 _pushLink.Tick(Time.unscaledDeltaTime);
                 _thingsLink.Tick(Time.unscaledDeltaTime);
+#if COMET
+                CometLog.Tick(Time.unscaledDeltaTime);
+#endif
                 Things.Tick(this, _watchers > 0 && !_failed);
 
                 _wait -= Time.unscaledDeltaTime;
@@ -385,7 +388,18 @@ namespace Satellite.Client
                 }
 
                 to.Append(']');
-                if (SainReplay.Connected) to.Append(",\"gestures\":1,\"sainReplay\":1");
+                var gestures = false;
+#if SAIN_TACTICS
+                if (SainReplay.Connected)
+                {
+                    to.Append(",\"sainReplay\":1");
+                    gestures = true;
+                }
+#endif
+#if COMET
+                gestures |= Brains.GestureEvents;
+#endif
+                if (gestures) to.Append(",\"gestures\":1");
             }
 
             if (raid)
@@ -449,6 +463,10 @@ namespace Satellite.Client
                     var read = JObject.Parse(answer);
                     _watchers = read.Value<int?>("w") ?? 0;
                     _slow = (read.Value<int?>("slow") ?? 0) > 0;
+#if COMET
+                    // COMET's decisions, for the raid's recording (see CometLog)
+                    CometLog.Mode = read.Value<int?>("cm") ?? 0;
+#endif
                     // the kinds of marker the server's config keeps off the page
                     if (read["off"] is JArray off)
                     {

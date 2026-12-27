@@ -1,5 +1,14 @@
 // Satellite's words in this language, keyed by the page's English (see web/lang.js). New words: python tools/lang_keys.py check.
 fumsLang({
+"What has happened in the raid, in a panel beside this list: what squads did together, what was picked up, and what ORBIT's ghosts did.": "レイドで起きたこと（このリスト横のパネル）：分隊が連携して行ったこと、拾われたもの、ORBITのゴーストの行動。",
+"What each squad is doing together. Press one, or a bot in one, to see its members.": "各分隊が一緒に行っていること。分隊、またはその中のボットを押すとメンバーが表示されます。",
+"COMET actions": "COMETのアクション",
+"For full diagnostics, enable COMET Extended replay data and Satellite history.cometDebug before recording.": "詳細な診断には、記録前に COMET の Extended replay data と Satellite の history.cometDebug を有効にしてください。",
+"What each bot is doing, under its name, as the mod deciding for it has it (SAIN, ORBIT, COMET...).": "各ボットが何をしているかを名前の下に、判断している MOD の表現で（SAIN、ORBIT、COMET など）。",
+"Under each bot's marker, always: what it is doing now, as SAIN, COMET, ORBIT, QuestingBots or Phobos has it (looting, heading for a quest, in a fight). Off: only by the pointer and in the Raid list.": "各ボットのマーカーの下に常に：SAIN、COMET、ORBIT、QuestingBots、Phobosによる現在の行動（ルート中、タスクへ移動中、戦闘中）。オフ：ポインターとレイドリストのみ。",
+"A small badge by each bot for what it's doing this moment, as SAIN or COMET has it: pushing (red), falling back (blue), reloading (amber), healing (green), throwing a grenade (orange), getting to cover (grey).": "各ボットの横に、今何をしているかを示す小さなバッジ（SAIN か COMET による）：前進（赤）、後退（青）、リロード（琥珀）、治療（緑）、グレネードを投げる（橙）、遮蔽物へ移動（灰）。",
+"By each bot of the squad you point at or follow: its part in what COMET has the squad doing (Flanking, Covering a teammate), under its marker.": "指している、または追っているボットの分隊の各メンバーについて、COMETが分隊にさせていることの中での役割（側面攻撃、味方の援護など）をマーカーの下に表示します。",
+"Over each bot while its squad carries out a COMET tactic: its part in it in a word (Support, Flank, Crossfire, Storm...), for every squad, not only the one pointed at.": "分隊が COMET の戦術を実行している間、各ボットの上に：その中での役割を一語で（援護、側面、十字砲火、突入…）、指している分隊だけでなくすべての分隊に。",
 "Holding position": "持ち場を維持中",
 "Waiting for an objective": "次の目標を待っている",
 "Looking for loot in the area": "周辺の戦利品を捜索中",
@@ -1017,7 +1026,7 @@ fumsLang({
 "Map scans by Fums,": "マップ撮影：Fums、",
 "Use, share and change them with credit. Not for sale.": "クレジット表記のうえ使用・共有・改変可。販売は不可。",
 "Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod and is not made or backed by them.": "Escape from Tarkov は Battlestate Games のものです。Satellite はファンが作った MOD で、同社が制作・支援したものではありません。",
-"Satellite 1.2.0, made by Fums. Press for the credits and the map licence": "Satellite 1.2.0、作者 Fums。押すとクレジットとマップのライセンス",
+"Satellite 2.0.0, made by Fums. Press for the credits and the map licence": "Satellite 2.0.0、作者 Fums。押すとクレジットとマップのライセンス",
 "Transits": "トランジット",
 "Transit": "トランジット",
 "Transit to {map}": "{map}へのトランジット",

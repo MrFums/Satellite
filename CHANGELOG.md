@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 What's new since 1.1.1. The SPT 5.0 version's page and fixes, brought back to SPT 4.1.
 
@@ -8,18 +8,18 @@ What's new since 1.1.1. The SPT 5.0 version's page and fixes, brought back to SP
 - Cash shows how much can spawn, in its own currency
 - Raid list puts PMC teams together and says which mod is running each bot
 - Raid timer in the top bar, and team numbers in the kill feed
-- SAIN's combat tactics show on the live map and in replays: quick peeks, squad roles, why they push (by Chazut)
 - Ghost hearing shows which ORBIT bots heard a sound and which went to look (by Chazut)
 - ORBIT goals say what the squad's there to do, and loot goals show the area they cover
 - A Fika raid with friends is one raid in Raid history instead of one each
 - Raid history's list comes in pages, and a raid's Overview has a map of the kills and paths
 - Raid history has its own switches in `config.jsonc` for loot, locks, bot details and so on
-- Satellite doesn't record COMET's own events any more, tactics come from SAIN. Old replays still play
 - Settings have their own window, the same on the live map and in Raid history
 - New settings for full item names, hiding loot spawn points and keeping every container on the map when zoomed out
 - On phones the Raid list has its own button
 - The map runs a lot faster, mostly on phones and in Firefox
 - The map stays sharp while you zoom
+- Transits show on the map all the time now, like the extracts. Before, they only turned up once you were in a raid, and never in one on a Fika headless
+- Fixed the Halloween Labs add-on having no extracts, containers or loot spots on the map
 - Fixed bots killed on a mounted gun still showing as alive (#9)
 - Fixed the map jumping out of the building when you go up the stairs
 
