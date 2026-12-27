@@ -1,0 +1,31 @@
+<Project>
+
+  <!-- SPT5 or SPT41, and who says what squads and bots do in a fight (SainTactics, in Directory.Build.props):
+       COMET: COMET, as a mod of its own. SAIN_TACTICS: SAIN itself. On 5.0 it can be both. -->
+  <PropertyGroup Condition="'$(SptIs5)' == 'true'">
+    <DefineConstants>$(DefineConstants);SPT5</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SptIs41)' == 'true'">
+    <DefineConstants>$(DefineConstants);SPT41</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SainTactics)' == 'true'">
+    <DefineConstants>$(DefineConstants);SAIN_TACTICS</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SptIs5)' == 'true' Or '$(SainTactics)' != 'true'">
+    <DefineConstants>$(DefineConstants);COMET</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SainTactics)' != 'true'">
+    <Compile Remove="SainReplay.cs;SainSquads.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SptIs5)' == 'true'">
+    <Compile Remove="**/*.Spt41.cs;$(SharedDir)/*.Spt41.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SptIs41)' == 'true'">
+    <Compile Remove="**/*.Spt5.cs;$(SharedDir)/*.Spt5.cs" />
+  </ItemGroup>
+
+  <Target Name="CheckSpt" BeforeTargets="BeforeBuild;CoreCompile" Condition="'$(Spt)' != ''">
+    <Error Condition="'$(SptIs5)' != 'true' And '$(SptIs41)' != 'true'" Text="-p:Spt takes 5.0 or 4.1, not '$(Spt)'." />
+  </Target>
+
+</Project>

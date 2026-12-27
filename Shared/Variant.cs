@@ -365,7 +365,11 @@ namespace Satellite.Shared
         {
             try
             {
+#if SPT5
                 var controller = RaidSeasons() ?? Seasons.Controller;
+#else
+                var controller = Seasons.Controller;
+#endif
                 return controller != null ? controller.Season.ToString() : null;
             }
             catch (Exception)
@@ -374,6 +378,7 @@ namespace Satellite.Shared
             }
         }
 
+#if SPT5
         private static ISeasonsController RaidSeasons()
         {
             try
@@ -419,6 +424,7 @@ namespace Satellite.Shared
 
             return "the raid's " + Say(raid) + "; the static one " + Say(any);
         }
+#endif
 
         internal static bool Snowy(string season)
         {

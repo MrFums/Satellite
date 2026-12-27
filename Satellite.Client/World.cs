@@ -54,19 +54,27 @@ namespace Satellite.Client
             // own name doesn't already say it ("scav (PMC)")
             public string MainName;
             // a bot: how hard it is ("easy" to "impossible"), SAIN's personality for it, the brain layer deciding
-            // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move COMET
-            // has it making in a fight
+            // for it now, whether ORBIT has it parked as a ghost, what ORBIT has it heading for, and the move
+            // SAIN or COMET has it making in a fight
             public string Difficulty;
             public string Personality;
             public string Layer;
             public string Decision;
+#if SAIN_TACTICS
+            public string Treatment;
+#endif
             public bool Ghost;
             public string Objective;
             // why ORBIT has it leaving the raid ("loot ≥ 400k₽"): null while it isn't
             public string Leaving;
-            public string Tactic;
-            public Brains.Squad Squad;
             public int Band;
+#if SAIN_TACTICS
+            public SainSquads.Role? Squad;
+#endif
+#if COMET
+            public string Tactic;
+            public Brains.Squad CometSquad;
+#endif
             public bool HasHeading;
             public float HeadingX;
             public float HeadingY;
@@ -178,7 +186,7 @@ namespace Satellite.Client
         internal static readonly Dictionary<string, long> Ids = new Dictionary<string, long>();
         internal static readonly Dictionary<string, float> Born = new Dictionary<string, float>();
 
-        // What the last full report spent asking the bot mods (ORBIT's news, COMET's squads) and reading each bot, and
+        // What the last full report spent asking the bot mods (ORBIT's news, the squads) and reading each bot, and
         // how many came into the raid since the last report: for the plugin's meter.
         internal static double ModsMs, ThinkMs;
         internal static int Arrived;
@@ -290,8 +298,11 @@ namespace Satellite.Client
                 }
 
                 dot.Layer = Brains.Layer(bot);
-                dot.Decision = Brains.Decision(player, bot);
                 dot.Ghost = Brains.Ghost(player.ProfileId);
+#if SAIN_TACTICS
+                dot.Treatment = dot.Ghost || dot.Was != null ? null : Brains.CurrentTreatment(bot);
+#endif
+                dot.Decision = Brains.SampleDecision(player, bot, dot.Layer, dot.Ghost);
                 dot.Objective = Brains.Objective(player.ProfileId);
                 dot.Leaving = string.IsNullOrEmpty(dot.Objective) ? null : Brains.Leaving(player.ProfileId);
                 // the moment ORBIT has it leave, and why: an event ("orbit.leave", {"why":...}), once for each reason
@@ -308,8 +319,13 @@ namespace Satellite.Client
                     });
                 }
 
+#if SAIN_TACTICS
+                dot.Squad = SainSquads.Sample(player.ProfileId, player.Profile?.Nickname, dot.Ghost);
+#endif
+#if COMET
                 dot.Tactic = Brains.Tactic(player.ProfileId);
-                dot.Squad = Brains.SquadOf(player.ProfileId);
+                dot.CometSquad = Brains.SquadOf(player.ProfileId);
+#endif
                 dot.HasHeading = Brains.Heading(player.ProfileId, out dot.HeadingX, out dot.HeadingY, out dot.HeadingZ);
                 // QuestingBots or Phobos, for a bot ORBIT says nothing about
                 dot.ObjectiveBy = null;
@@ -395,7 +411,9 @@ namespace Satellite.Client
                 Ids.Clear();
                 Born.Clear();
                 Shots.Forget();
+#if SPT5
                 ByRaidId.Clear();
+#endif
                 KeysCarried.Forget();
                 Recorded.Forget();
                 Brains.ForgetDecisions();
@@ -419,7 +437,9 @@ namespace Satellite.Client
             Alive.Clear();
             foreach (var player in world.AllAlivePlayersList)
             {
-                if (player == null)
+                // (the game never takes a bot that dies on a mounted gun off this list: Player.OnDead lets go of the gun
+                // and skips OnDeadCoroutine, which does it. Its health says it's dead)
+                if (player == null || Dead(player))
                 {
                     continue;
                 }
@@ -623,6 +643,7 @@ namespace Satellite.Client
                     loaded.Add(assembly.GetName().Name);
                 }
 
+#if SPT5
                 // SPT 5.0 (game 1.x): Black Division, the RUAF (vsRF) and civilians are the game's own now, so their
                 // switches are always offered; the mods only bring the RUAF's remnant
                 has.Add("Black Division");
@@ -632,6 +653,23 @@ namespace Satellite.Client
                 {
                     has.Add("RUAF Remnant");
                 }
+#else
+                if (loaded.Contains("BlackDiv"))
+                {
+                    has.Add("Black Division");
+                }
+
+                if (loaded.Contains("RUAFComeHomePlugin"))
+                {
+                    has.Add("RUAF");
+                    has.Add("RUAF Remnant");
+                }
+
+                if (loaded.Contains("ManimalTerminalClient"))
+                {
+                    has.Add("Civilian");
+                }
+#endif
 
                 if (loaded.Contains("UNTARGHPlugin"))
                 {
@@ -660,6 +698,13 @@ namespace Satellite.Client
         // "at":[east,north,height] where they died,"ka":where the killer stood,"self":1 when they killed themselves}
         private const System.Reflection.BindingFlags Kept = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
 
+#if SPT41
+        private static readonly System.Reflection.FieldInfo LastDamage = typeof(Player).GetField("LastDamageInfo", Kept);
+        private static readonly System.Reflection.FieldInfo LastPart = typeof(Player).GetField("LastBodyPart", Kept);
+        private static readonly System.Reflection.FieldInfo LastHit = typeof(Player).GetField("LastAggressor", Kept);
+#endif
+
+#if SPT5
         // Somebody's profile id by their number in this raid (SPT 5.0's game says who fired, or threw, by that).
         // Kept once asked: a number is never another's in the same raid.
         private static readonly Dictionary<int, string> ByRaidId = new Dictionary<int, string>();
@@ -692,6 +737,7 @@ namespace Satellite.Client
                 return null;
             }
         }
+#endif
 
         private static void Killed(Player dead, Dot dot)
         {
@@ -714,13 +760,26 @@ namespace Satellite.Client
 
                 try
                 {
-                    // (SPT 5.0: the game's own properties; 4.1 read them by name, as the game kept them to itself)
+#if SPT5
                     var info = dead.LastDamageInfo;
                     var item = info != null ? info.Weapon : null;
                     weapon = item != null ? RichText.Plain(item.LocalizedShortName()) : null;
                     part = dead.LastBodyPart.ToString();
                     var aggressor = dead.LastAggressor;
                     gas = info != null && info.DamageType.ToString() == "HotGases" && aggressor == null;
+#else
+                    // the game keeps these to itself: read by name
+                    var info = LastDamage != null ? LastDamage.GetValue(dead) : null;
+                    var kept = info != null ? info.GetType() : null;
+                    var item = (kept != null ? (kept.GetField("Weapon") != null ? kept.GetField("Weapon").GetValue(info)
+                        : kept.GetProperty("Weapon") != null ? kept.GetProperty("Weapon").GetValue(info, null) : null) : null) as EFT.InventoryLogic.Item;
+                    weapon = item != null ? RichText.Plain(item.LocalizedShortName()) : null;
+                    part = LastPart != null ? Convert.ToString(LastPart.GetValue(dead)) : null;
+                    var aggressor = LastHit != null ? LastHit.GetValue(dead) as IPlayer : null;
+                    var kind = kept == null ? null : kept.GetField("DamageType") != null ? kept.GetField("DamageType").GetValue(info)
+                        : kept.GetProperty("DamageType") != null ? kept.GetProperty("DamageType").GetValue(info, null) : null;
+                    gas = kind != null && kind.ToString() == "HotGases" && aggressor == null;
+#endif
                     if (aggressor != null && aggressor.ProfileId == dead.ProfileId && string.IsNullOrEmpty(killer))
                     {
                         self = true;
@@ -879,7 +938,7 @@ namespace Satellite.Client
             }
         }
 
-        private static bool Dead(Player player)
+        internal static bool Dead(Player player)
         {
             try
             {
@@ -1466,7 +1525,9 @@ namespace Satellite.Client
             var began = Meter.Elapsed.TotalMilliseconds;
             if (!BrainsOff)
             {
+#if COMET
                 Brains.Sort();
+#endif
                 Ghosts.Tick();
             }
 
@@ -1668,7 +1729,8 @@ namespace Satellite.Client
             }
 
             // a bot. "df": how hard; "ps": SAIN's personality; "ly": the brain layer deciding for it; "gh": parked
-            // by ORBIT as a ghost; "ob": what ORBIT has it heading for; "cm": the move COMET has it making
+            // by ORBIT as a ghost; "ob": what ORBIT has it heading for; "cm": the move COMET has it making;
+            // "med": what it is treating itself with
             if (!BrainsOff && dot.Player != null)
             {
                 if (!string.IsNullOrEmpty(dot.Difficulty))
@@ -1696,6 +1758,14 @@ namespace Satellite.Client
                     Text(to, dot.Decision);
                 }
 
+#if SAIN_TACTICS
+                if (dot.Treatment != null)
+                {
+                    to.Append(",\"med\":");
+                    Text(to, dot.Treatment);
+                }
+#endif
+
                 if (dot.Ghost)
                 {
                     to.Append(",\"gh\":1");
@@ -1714,13 +1784,15 @@ namespace Satellite.Client
                     Text(to, dot.Leaving);
                 }
 
+#if COMET
                 if (!string.IsNullOrEmpty(dot.Tactic))
                 {
                     to.Append(",\"cm\":");
                     Text(to, dot.Tactic);
                 }
+#endif
 
-                // "bg": the band of bots it goes about with; "sq": what COMET has that squad doing together
+                // "bg": the band of bots it goes about with; "sq": what SAIN or COMET has that squad doing together
                 if (dot.Band != 0)
                 {
                     to.Append(",\"bg\":").Append(dot.Band);
@@ -1756,11 +1828,23 @@ namespace Satellite.Client
                     to.Append(']');
                 }
 
-                if (dot.Squad != null)
+#if SAIN_TACTICS
+                if (dot.Squad is SainSquads.Role role)
                 {
                     to.Append(",\"sq\":");
-                    Brains.Write(to, dot.Squad, null);
+                    role.Write(to);
                 }
+#endif
+#if COMET
+#if SAIN_TACTICS
+                else
+#endif
+                if (dot.CometSquad != null)
+                {
+                    to.Append(",\"sq\":");
+                    Brains.Write(to, dot.CometSquad, null);
+                }
+#endif
             }
 
             to.Append('}');

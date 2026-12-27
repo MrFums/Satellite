@@ -35,7 +35,7 @@ public partial class LiveMapRoute
     // COMET's decisions for the raid's recording (see CometRecord): nothing without recording
     private string? CometLinked(string id, byte[] body)
     {
-#if RECORDING
+#if RECORDING && COMET
         return CometTaken(id, body) ? "{\"saved\":true}" : null;
 #else
         return null;

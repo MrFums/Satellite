@@ -11,6 +11,7 @@ examples/*.mp4
 
 # This PC's SPT folder
 spt-path.txt
+spt41-path.txt
 
 # Other people's code, kept for reading
 _References/

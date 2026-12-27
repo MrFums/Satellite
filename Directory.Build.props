@@ -1,0 +1,40 @@
+<Project>
+
+  <!-- One codebase for two versions of SPT. Which one is built: -p:Spt=5.0 (when nothing is said) or -p:Spt=4.1.
+       build.ps1 builds both. In the code that's #if SPT5 / #if SPT41; a file for one version only has it in its name
+       (Link.Spt5.cs, Link.Spt41.cs) and the project files leave the other one's out. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Satellite.Client' Or '$(MSBuildProjectName)' == 'Satellite.Server'">
+    <Spt Condition="'$(Spt)' == ''">5.0</Spt>
+    <SptIs5 Condition="'$(Spt)' == '5.0'">true</SptIs5>
+    <SptIs41 Condition="'$(Spt)' == '4.1'">true</SptIs41>
+
+    <!-- the mod's version on each (Shared/Build.cs has them too; build.ps1 checks they're the same) -->
+    <Version Condition="'$(SptIs5)' == 'true'">2.0.1</Version>
+    <Version Condition="'$(SptIs41)' == 'true'">2.0.1</Version>
+
+    <!-- Squad tactics, door tactics and combat actions from SAIN itself (SainReplay, SainSquads, the readers in Brains).
+         Done, but it needs a SAIN that sends them, and that isn't out yet. false: none of it is compiled in, nothing
+         looks for it in SAIN, the page doesn't mention it, and COMET (as a mod of its own) says what squads do, as
+         before. true, with that SAIN out: SAIN says it, and on 4.1, where COMET is then part of SAIN, COMET's own
+         part is left out (see Directory.Build.targets). -->
+    <SainTactics Condition="'$(SainTactics)' == ''">false</SainTactics>
+
+    <!-- each version's build in a folder of its own, so neither is ever made from the other's leftovers -->
+    <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/obj/$(Spt)/</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <OutputPath>$(MSBuildProjectDirectory)/bin/$(Spt)/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+
+    <!-- your SPT folders: spt-path.txt (5.0) and spt41-path.txt (4.1), both gitignored, or -p:SPTPath=D:\SPT -->
+    <SptPathFile Condition="'$(SptIs5)' == 'true'">$(MSBuildThisFileDirectory)spt-path.txt</SptPathFile>
+    <SptPathFile Condition="'$(SptIs41)' == 'true'">$(MSBuildThisFileDirectory)spt41-path.txt</SptPathFile>
+    <SPTPath Condition="'$(SPTPath)' == '' And Exists('$(SptPathFile)')">$([System.IO.File]::ReadAllText('$(SptPathFile)').Trim())</SPTPath>
+  </PropertyGroup>
+
+  <!-- the map scanner and the season switch (not in the public repo) are for SPT 5.0 only -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Satellite.Scanner' Or '$(MSBuildProjectName)' == 'Satellite.SeasonSwitch'">
+    <SptIs5>true</SptIs5>
+  </PropertyGroup>
+
+</Project>

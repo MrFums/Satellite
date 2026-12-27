@@ -711,7 +711,12 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 #if !RECORDING
         text = Regex.Replace(text, @"\r?\n  // Raid history:[^\n]*\r?\n  ""history"": \{.*?\r?\n  \},", "", RegexOptions.Singleline);
 #endif
-        return text;
+        // what only one SPT's build has: between "// #if COMET" and "// #endif" lines, which are never written out
+#if COMET
+        return Regex.Replace(text, @"[ \t]*// #(?:if COMET|endif)[ \t]*\r?\n", "");
+#else
+        return Regex.Replace(text, @"[ \t]*// #if COMET[ \t]*\r?\n.*?// #endif[ \t]*\r?\n", "", RegexOptions.Singleline);
+#endif
     }
 
     // An update never overwrites the owner's config, so what a newer version adds would never be in it. Each option (and
@@ -731,7 +736,11 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
             var nl = text.Contains("\r\n") ? "\r\n" : "\n";
             var added = new List<string>();
+#if COMET
             var old = !theirs.ContainsKey("configVersion");
+#else
+            var old = false;
+#endif
             foreach (var (name, value) in ours)
             {
                 if (!theirs.ContainsKey(name))
@@ -995,7 +1004,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
     // A report with what config.jsonc turns off taken out. A full report loses those markers, and their ids are kept so
     // the fast reports until the next full one lose them too; it also says which kinds are off, for the page.
-    private static readonly string[] BrainFields = ["df", "ps", "ly", "gh", "ob", "cm", "bg", "sq", "og", "os", "ch"];
+    private static readonly string[] BrainFields = ["df", "ps", "ly", "dc", "med", "gh", "ob", "cm", "bg", "sq", "og", "os", "ch"];
 
     // ---- what happened in the raid --------------------------------------------------------------------------------
     // A full report may bring events: "rid" the raid they belong to, "clk" its clock now (ms), "ev" the ones since the
@@ -1028,7 +1037,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         {
             if (events[i] is not JsonObject one || one["n"] is not JsonValue n || !n.TryGetValue<long>(out _)
                 || one["k"] is not JsonValue k || !k.TryGetValue<string>(out var kind)
-                || (noBrains && kind.StartsWith("comet.", StringComparison.Ordinal))
+                || (noBrains && (kind.StartsWith("sain.", StringComparison.Ordinal) || kind.StartsWith("comet.", StringComparison.Ordinal)))
                 || (noBrains && kind.StartsWith("orbit.", StringComparison.Ordinal))
                 || !EventKept(one, kind, off))
             {
@@ -1182,7 +1191,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string LiveCut(Session session, string report) =>
         LayerCut(Cut(report, LiveOnlyOff(), Off, session.LiveBlocked, blocked => session.LiveBlocked = blocked), LiveOnlyLayersOff(), LayersOff);
 
-    // what bots are like and are up to, out of a full report: the markers' fields and COMET's and ORBIT's events
+    // what bots are like and are up to, out of a full report: the markers' fields and SAIN's, COMET's and ORBIT's events
     private static void DropBrains(JsonObject node)
     {
         if (node["markers"] is JsonArray all)
@@ -1212,7 +1221,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     }
 
     private static bool IsBrainEvent(string kind) =>
-        kind.StartsWith("comet.", StringComparison.Ordinal) || kind.StartsWith("orbit.", StringComparison.Ordinal);
+        kind.StartsWith("sain.", StringComparison.Ordinal) || kind.StartsWith("comet.", StringComparison.Ordinal)
+        || kind.StartsWith("orbit.", StringComparison.Ordinal);
 
     // A full report on its way to the live pages or the recording, the layers off there said ("layersOff", all) and,
     // with "brains" among the ones only that side keeps off (off), what bots are up to taken out. Nothing to do while
@@ -1647,8 +1657,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string _mapsPrint = "";
     private static readonly TimeSpan LookAgain = TimeSpan.FromSeconds(10);
 
-    // SPT 5.0: every location has one map, the game's own; no versions (see MapFor)
-    private const bool OneMapPerLocation = true;
+    // SPT 5.0: every location has one map, the game's own; no versions (see MapFor). On 4.1 the backport mods swap in
+    // versions of a map, each with its own
+#if SPT5
+    private static readonly bool OneMapPerLocation = true;
+#else
+    private static readonly bool OneMapPerLocation = false;
+#endif
 
     // the map folders with a meta.json, and when each was written
     private string MapsPrint()
@@ -2505,6 +2520,12 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                 html = html.Replace($"\"{name}\"", $"\"{name}?v={stamp}\"");
             }
 
+            // the version it shows, and which SPT this is (SPT41 in livemap.js): one page for both
+            html = html.Replace("<!--version-->", Build.Version).Replace("<!--spt-->", Build.Spt[1..4]);
+#if SPT41
+            // (padlocked crates came with the newer game: this file isn't in 4.1's zip)
+            html = html.Replace("<script src=\"padlocks.js\"></script>", "");
+#endif
             await context.Response.WriteAsync(html, cancellationToken);
             return;
         }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-spt="<!--spt-->">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -76,7 +76,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
 <div id="toasts"></div>
 
 <header id="bar" class="ui">
-  <button id="brand" type="button" title="Satellite 2.0.0, made by Fums. Press for the credits and the map licence"><img src="icon.svg" alt="" width="30" height="30"><b class="word">Satellite</b><span class="ver">2.0.0</span></button>
+  <button id="brand" type="button" title="Satellite, made by Fums. Press for the credits and the map licence"><img src="icon.svg" alt="" width="30" height="30"><b class="word">Satellite</b><span class="ver"><!--version--></span></button>
   <!-- the two sides of Satellite, one lit: the live map of the raid being played, and the raids played before -->
   <nav id="modeNav" data-rec aria-label="Live map or raid history"><a id="modeLive" href="./" title="The live map of the raid being played">Live map</a><a id="histRaids" href="raids/" title="The raids played before: to watch again and look into">Raid history</a></nav>
   <div id="status" title=""><span id="dot"></span><span id="statusText">Connecting…</span></div>
@@ -273,10 +273,10 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
         <label class="row" title="Loot a started quest wants found in raid, marked with a tick in its own colour wherever it lies, whatever it's worth, and FIR in a container's list. In a raid only."><input type="checkbox" id="optFirItems"><span>Found-in-raid needs</span></label>
         <label class="row"><input type="checkbox" id="optQuestPlaces"><span>Quest places</span></label>
         <label class="row sub" title="Off: the places of every quest, started or not."><input type="checkbox" id="optMyQuestPlaces"><span>Only my quests' places</span></label>
-        <label class="row" title="Things the main story (the story chapters) sends you for, in their own colour: apart from the traders' quest items."><input type="checkbox" id="optStoryItems"><span>Story items</span></label>
-        <label class="row" title="The places the main story sends you to, in the story items' colour."><input type="checkbox" id="optStoryPlaces"><span>Story places</span></label>
+        <label class="row" data-spt5 title="Things the main story (the story chapters) sends you for, in their own colour: apart from the traders' quest items."><input type="checkbox" id="optStoryItems"><span>Story items</span></label>
+        <label class="row" data-spt5 title="The places the main story sends you to, in the story items' colour."><input type="checkbox" id="optStoryPlaces"><span>Story places</span></label>
         <label class="row" title="In a Fika raid: the quest items and places of the friends in it too, each saying whose quest it is."><input type="checkbox" id="optFriendQuests"><span>Friends' quests</span></label>
-        <div class="legend"><span><b class="star">★</b>Quest place</span><span><b class="quest">!</b>Quest item</span><span><b class="quest story">!</b>Story item</span></div>
+        <div class="legend"><span><b class="star">★</b>Quest place</span><span><b class="quest">!</b>Quest item</span><span data-spt5><b class="quest story">!</b>Story item</span></div>
       </details>
       <div class="segHead">My quests</div>
       <div id="questList"></div>
@@ -361,7 +361,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
         <label class="row" id="optOrbitLinesRow" title="Show the recorded destinations of all bots, including ordinary travel."><input type="checkbox" id="optOrbitLines"><span>Lines to where all are heading</span></label>
         <label class="row sub" title="At the end of each line: what the bot is going there for."><input type="checkbox" id="optOrbitNames"><span>Say what for, at the place</span></label>
         <label class="row" title="A fight between ORBIT's ghosts (bots parked far from every player, fought out without the game): a ⚔ where it was, for half a minute."><input type="checkbox" id="optOrbitFights"><span>Ghost fights</span></label>
-        <label class="row" title="When a ghost hears shots: a big pale blue circle round it, as wide as it could hear, for a few seconds. These can be hundreds of metres across."><input type="checkbox" id="optOrbitHear"><span>Hearing circles</span></label>
+        <label class="row" title="A gold diamond marks the sound. Blue arcs show which bots heard it. Green arrows show which bots decided to investigate."><input type="checkbox" id="optOrbitHear"><span>Ghost hearing</span></label>
 
       </details>
       <details class="group" data-group="replays" data-rec open>
@@ -507,7 +507,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
       </details>
       <div id="about">
         <img src="icon.svg" alt="" width="32" height="32">
-        <div><b>Satellite</b> <span class="ver">2.0.0</span><br><small>by <b>Fums</b></small></div>
+        <div><b>Satellite</b> <span class="ver"><!--version--></span><br><small>by <b>Fums</b></small></div>
       </div>
       <p class="credit">Map scans by Fums, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>.</p>
       <p class="credit">Use, share and change them with credit. Not for sale.</p>
@@ -521,7 +521,7 @@ try { if (sessionStorage.getItem('swap')) { sessionStorage.removeItem('swap'); v
   <span id="scaleBar" hidden></span>
   <span id="cursorAt"></span>
   <span id="playerAt"></span>
-  <button id="credit" type="button" title="Satellite 2.0.0, made by Fums. Press for the credits and the map licence">Satellite · © Fums</button>
+  <button id="credit" type="button" title="Satellite, made by Fums. Press for the credits and the map licence">Satellite · © Fums</button>
 </footer>
 
 <div id="hint" class="ui">H hide controls · M menu · P raid · L loot · Q quests · / find</div>

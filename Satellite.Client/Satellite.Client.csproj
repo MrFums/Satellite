@@ -1,47 +1,71 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The game plugin: reports the raid to the server mod, which shows it in the browser over the map's picture.
-       (The pictures are taken by the separate map scanner, Satellite.Scanner.) SPT 5.0: the game is IL2CPP, so this
-       is a BepInEx 6 IL2CPP plugin on .NET 10, built against the interop assemblies BepInEx makes on the game's first
-       launch. Build it with build.ps1, which passes your SPT folder. -->
+       (The pictures are taken by the separate map scanner, Satellite.Scanner.) Built for SPT 5.0 or 4.1 (-p:Spt, see
+       Directory.Build.props); build.ps1 builds both.
+       SPT 5.0: the game is IL2CPP, so it's a BepInEx 6 plugin on .NET 10, built against the interop assemblies BepInEx
+       makes on the game's first launch. SPT 4.1: a BepInEx 5 plugin on the game's own .NET (Framework 4.7.2). -->
   <PropertyGroup>
-    <SharedDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\Shared'))</SharedDir>
-  </PropertyGroup>
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <SharedDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../Shared'))</SharedDir>
+    <TargetFramework Condition="'$(SptIs5)' == 'true'">net10.0</TargetFramework>
+    <TargetFramework Condition="'$(SptIs41)' == 'true'">net472</TargetFramework>
     <AssemblyName>Satellite.Client</AssemblyName>
     <RootNamespace>Satellite.Client</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
-    <Version>2.0.0</Version>
-    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>none</DebugType>
     <!-- Don't put this PC's folder path into the built DLL. -->
     <PathMap>$(MSBuildProjectDirectory)=/_/,$(SharedDir)=/_shared/</PathMap>
-
-    <!-- your SPT folder: spt-path.txt (gitignored), or pass -p:SPTPath=D:\SPT (build.ps1 does) -->
-    <SPTPath Condition="'$(SPTPath)' == '' And Exists('$(MSBuildThisFileDirectory)..\spt-path.txt')">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\spt-path.txt').Trim())</SPTPath>
-    <BepInEx>$(SPTPath)\BepInEx</BepInEx>
+    <BepInEx>$(SPTPath)/BepInEx</BepInEx>
+    <Managed>$(SPTPath)/EscapeFromTarkov_Data/Managed</Managed>
   </PropertyGroup>
 
   <!-- what the scanner uses too: compiled into both -->
   <ItemGroup>
-    <Compile Include="$(SharedDir)\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="$(SharedDir)/*.cs" Link="Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Reference Include="$(BepInEx)\core\BepInEx.Core.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\BepInEx.Unity.Common.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\Il2CppInterop.Runtime.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\Il2CppInterop.Common.dll" Private="false" />
-    <Reference Include="$(BepInEx)\core\0Harmony.dll" Private="false" />
-    <Reference Include="$(BepInEx)\plugins\sptushonka\SPTushonka.Common.dll" Private="false" />
-    <Reference Include="$(BepInEx)\plugins\sptushonka\SPTushonka.Reflection.dll" Private="false" />
-    <Reference Include="$(BepInEx)\interop\*.dll" Private="false" />
+  <!-- COMET as a mod of its own: only where there is one (see COMET in Directory.Build.targets) -->
+  <ItemGroup Condition="'$(SptIs41)' == 'true' And '$(SainTactics)' == 'true'">
+    <Compile Remove="Brains.Comet.*.cs;CometLog.*.cs;CometActionSamples.*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(SptIs5)' == 'true'">
+    <Reference Include="$(BepInEx)/core/BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/BepInEx.Unity.Common.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(BepInEx)/core/0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInEx)/plugins/sptushonka/SPTushonka.Common.dll" Private="false" />
+    <Reference Include="$(BepInEx)/plugins/sptushonka/SPTushonka.Reflection.dll" Private="false" />
+    <Reference Include="$(BepInEx)/interop/*.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(SptIs41)' == 'true'">
+    <Reference Include="BepInEx" HintPath="$(BepInEx)/core/BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInEx)/core/0Harmony.dll" Private="false" />
+    <Reference Include="Assembly-CSharp" HintPath="$(Managed)/Assembly-CSharp.dll" Private="false" />
+    <!-- only because the game's Player class names it -->
+    <Reference Include="DissonanceVoip" HintPath="$(Managed)/DissonanceVoip.dll" Private="false" />
+    <!-- only because the game's airdrop class is built on it -->
+    <Reference Include="Sirenix.Serialization" HintPath="$(Managed)/Sirenix.Serialization.dll" Private="false" />
+    <Reference Include="Comfort" HintPath="$(Managed)/Comfort.dll" Private="false" />
+    <Reference Include="Comfort.Unity" HintPath="$(Managed)/Comfort.Unity.dll" Private="false" />
+    <Reference Include="UnityEngine" HintPath="$(Managed)/UnityEngine.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(Managed)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AIModule" HintPath="$(Managed)/UnityEngine.AIModule.dll" Private="false" />
+    <Reference Include="UnityEngine.PhysicsModule" HintPath="$(Managed)/UnityEngine.PhysicsModule.dll" Private="false" />
+    <Reference Include="UnityEngine.TerrainModule" HintPath="$(Managed)/UnityEngine.TerrainModule.dll" Private="false" />
+    <Reference Include="UnityEngine.ImageConversionModule" HintPath="$(Managed)/UnityEngine.ImageConversionModule.dll" Private="false" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(Managed)/Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="websocket-sharp" HintPath="$(Managed)/websocket-sharp.dll" Private="false" />
+    <Reference Include="ItemComponent.Types" HintPath="$(Managed)/ItemComponent.Types.dll" Private="false" />
+    <Reference Include="System.Net.Http" HintPath="$(Managed)/System.Net.Http.dll" Private="false" />
+    <Reference Include="spt-common" HintPath="$(BepInEx)/plugins/spt/spt-common.dll" Private="false" />
   </ItemGroup>
 
 </Project>

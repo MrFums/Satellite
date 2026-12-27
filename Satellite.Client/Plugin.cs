@@ -1,16 +1,19 @@
 using System;
-using System.Collections;
 using System.Net.Http;
 using System.Text;
-using System.Text.Json;
 using System.Threading.Tasks;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using BepInEx.Unity.IL2CPP;
+#if SPT5
 using BepInEx.Unity.IL2CPP.Configuration;
+#endif
 using Satellite.Shared;
+#if SPT5
 using SPTushonka.Common.Http;
+#else
+using SPT.Common.Http;
+#endif
 using UnityEngine;
 
 namespace Satellite.Client
@@ -19,20 +22,12 @@ namespace Satellite.Client
     // above, which comes with the server mod (taken beforehand by the map scanner); the markers are read from the game.
     // While no page is open it only asks the server, every couple of seconds, whether one is; a raid then costs
     // nothing. The page only looks: nothing in the game can be changed from it.
-    //
-    // SPT 5.0: the game is IL2CPP, so this is a BepInEx 6 plugin. It isn't a MonoBehaviour itself: its per-frame work
-    // (4.1's Update) and its coroutines run on Runner, a MonoBehaviour of its own put into the game.
-    [BepInPlugin(Guid, Name, Version)]
-    // (it reads SPTushonka's connection to the server, so after it when both load)
-    [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.SoftDependency)]
-    // (and after SAIN when it's here: its squads' shared contacts and voice lines are looked in on as the plugin loads,
-    // so SAIN has to be loaded by then)
-    [BepInDependency("me.sol.sain", BepInDependency.DependencyFlags.SoftDependency)]
-    public class Plugin : BasePlugin
+    // (Its start, and how it gets its frames, is in Plugin.Spt5.cs and Plugin.Spt41.cs.)
+    public partial class Plugin
     {
         public const string Guid = "com.fums.satellite";
         public const string Name = "Fums-Satellite";
-        public const string Version = "2.0.0";
+        public const string Version = Build.Version;
 
         private const string PushRoute = "/satellite/api/push";
 
@@ -43,11 +38,6 @@ namespace Satellite.Client
         private const float FullGap = 1f;
         // between reports while the server only records the raid
         private const float SlowGap = 0.25f;
-
-        internal static new ManualLogSource Log;
-
-        // the MonoBehaviour the plugin's work runs on
-        private Runner _runner;
 
         private ConfigEntry<bool> _enabled;
         private ConfigEntry<int> _rate;
@@ -87,10 +77,10 @@ namespace Satellite.Client
         private int _sequence;
         private bool _saidBroken;
 
-        public override void Load()
+        // as the plugin starts, once Log is there
+        private void Begin()
         {
-            Log = base.Log;
-            Variant.Log = base.Log;
+            Variant.Log = Log;
             try
             {
                 Hooks.Apply();
@@ -110,7 +100,7 @@ namespace Satellite.Client
 
             // A Fika headless host: nobody plays it, so the server never offers it as a game to watch, but the raid is
             // shown from what it says (see FikaHost on the server)
-            Headless = IL2CPPChainloader.Instance.Plugins.ContainsKey("com.fika.headless") || NoGraphics();
+            Headless = Installed("com.fika.headless") || NoGraphics();
             try
             {
                 var fika = Type.GetType("Fika.Core.Main.Utils.FikaBackendUtils, Fika.Core", false);
@@ -120,12 +110,6 @@ namespace Satellite.Client
             {
                 _fikaServer = null;
             }
-
-            // (BasePlugin.AddComponent puts the type into the game first, then adds it to an object of BepInEx's own
-            // that's never unloaded)
-            _runner = AddComponent<Runner>();
-            _runner.Plugin = this;
-            Log.LogInfo($"{Name} {Version} loaded.");
         }
 
         // a game started with no graphics (a headless server): -batchmode or -nographics on its command line, or Unity
@@ -148,12 +132,6 @@ namespace Satellite.Client
             {
                 return false;
             }
-        }
-
-        // runs a coroutine on the plugin's MonoBehaviour (a C# iterator: the interop wraps it for the game)
-        internal Coroutine StartCoroutine(IEnumerator work)
-        {
-            return _runner.StartCoroutine(work);
         }
 
         internal static bool Headless;
@@ -189,7 +167,7 @@ namespace Satellite.Client
             }
         }
 
-        // every frame, from Runner
+        // every frame
         internal void Tick()
         {
             if (_enabled.Value && OpenPressed(_open.Value))
@@ -204,9 +182,12 @@ namespace Satellite.Client
 
             try
             {
+                Events.Tick(World.InRaid());
                 _pushLink.Tick(Time.unscaledDeltaTime);
                 _thingsLink.Tick(Time.unscaledDeltaTime);
+#if COMET
                 CometLog.Tick(Time.unscaledDeltaTime);
+#endif
                 Things.Tick(this, _watchers > 0 && !_failed);
 
                 _wait -= Time.unscaledDeltaTime;
@@ -243,7 +224,7 @@ namespace Satellite.Client
         }
 
         // The key went down with its other keys held. Not BepInEx's own test, which says no while any other key is
-        // held: the key to walk forward, say. (Read from Windows, not Unity's Input: see Keys.)
+        // held: the key to walk forward, say. (See Keys.)
         private bool OpenPressed(KeyboardShortcut keys)
         {
             if (keys.MainKey == KeyCode.None || !Keys.Down(keys.MainKey))
@@ -277,14 +258,13 @@ namespace Satellite.Client
             KeyCode.LeftControl, KeyCode.RightControl, KeyCode.LeftShift, KeyCode.RightShift, KeyCode.LeftAlt, KeyCode.RightAlt
         };
 
-        // the page, at the address the game itself uses for its server: so it's right on another PC's server too.
-        // (Opened by Windows, as a link is: Unity's Application.OpenURL may not be there in the 5.0 game.)
+        // the page, at the address the game itself uses for its server: so it's right on another PC's server too
         private void OpenMap(string page)
         {
             try
             {
                 var url = RequestHandler.Host.TrimEnd('/') + "/satellite/" + page;
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                OpenLink(url);
                 Log.LogInfo($"Opened the map: {url}");
             }
             catch (Exception e)
@@ -338,7 +318,6 @@ namespace Satellite.Client
             var to = _report;
             to.Length = 0;
             var raid = World.InRaid();
-            Events.Tick(raid);
             World.Watched = watched && raid;
             var location = raid ? World.Location() : null;
             // out of a raid, once: everything that's looked up by name in the other mods, so no raid pays for it
@@ -456,7 +435,18 @@ namespace Satellite.Client
                 }
 
                 to.Append(']');
-                if (Brains.GestureEvents) to.Append(",\"gestures\":1");
+                var gestures = false;
+#if SAIN_TACTICS
+                if (SainReplay.Connected)
+                {
+                    to.Append(",\"sainReplay\":1");
+                    gestures = true;
+                }
+#endif
+#if COMET
+                gestures |= Brains.GestureEvents;
+#endif
+                if (gestures) to.Append(",\"gestures\":1");
             }
 
             if (raid)
@@ -465,7 +455,7 @@ namespace Satellite.Client
                 World.Me(to);
                 to.Append(",\"markers\":");
                 World.FullMarkers(to);
-                // what happened since the last full report (after the markers: making those reads what COMET said)
+                // what happened since the last full report (after the markers: making those reads what SAIN and COMET said)
                 Events.Take(to);
                 Shots.Take(to);
                 Planes.Take(to);
@@ -517,39 +507,28 @@ namespace Satellite.Client
 
                     _lastAnswer = answer;
 
-                    using var doc = JsonDocument.Parse(answer);
-                    var read = doc.RootElement;
-                    _watchers = Whole(read, "w");
-                    _slow = Whole(read, "slow") > 0;
+                    using var read = new Answer(answer);
+                    _watchers = read.Whole("w");
+                    _slow = read.Whole("slow") > 0;
+#if COMET
                     // COMET's decisions, for the raid's recording (see CometLog)
-                    CometLog.Mode = Whole(read, "cm");
+                    CometLog.Mode = read.Whole("cm");
+#endif
                     // the kinds of marker the server's config keeps off the page
-                    if (read.TryGetProperty("off", out var off) && off.ValueKind == JsonValueKind.Array)
+                    if (read.Words("off") is { } kinds)
                     {
-                        var kinds = new System.Collections.Generic.HashSet<string>();
-                        foreach (var kind in off.EnumerateArray())
-                        {
-                            kinds.Add(kind.ValueKind == JsonValueKind.String ? kind.GetString() : kind.GetRawText());
-                        }
-
                         World.ServerOff(kinds);
                     }
 
                     // and the layers of what lies about that it keeps off
-                    if (read.TryGetProperty("layers", out var layers) && layers.ValueKind == JsonValueKind.Array)
+                    if (read.Words("layers") is { } layersOff)
                     {
-                        var layersOff = new System.Collections.Generic.HashSet<string>();
-                        foreach (var layer in layers.EnumerateArray())
-                        {
-                            layersOff.Add(layer.ValueKind == JsonValueKind.String ? layer.GetString() : layer.GetRawText());
-                        }
-
                         Things.ServerOff(layersOff);
                         World.BrainsOff = layersOff.Contains("brains");
                     }
 
                     // which of the server's maps this raid is on, when it was asked
-                    var key = read.TryGetProperty("key", out var named) && named.ValueKind == JsonValueKind.String ? named.GetString() : null;
+                    var key = read.Text("key");
                     if (!string.IsNullOrEmpty(key))
                     {
                         Variant.Resolve(raid, key);
@@ -567,12 +546,6 @@ namespace Satellite.Client
                     _sending = false;
                 }
             });
-        }
-
-        // a whole number in the server's answer (0: not there, or not a number)
-        private static int Whole(JsonElement from, string name)
-        {
-            return from.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) ? n : 0;
         }
 
         // Sent with the game's own connection to the server (its address, its session), without SPT's request log
@@ -620,23 +593,6 @@ namespace Satellite.Client
 
                 done(ok, answer);
             });
-        }
-    }
-
-    // The plugin's MonoBehaviour, put into the game when the plugin loads (SPT 5.0: a BasePlugin has no Update of its
-    // own). Its frames are the plugin's; its coroutines are the loot report's (see Things).
-    internal sealed class Runner : MonoBehaviour
-    {
-        // (set right after it's added; a managed field, kept by the interop for as long as the object lives)
-        internal Plugin Plugin;
-
-        public Runner(IntPtr pointer) : base(pointer)
-        {
-        }
-
-        private void Update()
-        {
-            Plugin?.Tick();
         }
     }
 

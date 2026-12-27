@@ -1,9 +1,11 @@
-# Builds Satellite (the server mod and the game plugin), makes the release zips in dist\, and copies the mod
-# into your SPT folder.
-#   .\build.ps1 -SPTPath D:\SPT
-#   .\build.ps1 -SPTPath D:\SPT -NoInstall      (build and zip only)
-#   .\build.ps1 -SPTPath D:\SPT -NoMaps         (only the zip without maps: quicker, for trying a change)
-#   .\build.ps1 -SPTPath D:\SPT -NoRecording    (without raid recording: no Recorder, History tab or replays.
+# Builds Satellite (the server mod and the game plugin), makes the release zips in dist\<spt>\, and copies the mod
+# into your SPT folder. One codebase for SPT 5.0 and 4.1: it builds both, or the one asked for.
+#   .\build.ps1                                  (both, each with the SPT folder in its path file, see below)
+#   .\build.ps1 -Spt 4.1                         (only that one)
+#   .\build.ps1 -Spt 5.0 -SPTPath D:\SPT
+#   .\build.ps1 -NoInstall      (build and zip only)
+#   .\build.ps1 -NoMaps         (only the zip without maps: quicker, for trying a change)
+#   .\build.ps1 -NoRecording    (without raid recording: no Recorder, History tab or replays.
 #                                               Raid history is in every release since 1.1.0, so it's built by
 #                                               default; -Recording is still accepted and changes nothing)
 #   .\build.ps1 -Addons Factory-Classic,Laboratory-Halloween2026
@@ -22,9 +24,11 @@
 # ones for the mods they have: a version of a map ("Interchange~backport") or a map that isn't the game's
 # ("Terminal"). An add-on zip holds only SPT_Runtime\user\mods\Satellite\maps\<map>. Factory's day and night maps of
 # one version go in one zip ("factory4_day~classic" and "factory4_night~classic": Satellite-Addon-Factory-Classic).
-# The plugin is built against the game's own DLLs, so it needs your SPT folder. Instead of -SPTPath you can put the folder's path in a file called spt-path.txt next to this
-# script, or in the SPT_PATH environment variable.
+# The plugin is built against the game's own DLLs, so it needs your SPT folder. Put the folder's
+# path in a file next to this script, spt-path.txt for 5.0 and spt41-path.txt for 4.1, or in the SPT_PATH and
+# SPT41_PATH environment variables, or give it with -SPTPath (with -Spt, as it's one version's).
 param(
+    [ValidateSet('5.0', '4.1')] [string[]] $Spt = @('5.0', '4.1'),
     [string] $SPTPath = '',
     [switch] $NoInstall,
     [switch] $NoMaps,
@@ -38,32 +42,54 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $name = 'Satellite'
-if (-not $SPTPath) { $SPTPath = $env:SPT_PATH }
-$pathFile = Join-Path $root 'spt-path.txt'
+
+# more than one: this script again for each, so a build never has the other's settings
+if ($Spt.Count -gt 1) {
+    if ($SPTPath) { throw '-SPTPath is one version''s folder: say which with -Spt 5.0 or -Spt 4.1.' }
+    if ($Addons.Count) { throw '-Addons are one version''s maps: say which with -Spt 5.0 or -Spt 4.1.' }
+    $each = @{} + $PSBoundParameters
+    $each.Remove('Spt') | Out-Null
+    foreach ($one in $Spt) {
+        Write-Host "SPT $one"
+        & $PSCommandPath @each -Spt $one
+    }
+    return
+}
+
+$spt5 = $Spt[0] -eq '5.0'
+$sptFor = $Spt[0]
+if (-not $SPTPath) { $SPTPath = if ($spt5) { $env:SPT_PATH } else { $env:SPT41_PATH } }
+$pathName = if ($spt5) { 'spt-path.txt' } else { 'spt41-path.txt' }
+$pathFile = Join-Path $root $pathName
 if (-not $SPTPath -and (Test-Path -LiteralPath $pathFile)) { $SPTPath = (Get-Content -LiteralPath $pathFile -TotalCount 1).Trim() }
 if (-not $SPTPath -or -not (Test-Path (Join-Path $SPTPath 'EscapeFromTarkov_Data'))) {
-    throw 'Point the script at your SPT folder (the one with EscapeFromTarkov_Data in it): -SPTPath D:\SPT, or put the path in spt-path.txt.'
+    throw "Point the script at your SPT $sptFor folder (the one with EscapeFromTarkov_Data in it): -Spt $sptFor -SPTPath D:\SPT, or put the path in $pathName."
 }
 # SPT 5.0: the game is IL2CPP, and the plugin is built against the interop assemblies BepInEx 6 makes the first time
 # the game starts, and against the server's own DLLs (SPT 5.0 has no NuGet packages)
-if (-not (Test-Path (Join-Path $SPTPath 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'))) {
+$isFive = Test-Path (Join-Path $SPTPath 'BepInEx\core\BepInEx.Unity.IL2CPP.dll')
+if ($spt5 -and -not $isFive) {
     throw "$SPTPath isn't an SPT 5.0 folder (no BepInEx\core\BepInEx.Unity.IL2CPP.dll)."
 }
-if (-not (Test-Path (Join-Path $SPTPath 'BepInEx\interop\Assembly-CSharp.dll'))) {
+if (-not $spt5 -and $isFive) { throw "$SPTPath is an SPT 5.0 folder, not a 4.1 one." }
+if ($spt5 -and -not (Test-Path (Join-Path $SPTPath 'BepInEx\interop\Assembly-CSharp.dll'))) {
     throw "No BepInEx\interop in $SPTPath yet: start the game once, so BepInEx makes it, then build again."
 }
-if (-not (Test-Path (Join-Path $SPTPath 'SPT_Runtime\SPTarkov.Server.Core.dll'))) {
+if ($spt5 -and -not (Test-Path (Join-Path $SPTPath 'SPT_Runtime\SPTarkov.Server.Core.dll'))) {
     throw "No SPT_Runtime\SPTarkov.Server.Core.dll in $SPTPath."
 }
 
 $serverProject = Join-Path $root "$name.Server\$name.Server.csproj"
 $clientProject = Join-Path $root "$name.Client\$name.Client.csproj"
 
-$version = ([xml](Get-Content -LiteralPath $serverProject)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-$metadataVersion = Select-String -LiteralPath (Join-Path $root "$name.Server\ModMetadata.cs") -Pattern 'Version Version \{ get; init; \} = new\("(.+)"\)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-$pluginVersion = Select-String -LiteralPath (Join-Path $root "$name.Client\Plugin.cs") -Pattern 'const string Version = "(.+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-if ($metadataVersion -ne $version -or $pluginVersion -ne $version) {
-    throw "Version mismatch: $name.Server.csproj $version, ModMetadata.cs $metadataVersion, Plugin.cs $pluginVersion."
+# the version: Directory.Build.props has it for the DLLs, Shared\Build.cs for the code
+$props = Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw
+$is = if ($spt5) { 'SptIs5' } else { 'SptIs41' }
+$version = [regex]::Match($props, "<Version Condition=`"'\$\($is\)' == 'true'`">([\d.]+)</Version>").Groups[1].Value
+$inCode = [regex]::Matches((Get-Content -LiteralPath (Join-Path $root 'Shared\Build.cs') -Raw), 'string Version = "([\d.]+)"')
+$codeVersion = $inCode[$(if ($spt5) { 0 } else { 1 })].Groups[1].Value
+if (-not $version -or $codeVersion -ne $version) {
+    throw "Version mismatch for SPT ${sptFor}: Directory.Build.props $version, Shared\Build.cs $codeVersion."
 }
 
 $addonsOnly = $Addons.Count -gt 0
@@ -84,22 +110,22 @@ if (-not $NoMaps) {
     if ($LASTEXITCODE -ne 0) { throw "Pillow is needed to make the maps' tiles WebP: $python -m pip install pillow (or build with -NoMaps)." }
 }
 
-$dist = Join-Path $root 'dist'
+$dist = Join-Path $root "dist\$sptFor"
 if (-not $addonsOnly) {
-    & $dotnet build $serverProject -c Release --nologo "-p:SPTPath=$SPTPath" "-p:Recording=$(if ($NoRecording) { 'false' } else { 'true' })"
+    & $dotnet build $serverProject -c Release --nologo "-p:Spt=$sptFor" "-p:SPTPath=$SPTPath" "-p:Recording=$(if ($NoRecording) { 'false' } else { 'true' })"
     if ($LASTEXITCODE -ne 0) { throw 'Server build failed.' }
-    $serverDll = Join-Path $root "$name.Server\bin\Release\$name.Server.dll"
+    $serverDll = Join-Path $root "$name.Server\bin\$sptFor\$name.Server.dll"
 
     # the plugin compiles against the game's own DLLs, from the SPT folder
-    & $dotnet build $clientProject -c Release --nologo "-p:SPTPath=$SPTPath"
+    & $dotnet build $clientProject -c Release --nologo "-p:Spt=$sptFor" "-p:SPTPath=$SPTPath"
     if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
-    $clientDll = Join-Path $root "$name.Client\bin\Release\$name.Client.dll"
+    $clientDll = Join-Path $root "$name.Client\bin\$sptFor\$name.Client.dll"
 
     # the map scanner: for making the maps, never published, so it's installed here but kept out of dist\ and the zip
     # (it isn't in the public repo, so a build without it skips this)
     $scannerProject = Join-Path $root "$name.Scanner\$name.Scanner.csproj"
     $scannerDll = $null
-    if (Test-Path -LiteralPath $scannerProject) {
+    if ($spt5 -and (Test-Path -LiteralPath $scannerProject)) {
         & $dotnet build $scannerProject -c Release --nologo "-p:SPTPath=$SPTPath"
         if ($LASTEXITCODE -ne 0) { throw 'Scanner build failed.' }
         $scannerDll = Join-Path $root "$name.Scanner\bin\Release\$name.Scanner.dll"
@@ -112,6 +138,8 @@ if (-not $addonsOnly) {
     New-Item -ItemType Directory -Force $mod | Out-Null
     Copy-Item -LiteralPath $serverDll -Destination $mod
     Copy-Item -LiteralPath (Join-Path $root 'web') -Destination $mod -Recurse
+    # (the padlocked crates came with the newer game)
+    if (-not $spt5) { Remove-Item -LiteralPath (Join-Path $mod 'web\padlocks.js') }
     if ($NoRecording) {
         # the page without raid recording (see RECORDING in livemap.js)
         $page = Join-Path $mod 'web\livemap.js'
@@ -155,6 +183,8 @@ function Label([string] $loc) {
 # and a version of Customs goes by the map's name, not its location id ("bigmap~classic": "Customs-Classic")
 function AddonZip([string] $loc) {
     if ($loc -match '^factory4_(day|night)(~.+)$') { return "$name-Addon-$(Label ('factory' + $Matches[2]))" }
+    # (Tutorial-Backport's location on 4.1: by what it is, not its id)
+    if (-not $spt5 -and $loc -ceq 'Sandbox_start') { return "$name-Addon-Tutorial" }
     if ($loc -match '^bigmap(~.+)$') { return "$name-Addon-$(Label ('customs' + $Matches[1]))" }
     "$name-Addon-$(Label $loc)"
 }
@@ -239,6 +269,11 @@ function PackTiles([string] $mapsDir, [switch] $Shrink) {
 # Labyrinth and Terminal are in the game's list but not open to raids in SPT 5.0's database yet; their maps stay in.)
 $gameMaps = 'bigmap', 'factory4_day', 'factory4_night', 'factory_event', 'Icebreaker', 'Interchange', 'laboratory', 'laboratory_dark', 'laboratory_event',
     'Labyrinth', 'Lighthouse', 'RezervBase', 'Sandbox', 'Sandbox_high', 'Sandbox_start', 'Shoreline', 'TarkovStreets', 'Terminal', 'Woods'
+if (-not $spt5) {
+    $gameMaps = 'bigmap', 'factory4_day', 'factory4_night', 'Interchange', 'laboratory', 'Labyrinth', 'Lighthouse',
+        'RezervBase', 'Sandbox', 'Sandbox_high', 'Shoreline', 'TarkovStreets', 'Woods'
+}
+$addonsFile = Join-Path $root $(if ($spt5) { 'addons.json' } else { 'addons.spt41.json' })
 $addonFolders = @()
 $snowMaps = @()
 $mapsFrom = Join-Path $SPTPath "SPT_Runtime\user\mods\$name\maps"
@@ -265,9 +300,9 @@ if (-not $NoMaps) {
         [pscustomobject]$entry
     }
     $json = ConvertTo-Json -InputObject ([ordered]@{ addons = @($catalog) }) -Depth 4
-    [IO.File]::WriteAllText((Join-Path $root 'addons.json'), $json + "`n", (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($addonsFile, $json + "`n", (New-Object Text.UTF8Encoding $false))
 }
-if (-not $addonsOnly -and (Test-Path -LiteralPath (Join-Path $root 'addons.json'))) { Copy-Item -LiteralPath (Join-Path $root 'addons.json') -Destination $mod }
+if (-not $addonsOnly -and (Test-Path -LiteralPath $addonsFile)) { Copy-Item -LiteralPath $addonsFile -Destination (Join-Path $mod 'addons.json') }
 
 # the mod without its maps first, then the same with the game's own maps added
 if (-not $addonsOnly) { Pack $stage (Join-Path $dist "$name-$version-NoMaps.zip") }

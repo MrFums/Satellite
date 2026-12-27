@@ -237,6 +237,13 @@ public partial class LiveMapRoute
                     .Select(s => (s.Template, s.ItemDistribution, Chance: s.Probability ?? 1d, Forced: true, Always: false, s.LocationId)));
             foreach (var (template, distribution, chance, isForced, isAlways, place) in points)
             {
+#if SPT41
+                if (template?.Position == null)
+                {
+                    continue;
+                }
+
+#endif
                 if (template?.Items == null)
                 {
                     continue;
@@ -309,7 +316,11 @@ public partial class LiveMapRoute
                     list.Add(new JsonArray(tpl, Math.Round(share, 4)));
                 }
 
+#if SPT5
                 var at = template.Position;
+#else
+                var at = template.Position.Value;
+#endif
                 var entry = new JsonArray(Math.Round(Convert.ToDouble(at.X), 2), Math.Round(Convert.ToDouble(at.Z), 2),
                     Math.Round(Convert.ToDouble(at.Y), 2), 0.0, list);
                 // the ones left out: how many, and their shares together (so a list that isn't whole says so)

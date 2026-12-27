@@ -999,8 +999,9 @@ public partial class LiveMapRoute
             if (KindOf(id) == "money" && item.Properties is { StackMaxSize: > 1 } stack
                 && stack.StackMinRandom is { } fewest && stack.StackMaxRandom is { } most && most > 0)
             {
-                var cap = stack.StackMaxSize;
-                entry["sr"] = new JsonArray(Math.Min(fewest, cap), Math.Min(Math.Max(fewest, most), cap));
+                // (byte and int? on SPT 4.1, plain numbers on 5.0)
+                int low = fewest, high = most, cap = (int?)stack.StackMaxSize ?? high;
+                entry["sr"] = new JsonArray(Math.Min(low, cap), Math.Min(Math.Max(low, high), cap));
             }
 
             if (item.Properties?.QuestItem == true)

@@ -39,17 +39,28 @@ public partial class LiveMapRoute
         ["5704e554d2720bac5b8b456e"] = "Shoreline",
         ["5714dc692459777137212e12"] = "TarkovStreets",
         ["5704e3c2d2720bac5b8b4567"] = "Woods",
+#if SPT5
         // the game's own since 1.x (SPT 5.0): add-ons on 4.1, or new
         ["69af492a4819ea4ba10a69c5"] = "Icebreaker",
         ["65cc8f81a9aac3e77d0cfd3e"] = "Terminal",
         ["6a294a5b5eb5f9a1700417b7"] = "laboratory_dark",
         ["68236e8153654e8c1200798a"] = "Sandbox_start"
+#endif
     };
 
-    // A quest's name in its own text (5.0 quests carry it, as {"en":{"<id> name":...}}), for one the locales don't name:
-    // SPT 4.1's QuestName is gone
+    // What SPT 5.0's quests say that 4.1's don't: the main story's (the game's story chapters), and the hidden steps
+    // the game shows nowhere. OwnName: a quest's name in its own data, for one the locales don't name (5.0's carry
+    // their text, as {"en":{"<id> name":...}}).
+#if SPT5
     private static string? OwnName(Quest quest) =>
         quest.Localization?.GetValueOrDefault("en")?.GetValueOrDefault(quest.Id + " name") is { Length: > 0 } name ? name : null;
+    private static bool IsStory(Quest quest) => quest.IsStoryQuest == true;
+    private static bool IsHidden(Quest quest) => quest.NotDisplayedQuest == true;
+#else
+    private static string? OwnName(Quest quest) => quest.QuestName is { Length: > 0 } name ? name : null;
+    private static bool IsStory(Quest quest) => false;
+    private static bool IsHidden(Quest quest) => false;
+#endif
 
     // The location a quest is on, by the name the plugin and the page know it by. The game's own are listed above; a
     // location a mod adds is known once it's been captured (its meta.json has the game's id for it, "lid").
@@ -235,7 +246,7 @@ public partial class LiveMapRoute
         var found = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, quest) in templates.Quests)
         {
-            if (quest.IsStoryQuest != true)
+            if (!IsStory(quest))
             {
                 continue;
             }
@@ -397,7 +408,7 @@ public partial class LiveMapRoute
         foreach (var status in statuses ?? [])
         {
             if (status.Status != QuestStatusEnum.Started || !templates.Quests.TryGetValue(status.QId, out var quest)
-                || quest.NotDisplayedQuest == true // a hidden step: the game shows it nowhere
+                || IsHidden(quest) // a hidden step: the game shows it nowhere
                 || TitleOf(quest.Id.ToString(), text) is not { } title)
             {
                 continue;
@@ -450,7 +461,7 @@ public partial class LiveMapRoute
                 ["trader"] = text(quest.TraderId + " Nickname"),
                 ["goals"] = goals
             };
-            if (quest.IsStoryQuest == true)
+            if (IsStory(quest))
             {
                 started["story"] = 1;
             }
@@ -524,7 +535,7 @@ public partial class LiveMapRoute
                     {
                         foreach (var zone in GoalOf(condition).Zones)
                         {
-                            (quest.IsStoryQuest == true ? story : traders).Add(zone);
+                            (IsStory(quest) ? story : traders).Add(zone);
                             if (!_questZones.ContainsKey(zone))
                             {
                                 _questZones[zone] = TitleOf(questId.ToString(), Text) ?? "";

@@ -9,12 +9,15 @@ public record ModMetadata : IModMetadata, IModBlazorMetadata
     public string Name { get; init; } = "Satellite";
     public string Author { get; init; } = "Fums";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("2.0.0");
-    public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0-0");
+    public SemanticVersioning.Version Version { get; init; } = new(Build.Version);
+    public SemanticVersioning.Range SptVersion { get; init; } = new(Build.Spt);
     public bool HasPrepatcher { get; init; } = false;
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
     public string? Url { get; init; }
+#if SPT41
+    public bool? IsBundleMod { get; init; } = false;
+#endif
     public string License { get; init; } = "CC-BY-NC-4.0";
 
     // Lists the map under Mod Pages in the launcher and on SPT's web page.

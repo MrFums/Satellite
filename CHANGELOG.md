@@ -1,8 +1,19 @@
 # Changelog
 
-## 2.0.0
+## 2.0.1
 
-For SPT 5.0. Satellite 1.x is for SPT 4.1.
+Same version for SPT 5.0 and SPT 4.1 from here on, both built from the same code.
+
+SPT 5.0:
+
+- Transits show on the map all the time now, like the extracts. Before, they only turned up once you were in a raid, and never in one on a Fika headless
+- Ghost hearing shows which ORBIT bots heard a sound and which went to look (by Chazut)
+
+SPT 4.1:
+
+- Fixed the transits being in the wrong spots on the Classic and Halloween Factory add-ons
+
+## 2.0.0 (SPT 5.0)
 
 - Works with SPT 5.0, with every map rescanned in the new game
 - All 19 maps are in the one zip, no add-ons to download. Icebreaker, Terminal, the tutorial, dark Labs and the infected Factory and Labs are in there too
@@ -20,6 +31,30 @@ For SPT 5.0. Satellite 1.x is for SPT 4.1.
 - On phones the Raid list has its own button
 - The map runs a lot faster, mostly on phones and in Firefox
 - The map stays sharp while you zoom
+- Fixed the map jumping out of the building when you go up the stairs
+
+## 2.0.0 (SPT 4.1)
+
+What's new since 1.1.1. The SPT 5.0 version's page and fixes, brought back to SPT 4.1.
+
+- Hold Shift over a container to see what it can hold, sorted by type. Do it over a bot to see everything it's carrying
+- Cash shows how much can spawn, in its own currency
+- Raid list puts PMC teams together and says which mod is running each bot
+- Raid timer in the top bar, and team numbers in the kill feed
+- Ghost hearing shows which ORBIT bots heard a sound and which went to look (by Chazut)
+- ORBIT goals say what the squad's there to do, and loot goals show the area they cover
+- A Fika raid with friends is one raid in Raid history instead of one each
+- Raid history's list comes in pages, and a raid's Overview has a map of the kills and paths
+- Raid history has its own switches in `config.jsonc` for loot, locks, bot details and so on
+- Settings have their own window, the same on the live map and in Raid history
+- New settings for full item names, hiding loot spawn points and keeping every container on the map when zoomed out
+- On phones the Raid list has its own button
+- The map runs a lot faster, mostly on phones and in Firefox
+- The map stays sharp while you zoom
+- Transits show on the map all the time now, like the extracts. Before, they only turned up once you were in a raid, and never in one on a Fika headless
+- Fixed the Halloween Labs add-on having no extracts, containers or loot spots on the map
+- Fixed Raid history saying "Ended abruptly" when you extracted or died in a raid on a Fika headless
+- Fixed bots killed on a mounted gun still showing as alive (#9)
 - Fixed the map jumping out of the building when you go up the stairs
 
 ## 1.1.1

@@ -31,7 +31,7 @@ public partial class LiveMapRoute
             {
                 if (trader?.Base is { ItemsBuy: not null, LoyaltyLevels: { Count: > 0 } levels } trade)
                 {
-                    traders.Add((trade, levels.Min(l => l.BuyPriceCoefficient)));
+                    traders.Add((trade, levels.Min(l => (double?)l.BuyPriceCoefficient ?? 100)));
                 }
             }
         }

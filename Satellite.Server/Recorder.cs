@@ -832,10 +832,7 @@ public partial class LiveMapRoute
             }
 
             to.LastTick = Now;
-            to.Out.Write(to.LastTick - to.BeganTick);
-            to.Out.Write('\t');
-            to.Out.Write(report);
-            to.Out.Write('\n');
+            ReplayFile.Append(to.Out, to.LastTick - to.BeganTick, report);
         }
     }
 
@@ -964,7 +961,7 @@ public partial class LiveMapRoute
                 }
 
                 SaveAbout(of, false);
-                Pack(rec);
+                ReplayFile.Pack(rec);
                 Trim();
                 // COMET's decisions, packed as one once the last of them are in (they can come a while after the raid)
                 _ = Task.Delay(CometLate).ContinueWith(_ => PackComet(of.Id), TaskScheduler.Default);
@@ -974,19 +971,6 @@ public partial class LiveMapRoute
                 logger.Warning($"[Satellite] Couldn't finish the recording of raid {of.Id}: {ex.Message}");
             }
         });
-    }
-
-    private static void Pack(string rec)
-    {
-        var part = rec + ".gz.part";
-        using (var from = File.OpenRead(rec))
-        using (var to = new GZipStream(File.Create(part), CompressionLevel.Optimal))
-        {
-            from.CopyTo(to);
-        }
-
-        File.Move(part, rec + ".gz", true);
-        File.Delete(rec);
     }
 
     // What's kept, as set on the raid history page (history/keep.json), else config.jsonc's history.keep:
@@ -1213,7 +1197,7 @@ public partial class LiveMapRoute
 
                 known.Remove("live");
                 File.WriteAllText(about, known.ToJsonString());
-                Pack(rec);
+                ReplayFile.Pack(rec);
             }
 
             foreach (var part in Directory.GetFiles(HistoryFolder, "*.part"))

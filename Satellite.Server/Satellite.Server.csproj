@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- Server mod: serves the web map page and the captured maps, and relays what the game plugin sees. -->
+    <!-- Server mod: serves the web map page and the captured maps, and relays what the game plugin sees. Built for
+         SPT 5.0 or 4.1 (-p:Spt, see Directory.Build.props). -->
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
         <RootNamespace>Satellite.Server</RootNamespace>
@@ -8,34 +9,43 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <OutputType>Library</OutputType>
-        <Version>2.0.0</Version>
-        <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <DebugType>none</DebugType>
         <!-- Don't put this PC's folder path into the built DLL. -->
-        <PathMap>$(MSBuildProjectDirectory)=/_/</PathMap>
-
-        <!-- SPT 5.0 has no NuGet packages, so the server's own DLLs are referenced. The SPT folder comes from
-             spt-path.txt (gitignored), or pass -p:SPTPath=D:\SPT (build.ps1 does). -->
-        <SPTPath Condition="'$(SPTPath)' == '' And Exists('$(MSBuildThisFileDirectory)..\spt-path.txt')">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\spt-path.txt').Trim())</SPTPath>
-        <SPTRuntime>$(SPTPath)\SPT_Runtime</SPTRuntime>
+        <SharedDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../Shared'))</SharedDir>
+        <PathMap>$(MSBuildProjectDirectory)=/_/,$(SharedDir)=/_shared/</PathMap>
+        <SPTRuntime>$(SPTPath)/SPT_Runtime</SPTRuntime>
     </PropertyGroup>
 
     <ItemGroup>
-        <FrameworkReference Include="Microsoft.AspNetCore.App" />
-        <Reference Include="$(SPTRuntime)\SPTarkov.Common.dll" Private="false" />
-        <Reference Include="$(SPTRuntime)\SPTarkov.DI.dll" Private="false" />
+        <Compile Include="$(SharedDir)/Build.cs" Link="Shared/Build.cs" />
+    </ItemGroup>
+
+    <!-- SPT 4.1's server, from NuGet -->
+    <ItemGroup Condition="'$(SptIs41)' == 'true'">
+        <PackageReference Include="SPTarkov.Common" Version="4.1.0" />
+        <PackageReference Include="SPTarkov.DI" Version="4.1.0" />
         <!-- Only to keep the map's own requests out of SPT's request log (QuietRequests). -->
-        <Reference Include="$(SPTRuntime)\SPTarkov.Reflection.dll" Private="false" />
-        <Reference Include="$(SPTRuntime)\SPTarkov.Server.Core.dll" Private="false" />
+        <PackageReference Include="SPTarkov.Reflection" Version="4.1.0" />
+        <PackageReference Include="SPTarkov.Server.Core" Version="4.1.0" />
         <!-- Only for the map's link in the launcher's Mod Pages. -->
-        <Reference Include="$(SPTRuntime)\SPTarkov.Server.Web.dll" Private="false" />
-        <Reference Include="$(SPTRuntime)\SemanticVersioning.dll" Private="false" />
-        <Reference Include="$(SPTRuntime)\0Harmony.dll" Private="false" />
+        <PackageReference Include="SPTarkov.Server.Web" Version="4.1.0" />
+    </ItemGroup>
+
+    <!-- SPT 5.0 has no NuGet packages, so the server's own DLLs, from the SPT folder -->
+    <ItemGroup Condition="'$(SptIs5)' == 'true'">
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <Reference Include="$(SPTRuntime)/SPTarkov.Common.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)/SPTarkov.DI.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)/SPTarkov.Reflection.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)/SPTarkov.Server.Core.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)/SPTarkov.Server.Web.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)/SemanticVersioning.dll" Private="false" />
+        <Reference Include="$(SPTRuntime)/0Harmony.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup>
         <!-- The default config.jsonc, written into the mod's folder when the server starts without one. -->
-        <EmbeddedResource Include="..\config.jsonc" LogicalName="Satellite.config.jsonc" />
+        <EmbeddedResource Include="../config.jsonc" LogicalName="Satellite.config.jsonc" />
     </ItemGroup>
 
     <!-- Raid recording (the server's Recorder, the History tab and replays) is built unless -p:Recording=false
@@ -44,7 +54,7 @@
         <DefineConstants>$(DefineConstants);RECORDING</DefineConstants>
     </PropertyGroup>
     <ItemGroup Condition="'$(Recording)' == 'false'">
-        <Compile Remove="Recorder.cs;RaidReviewImport.cs;CometRecord.cs" />
+        <Compile Remove="Recorder.cs;RaidReviewImport.cs;CometRecord.cs;ReplayFile.cs" />
     </ItemGroup>
 
 </Project>

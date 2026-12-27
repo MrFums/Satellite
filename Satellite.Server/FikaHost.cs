@@ -6,7 +6,7 @@ namespace Satellite.Server;
 // A Fika raid is shown from its host's game: the headless, or the player hosting it. Only the host has the raid's real
 // bots (what each one is, what SAIN, ORBIT and COMET have it doing, who killed whom); a player who joined has copies
 // kept in step from the host. So for a player in a raid with a host that reports ("fh":1), the page gets the host's
-// report, with that player's own part from their own game: where they are, their extracts, the map and its season.
+// report, with that player's own part from their own game: where they are, their extracts and transits, the map and its season.
 //
 // The player is found in the host's report by "u", the id each person has in the raid. Their marker becomes the Main
 // Player, named as on their account (a player scav's own name is made up), and is put where their own game says they
@@ -17,7 +17,7 @@ namespace Satellite.Server;
 // its bots are up to added where the player's game knows nothing (HostBots).
 public partial class LiveMapRoute
 {
-    // the player's extracts, numbered apart from the host's markers
+    // the player's extracts and transits, numbered apart from the host's markers
     private const long OwnIdsFrom = 1_000_000_000;
 
     // the bots' minds as a host last said, by profile id, and the bot mods it has
@@ -172,8 +172,8 @@ public partial class LiveMapRoute
 
                 theirs.Remove(one);
                 var kind = one["c"] is JsonValue c && c.TryGetValue<string>(out var k) ? k : "";
-                // the player's own extracts are theirs (below); the headless isn't anybody
-                if (kind == "Extract" || (kind == "Main Player" && host.Headless))
+                // the player's own extracts and transits are theirs (below: a headless has none to say); the headless isn't anybody
+                if (kind is "Extract" or "Transit" || (kind == "Main Player" && host.Headless))
                 {
                     continue;
                 }
@@ -206,7 +206,7 @@ public partial class LiveMapRoute
         {
             foreach (var marker in mine.ToList())
             {
-                if (marker is JsonObject one && one["c"] is JsonValue c && c.TryGetValue<string>(out var kind) && kind == "Extract"
+                if (marker is JsonObject one && one["c"] is JsonValue c && c.TryGetValue<string>(out var kind) && kind is "Extract" or "Transit"
                     && one["id"] is JsonValue id && id.TryGetValue<long>(out var number))
                 {
                     mine.Remove(one);
@@ -223,7 +223,7 @@ public partial class LiveMapRoute
         {
             own["me"] = me.DeepClone();
         }
-        foreach (var field in new[] { "rid", "clk", "ev", "sh", "plane" })
+        foreach (var field in new[] { "rid", "clk", "ev", "sainReplay", "gestures", "sh", "plane" })
         {
             own.Remove(field);
             if (node[field] is { } value)

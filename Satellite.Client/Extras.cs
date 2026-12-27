@@ -41,19 +41,26 @@ namespace Satellite.Client
             }
 
             Recorded.Hook();
+#if SPT5
             Recorded.HookPadlocks();
+#endif
             ContactSharing.Hook();
             After(Types.Find("SAIN.Components.PlayerComponentSpace.PlayerComponent"), "PlayVoiceLine",
                 typeof(Recorded), nameof(Recorded.VoicePlayed));
             // (Grenade has two Explosion: the one with the grenade's item, where it went off and who threw it, is the
-            // one. SPT 5.0: who threw it is their number in the raid, no longer their profile id)
+            // one. Who threw it is their number in the raid on SPT 5.0, their profile id on 4.1)
+#if SPT5
+            var thrower = typeof(int);
+#else
+            var thrower = typeof(string);
+#endif
             try
             {
                 MethodInfo blast = null;
                 foreach (var one in typeof(Grenade).GetMethods(Any))
                 {
                     var said = one.Name == nameof(Grenade.Explosion) ? one.GetParameters() : null;
-                    if (said != null && said.Length >= 4 && said[2].ParameterType == typeof(Vector3) && said[3].ParameterType == typeof(int))
+                    if (said != null && said.Length >= 4 && said[2].ParameterType == typeof(Vector3) && said[3].ParameterType == thrower)
                     {
                         blast = one;
                         break;
@@ -98,6 +105,7 @@ namespace Satellite.Client
                 targets.Add(one.Target);
             }
 
+#if SPT5
             HashSet<MethodBase> shared;
             try
             {
@@ -114,6 +122,10 @@ namespace Satellite.Client
                 Planned.Clear();
                 return;
             }
+#else
+            // (only an IL2CPP game's methods share their code)
+            var shared = new HashSet<MethodBase>();
+#endif
 
             var made = 0;
             foreach (var one in Planned)
@@ -249,18 +261,29 @@ namespace Satellite.Client
 
         private static readonly List<One> Waiting = new List<One>();
 
-        // Grenade.Explosion(grenade, grenadeItem, grenadePosition, playerRaidIDWhoThrew, ...)
+        // Grenade.Explosion(grenade, grenadeItem, grenadePosition, who threw it, ...)
+#if SPT5
         public static void Exploded(bool __runOriginal, IExplosiveItem __1, Vector3 __2, int __3)
         {
+            var thrower = World.ProfileOfRaidId(__3);
+#else
+        public static void Exploded(bool __runOriginal, IExplosiveItem __1, Vector3 __2, string __3)
+        {
+            var thrower = __3;
+#endif
             if (!__runOriginal || !World.Watched || Events.Raid.Length == 0) return;
             // The explosive itself is authoritative, including for a launcher carrying different rounds.
             Item item = null;
+#if SPT5
             try { item = __1 as Item ?? __1?.TryCast<Item>(); }
             catch (Exception) { /* not an item the map knows */ }
+#else
+            item = __1 as Item;
+#endif
             string name = null;
             try { if (item != null) name = RichText.Plain(item.LocalizedShortName()); }
             catch (Exception) { /* The blast still has a position when an addon's item has no name. */ }
-            Events.Add("grenade.blast", World.ProfileOfRaidId(__3), null, Time.realtimeSinceStartup, to =>
+            Events.Add("grenade.blast", thrower, null, Time.realtimeSinceStartup, to =>
             {
                 to.Append("{\"at\":");
                 Hooks.Place(to, __2.x, __2.y, __2.z);
@@ -273,8 +296,8 @@ namespace Satellite.Client
             });
         }
 
-        // ClientGameWorld.ShotDelegate(Shot shotResult). SPT 5.0: who fired is their number in the raid (PlayerRaidId),
-        // no longer their profile id
+        // ClientGameWorld.ShotDelegate(Shot shotResult). Who fired is their number in the raid on SPT 5.0, their
+        // profile id on 4.1
         public static void Fired(EFT.Ballistics.Shot __0)
         {
             if (!World.Watched || __0 == null)
@@ -308,7 +331,12 @@ namespace Satellite.Client
                     // a miss, as far as the map knows
                 }
 
-                Waiting.Add(new One { Shooter = World.ProfileOfRaidId(__0.PlayerRaidId), From = from, To = to, Hit = hit });
+#if SPT5
+                var shooter = World.ProfileOfRaidId(__0.PlayerRaidId);
+#else
+                var shooter = __0.PlayerProfileID;
+#endif
+                Waiting.Add(new One { Shooter = shooter, From = from, To = to, Hit = hit });
             }
             catch (Exception)
             {
@@ -411,6 +439,13 @@ namespace Satellite.Client
             {
                 var who = __instance.ProfileId;
                 var now = Time.realtimeSinceStartup;
+#if SAIN_TACTICS
+                if (added && SainReplay.TrackingMagazines)
+                {
+                    SainReplay.InventoryAdded(who, __instance.Profile?.Nickname, item.Id.ToString(), now);
+                }
+#endif
+
                 // not what it came into the raid with
                 if (!World.Born.TryGetValue(who, out var born) || now - born < 10f)
                 {

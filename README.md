@@ -1,6 +1,6 @@
 # Satellite
 
-A live map of your raid in the browser, for SPT 5.0 (for SPT 4.1, use Satellite 1.x). Use it on a second monitor, a tablet or a phone.
+A live map of your raid in the browser, for SPT 5.0 and SPT 4.1. Use it on a second monitor, a tablet or a phone.
 
 ![Satellite in a raid](examples/IngameExample.webp)
 
@@ -47,6 +47,7 @@ opens it in game.
 It only reads. Nothing on the page changes anyone's game.
 
 ## Install
+SPT 5.0 and 4.1.x, each with its own zip. The 5.0 one ends in `-spt5`. It has a client and a server part.
 
 1. Close the game and the server.
 2. Extract the zip into your SPT folder.
@@ -55,8 +56,12 @@ It only reads. Nothing on the page changes anyone's game.
 
 The browser warns about the certificate the first time. That's SPT's own. Click Advanced, then Continue.
 
-Fika: install it on the server, every player's game and the headless if you use one. The map takes the bots, kills
-and events from whoever hosts the raid, and your own position from your game. The headless never shows as a player.
+To update, extract over the old one. If you already have the maps you can use the smaller NoMaps zip. To remove, delete
+`BepInEx\plugins\Satellite` and `SPT_Runtime\user\mods\Satellite`. Your raid history is in the second one, so it goes with it.
+
+## Fika
+Install it on the server, every player's game and the headless if you use one. The map takes the bots, kills and events
+from whoever hosts the raid, and your own position from your game. The headless never shows as a player.
 
 ## On your phone
 
@@ -101,26 +106,27 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
   off the live map.
   The map's own `[Client Request]` lines are left out of the server window (other requests are logged as SPT always
   does); `"server": { "quietLogs": false }` in it brings them back.
-- `BepInEx/config/com.fums.satellite.cfg` (F12 > Fums-Satellite, where SPT 5.0's F12 menu works): the key that opens the map, and how often it updates.
+- `BepInEx/config/com.fums.satellite.cfg` (or F12 > Fums-Satellite): the key that opens the map, and how often it updates.
 
-With COMET's Essential replay data enabled on the AI host, the normal replay shows bots preparing, faking and crossing doorways, covering the entry team, holding fire for teammates, moving to cover and ending a search. Select a bot or watch its marker at the time of the action. A door role appears when it starts, and stays visible for the interval when the recording also contains its end.
+## ORBIT and COMET
+Turn on **Ghost hearing** to see how ORBIT's bots react to a sound. The gold diamond is where it came from, blue arcs are
+who heard it and green arrows are who went to look.
 
-In the replay map's **Settings > COMET actions**, choose which actions appear above bot markers and in the followed bot's overlay. All actions are enabled by default except **Lowered sights while moving** and **Moved head in combat**. Changes apply immediately and are saved in your browser.
+With COMET, a replay shows what its bots did in a fight, like peeking a door or covering a teammate. Pick which ones you
+see in the replay map's **Settings > COMET actions**. It needs COMET's Essential replay data on, on whoever hosts the bots.
 
-## COMET replay diagnostics
+If you want to dig into why a bot did something, use **Debug > Bots** in a replay. For everything COMET has, turn on
+**Extended replay data** in COMET and set `history.cometDebug` to `true` in `config.jsonc` before the raid.
 
-In a recorded raid, choose **Debug > Bots** to open the **COMET event inspector** or **COMET raid reports**. The inspector starts with the followed bot if one is selected. Search by bot, feature, stage or reason, or choose **From playhead** to read from the current moment. Each event links back to the map.
+## Building
+Both versions are built from the same code. You need the .NET 10 SDK. Put your SPT folders in `spt-path.txt` (5.0) and
+`spt41-path.txt` (4.1), then run `.\build.ps1`. It builds both, `-Spt 5.0` or `-Spt 4.1` builds one. The zips end up in `dist`.
 
-For a full capture, enable **Extended replay data** in COMET and set `history.cometDebug` to `true` in Satellite before the raid. Restart the SPT server after changing its config. Existing recordings can show the data they already contain. Essential works with the normal replay settings.
+It also copies the mod into those SPT folders. Add `-NoInstall` if you don't want that. For 5.0, start the game once first
+so BepInEx makes its `interop` folder. Pull requests go to `main`.
 
-## Build
-
-```powershell
-.\build.ps1 -SPTPath D:\SPT
-```
-
-Needs the .NET 10 SDK and an SPT 5.0 folder whose game has been started once (BepInEx makes `BepInEx/interop` then). Add `-Recording` for raid history, replays and the Why panel (releases
-from 1.1.0 are built with it), and `-NoInstall` to only build and zip. Pull requests go to `main`.
+## Issues
+Post in my thread "fums mods" in mods-development on the SPT Pub Discord ([link](https://discord.com/channels/875684761291599922/1562201063535415536)), or on [GitHub](https://github.com/MrFums/Satellite/issues).
 
 ## Credits
 
