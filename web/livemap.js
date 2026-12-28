@@ -668,12 +668,9 @@
   let zoomState = null;         // auto zoom: true indoors, false outdoors, null not applied yet
   let stateWanted = null, stateSince = 0;
   let tiles = [];               // the map's tiles: { col, row, at } (drawn by picFrame)
-  let tilesPrint = '';
   // the floor shown: of one building (place), over the view from above; place 0 is none
   let floorShown = { place: 0, n: 0 };
   let floorWantKey = '0:0', floorSince = 0;
-  let floorEl = null;           // that floor's own tiles, cut to the building's shape
-  let floorTiles = [];
   let floorEdge = [];           // the outline of where that floor is: [east, north, east, north] lines
   let floorOwn = [];            // in a building: the outline of the floor shown itself, where it's less than the building
   let period = 100;             // milliseconds between the game's reports, about
@@ -912,7 +909,6 @@
     setZoomLimits();
     zoom = zoomTarget = Math.min(Math.max(zoomTarget, zoomMin), zoomMax);
     centreOn(mid[0], mid[1]);
-    tilesPrint = '';
   }
   function wholeMap() {
     if (!map) return;
@@ -1347,63 +1343,6 @@
     const of = n > 0 && f && f.has[n - 1] && f.has[n - 1].has(t.at) ? '_f' + n : '';
     return 'map/' + encodeURIComponent(map.loc) + '/' + map.v + '/' + t.col + '_' + t.row + of + (big || !map.small ? '' : '_s') + '.jpg';
   }
-  // A tile is laid a little over its square, so no line shows between two: by two pixels of the screen, however far
-  // the map is zoomed. It's stretched about its middle, so nothing on it is more than a pixel from where it belongs.
-  // It's put there and sized by a transform, its own box being TILE_BOX pixels square (see livemap.css): the browser
-  // rounds a picture's box to whole pixels before the map's zoom is applied, and a pixel there is a metre, so an
-  // overlap given as left, top and width was rounded away and the ground behind showed through between the tiles.
-  const TILE_BOX = 1024;
-  let lapShown = 0;
-  const lapNow = () => Math.min(map.tile / 8, 2 / zoom);
-  function layTile(img) {
-    const lap = lapShown || lapNow();
-    img.style.transform = 'translate(' + (img.bx - lap / 2) + 'px,' + (img.by - lap / 2) + 'px) scale(' + (map.tile + lap) / TILE_BOX + ')';
-  }
-  // laid again once the zoom has changed enough to tell. While it zooms, only once it has doubled or halved: laying
-  // every tile again makes the browser draw the whole map again, and mid-zoom (every fifth more or less) it stuttered;
-  // the zoom settled, it's laid again as it should be, when the map is drawn sharp anyway.
-  function layTiles() {
-    const lap = lapNow();
-    if (lapShown && (layersEl.classList.contains('zooming') ? lap < lapShown * 2 && lap > lapShown / 2 : Math.abs(lap - lapShown) < lapShown * 0.2)) return;
-    lapShown = lap;
-    for (const t of floorTiles) layTile(t.img);
-  }
-  // big pictures arrived, waiting to be swapped in: six a frame
-  const swapsDue = [];
-  function swapSome() {
-    for (const f of swapsDue.splice(0, 6)) f();
-    if (swapsDue.length) requestAnimationFrame(swapSome);
-  }
-  // The floor shown (the map's own picture is picFrame's): its tiles show their small pictures; the ones in view show
-  // the big one once the map is close enough to tell, or is zooming to where it is. A picture is swapped once the new
-  // one has arrived, so nothing flickers.
-  function refreshTiles() {
-    if (!map || !floorTiles.length) return;
-    const big = !map.small || Math.max(zoom, zoomTarget) * map.tile * (pixelRatio()) > 330;
-    // the ground the screen's corners show, whichever way the map is turned
-    const corners = [toMap(0, 0), toMap(vw, 0), toMap(0, vh), toMap(vw, vh)];
-    const a = [Math.min(...corners.map(c => c[0])), Math.min(...corners.map(c => c[1]))];
-    const b = [Math.max(...corners.map(c => c[0])), Math.max(...corners.map(c => c[1]))];
-    const col0 = Math.floor((a[0] - map.min.x) / map.tile - 0.5), col1 = Math.floor((b[0] - map.min.x) / map.tile + 0.5);
-    const row0 = Math.floor((a[1] - map.min.y) / map.tile - 0.5), row1 = Math.floor((b[1] - map.min.y) / map.tile + 0.5);
-    const print = [map.loc, map.v, big, col0, col1, row0, row1, floorShown.place, floorShown.n].join();
-    if (print === tilesPrint) return;
-    tilesPrint = print;
-    for (const t of floorTiles) {
-      const near = t.col >= col0 && t.col <= col1 && t.row >= row0 && t.row <= row1;
-      const want = tileSrc(t, !map.small || (big && near), t.n || floorShown.n);
-      if (t.want === want) continue;
-      const first = !t.want;
-      t.want = want;
-      if (first) { t.img.src = want; continue; }
-      // (unpacked before it's swapped in, away from the page's drawing)
-      const next = new Image();
-      next.src = want;
-      const swap = () => { swapsDue.push(() => { if (t.want === want) t.img.src = want; }); if (swapsDue.length === 1) requestAnimationFrame(swapSome); };
-      if (next.decode) next.decode().then(swap, swap); else next.onload = swap;
-    }
-  }
-
   // THE MAP'S PICTURE: drawn on a canvas of its own (#mapPic) under everything, at the screen's own sharpness, at every
   // frame that moves or zooms it. (It was a page of pictures the browser kept as one layer and only stretched while it
   // zoomed: a blur till a moment after the zoom stopped.) Each tile is drawn from the most detailed picture of it that
@@ -1543,6 +1482,11 @@
       for (const [key] of old) { if (mapPic.bytes <= picRoom()) break; picDrop(key); }
     }
   }
+  // draws in the ground's metres: metres east, metres down (south), turned as the map is
+  function onGround(g, ratio) {
+    const k = zoom * ratio, c = turn === 0 ? 1 : turn === 180 ? -1 : 0, s = turn === 90 ? -1 : turn === 270 ? 1 : 0;
+    g.setTransform(k * c, k * s, -k * s, k * c, (vw / 2 + panX) * ratio, (vh / 2 + panY) * ratio);
+  }
   function picFrame(now, zooming) {
     if (mapPic.map !== map) picOpen();
     const ratio = pixelRatio(), W = Math.round(vw * ratio), H = Math.round(vh * ratio);
@@ -1551,6 +1495,7 @@
     if (draw) mapPic.tick++;
     mapPic.at = at;
     picAsk(now, zooming);
+    floorFrame(draw, W, H, ratio);
     if (!draw) return;
     mapPic.dirty = false;
     const cv = mapPic.cv, g = mapPic.g;
@@ -1562,9 +1507,8 @@
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, W, H);
-    // the ground as the picture has it: metres east, metres down (south), turned as the map is
-    const k = zoom * ratio, c = turn === 0 ? 1 : turn === 180 ? -1 : 0, s = turn === 90 ? -1 : turn === 270 ? 1 : 0;
-    g.setTransform(k * c, k * s, -k * s, k * c, (vw / 2 + panX) * ratio, (vh / 2 + panY) * ratio);
+    const k = zoom * ratio;
+    onGround(g, ratio);
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'medium';
     const level = picLevel(zoom), order = level === 's' ? ['s', 'm', 'l'] : level === 'm' ? ['m', 'l', 's'] : ['l', 'm', 's'];
@@ -1597,6 +1541,272 @@
     // each laid a pixel over its square, so no line shows between two
     const lap = 1 / k;
     for (const [t, img] of found) g.drawImage(img, map.min.x + t.col * map.tile - lap / 2, -(map.min.y + (t.row + 1) * map.tile) - lap / 2, map.tile + lap, map.tile + lap);
+  }
+
+  // THE FLOOR SHOWN, drawn over the map (#floorPic) as the map's own picture is: in pieces, one to a tile, each put
+  // together off the screen (floorPaint) in ordinary memory: the building's floors as they're seen there, cut to its
+  // shape and the other floors darker. Only the pieces on the screen are made at full size, and the last ones are kept,
+  // for going back in or up and down the stairs. (It was a stack of masked, filtered layers of whole tiles, made from
+  // nothing at every doorway: up to 150 MB of pictures handed to the graphics card at once, the one the game is
+  // drawing with.)
+  const floorPic = { cv: $('floorPic'), g: null, have: new Map(), coming: new Set(), bytes: 0, shown: null, plans: new Map() };
+  floorPic.g = floorPic.cv.getContext('2d');
+  floorPic.cv.addEventListener('contextrestored', () => { mapPic.dirty = true; });
+  const floorRoom = () => (phoneNow ? 32 : 128) * 1048576;
+  // a map opened: the last one's let go
+  function floorPicsDrop() {
+    floorPic.shown = null;
+    for (const p of floorPic.have.values()) if (p.img) p.img.close();
+    floorPic.have.clear();
+    floorPic.coming.clear();
+    floorPic.plans.clear();
+    floorPic.bytes = 0;
+  }
+  // what a building on floor n looks like with the settings as they are: its pieces' names start with this
+  const floorLook = (place, n) => [place, n, Math.max(0, Math.min(0.95, (Number.isFinite(prefs.floorDim) ? prefs.floorDim : 70) / 100)), prefs.floorGrey !== false ? 1 : 0, prefs.floorHide ? 1 : 0].join() + '/';
+  // Asks for a floor's pieces: the ones on the screen (or where a zoom is heading), then small ones of what's round
+  // them, so there's something to see on walking on. True once the first are there (or can't be had).
+  function floorAsk(place, n) {
+    let plan = floorPic.plans.get(place + ':' + n);
+    if (!plan) {
+      if (floorPic.plans.size > 12) floorPic.plans.clear();
+      floorPic.plans.set(place + ':' + n, plan = floorPlan(place, n));
+    }
+    const now = performance.now(), look = floorLook(place, n), zooming = Math.abs(zoomTarget - zoom) > zoom * 0.002;
+    const at = (zooming && zoomAt) || [vw / 2, vh / 2], z = zooming ? zoomTarget : zoom, level = picLevel(z) || 's';
+    const inIt = t => {
+      const x = map.min.x + t.col * map.tile, y = map.min.y + t.row * map.tile;
+      return x < plan.right && x + map.tile > plan.left && y < plan.top && y + map.tile > plan.bottom;
+    };
+    const ground = toMap(at[0], at[1]), most = floorHand() ? 4 : 1;
+    const ask = (t, l) => {
+      const key = look + t.at + l, p = floorPic.have.get(key);
+      if (p) p.used = now;
+      if (p && !(p.retry && p.retry < now)) return true;
+      if (!floorPic.coming.has(key) && floorPic.coming.size < most) floorMake(plan, look, t, l, key);
+      return !!p;
+    };
+    let all = true;
+    for (const t of picTiles(z, at, ground)) if (inIt(t) && !ask(t, level)) all = false;
+    if (all && level !== 's') for (const t of picTiles(z / 2.5, at, ground)) if (inIt(t) && !ask(t, 's')) break;
+    return all;
+  }
+  function floorFrame(draw, W, H, ratio) {
+    const { place, n } = floorShown, on = place > 0 && n > 0, was = floorPic.shown;
+    // (till a floor is there, the last one of the same building stays)
+    let is = null;
+    if (on) is = floorAsk(place, n) || !was || was.place !== place ? { place, look: floorLook(place, n) } : was;
+    const { cv, g } = floorPic;
+    if (!is !== !was) {
+      cv.hidden = !is;
+      mapPic.box.classList.toggle('dim', !!is);
+      if ($('floorShade')) $('floorShade').hidden = !is;
+    }
+    const other = !is !== !was || (is && is.look !== was.look);
+    floorPic.shown = is;
+    if (!is || !(draw || other || floorPic.dirty)) return;
+    floorPic.dirty = false;
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+      cv.style.width = vw + 'px';
+      cv.style.height = vh + 'px';
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, W, H);
+    onGround(g, ratio);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'medium';
+    // (each laid a pixel over its square, as the map's are)
+    const level = picLevel(zoom) || 's', order = level === 's' ? ['s', 'm', 'l'] : level === 'm' ? ['m', 'l', 's'] : ['l', 'm', 's'], lap = 1 / (zoom * ratio), now = performance.now();
+    for (const t of picTiles(zoom, [vw / 2, vh / 2], toMap(vw / 2, vh / 2))) {
+      const p = order.map(l => floorPic.have.get(is.look + t.at + l)).find(q => q && q.img);
+      if (!p) continue;
+      p.used = now;
+      g.drawImage(p.img, p.x - lap / 2, -p.y - lap / 2, p.wide + lap, p.tall + lap);
+    }
+  }
+  // What a building's picture on floor n is made of: its box, and its layers from the bottom up, each a floor's
+  // pictures (dimmed: "other") showing through shapes, in metres from the box's top left corner.
+  function floorPlan(place, n) {
+    // (a shape: loops of [x, y, x, y..], and how it's filled; plain numbers, as a worker is handed them)
+    const f = map.floors, shape = (loops, rule, all) => {
+      const own = loops.map(loop => loop.map((v, i) => i & 1 ? top - v : v - left));
+      if (all) own.push([-10, -10, all[0] + 10, -10, all[0] + 10, all[1] + 10, -10, all[1] + 10]);
+      return { loops: own, rule, boxes: own.map(loop => {
+        const b = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let i = 0; i + 1 < loop.length; i += 2) {
+          b[0] = Math.min(b[0], loop[i]); b[1] = Math.min(b[1], loop[i + 1]);
+          b[2] = Math.max(b[2], loop[i]); b[3] = Math.max(b[3], loop[i + 1]);
+        }
+        return b;
+      }) };
+    };
+    let left, right, bottom, top;
+    if (place < BUILDING) {
+      const box = placeBox(place);
+      left = f.x + box.c0 * f.cell; right = f.x + (box.c1 + 1) * f.cell;
+      bottom = f.y + box.r0 * f.cell; top = f.y + (box.r1 + 1) * f.cell;
+      return { left, right, bottom, top, layers: [{ n, other: false, clips: [shape(placeLoops(place, n).map(l => l.flat()), 'nonzero')] }] };
+    }
+    // Within its footprint, each spot shows the picture of the floor that's seen there. That's floor n where the
+    // building has it; where it hasn't (the building is on split levels, or a hall is two floors high) the nearest
+    // floor under it, looked down on, else the nearest over it. The other floors' pictures are a little darker.
+    const b = f.buildings[place - BUILDING];
+    left = b.box.x0; right = b.box.x1; bottom = b.box.y0; top = b.box.y1;
+    // under everything, floor n over the whole footprint: what shows in the walls and between two floors' parts
+    // (dimmed like another floor, since a floor's picture is the view from above wherever that floor isn't, and would
+    // show the roof over it in full colour)
+    const layers = [{ n, other: true, clips: [shape(b.l, 'evenodd')] }], shown = [];
+    for (const m of [n, ...b.floors.filter(k => k < n).reverse(), ...b.floors.filter(k => k > n)]) {
+      const loops = b.parts.filter(p => p.n === m).flatMap(p => p.l);
+      if (!loops.length) continue;
+      // through its own shape, but not through the ones already shown
+      const clips = [shape(loops, 'evenodd'), ...shown];
+      // and only on the squares that have that floor: elsewhere its picture is the view from above (on Labs, the glass
+      // roof over the basement's halls), left to the layer under it all
+      if (f.squares) {
+        const bit = 1 << (m - 1), runs = [], over = 0.0625;
+        const c0 = Math.max(0, Math.floor((left - f.x) / f.cell)), c1 = Math.min(f.wide - 1, Math.floor((right - f.x) / f.cell));
+        const r0 = Math.max(0, Math.floor((bottom - f.y) / f.cell)), r1 = Math.min(f.tall - 1, Math.floor((top - f.y) / f.cell));
+        for (let cy = r0; cy <= r1; cy++) {
+          for (let cx = c0; cx <= c1; cx++) {
+            const from = cx;
+            while (cx <= c1 && f.squares[cy * f.wide + cx] & bit) cx++;
+            // (a little over each run of squares, so neighbours meet with no seam)
+            if (cx === from) continue;
+            const x0 = f.x + from * f.cell - left - over, x1 = f.x + cx * f.cell - left + over;
+            const y0 = top - (f.y + (cy + 1) * f.cell) - over, y1 = y0 + f.cell + 2 * over;
+            runs.push([x0, y0, x1, y0, x1, y1, x0, y1]);
+          }
+        }
+        clips.push({ loops: runs, rule: 'nonzero', boxes: runs.map(r => [r[0], r[1], r[4], r[5]]) });
+      }
+      layers.push({ n: m, other: m !== n, clips });
+      shown.push(shape(loops, 'evenodd', [right - left, top - bottom]));
+    }
+    return { left, right, bottom, top, layers };
+  }
+  // Puts one piece together: { S, w, h, x, y, size, layers: [{ src, other, clips }], dim, dark, grey }, in a worker where
+  // the browser has them, else on the page. Its source is what the worker is made of, so it uses nothing of the page's.
+  async function floorPaint(job) {
+    const { S, w, h, x, y, size, layers, dim, dark, grey } = job;
+    let cv, failed = false;
+    if (typeof document === 'undefined') cv = new OffscreenCanvas(w, h);
+    else { cv = document.createElement('canvas'); cv.width = w; cv.height = h; }
+    const g = cv.getContext('2d', { willReadFrequently: true }), canFilter = 'filter' in g;
+    g.imageSmoothingQuality = 'medium';
+    const load = async src => {
+      try {
+        const answer = await fetch(src, { priority: 'high' });
+        if (answer.ok) return await createImageBitmap(await answer.blob());
+        if (answer.status !== 404) failed = true;
+      } catch (e) { failed = true; }
+      return null;
+    };
+    const pics = new Map();
+    for (const l of layers) if (l.src && !pics.has(l.src)) pics.set(l.src, load(l.src));
+    for (const [src, p] of pics) pics.set(src, await p);
+    for (const l of layers) {
+      const pic = pics.get(l.src);
+      if (l.src && !pic) continue;
+      g.save();
+      g.setTransform(S, 0, 0, S, -x, -y);
+      for (const c of l.clips) {
+        const path = new Path2D();
+        for (const loop of c.loops) {
+          for (let i = 0; i + 1 < loop.length; i += 2) if (i) path.lineTo(loop[i], loop[i + 1]); else path.moveTo(loop[i], loop[i + 1]);
+          path.closePath();
+        }
+        g.clip(path, c.rule);
+      }
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      if (!pic) {
+        g.fillStyle = '#08090d';
+        g.fillRect(0, 0, w, h);
+      } else {
+        if (l.other && canFilter) g.filter = dim;
+        g.drawImage(pic, job.px, job.py, size, size);
+        // (a browser that can't filter a canvas: the same by laying grey and black over it)
+        if (l.other && !canFilter) {
+          g.globalCompositeOperation = 'saturation';
+          g.globalAlpha = grey ? 1 : 0.4;
+          g.fillStyle = '#808080';
+          g.fillRect(0, 0, w, h);
+          g.globalCompositeOperation = 'source-over';
+          g.globalAlpha = 0.85 * dark;
+          g.fillStyle = '#000';
+          g.fillRect(0, 0, w, h);
+        }
+      }
+      g.restore();
+    }
+    for (const p of pics.values()) if (p) p.close();
+    const img = cv.transferToImageBitmap ? cv.transferToImageBitmap() : await createImageBitmap(cv);
+    cv.width = cv.height = 0;
+    return { img, failed };
+  }
+  // the worker, made at the first floor shown; null where there's none to be had
+  let floorWorker, floorJobId = 0;
+  const floorJobs = new Map();
+  function floorHand() {
+    if (floorWorker !== undefined) return floorWorker;
+    floorWorker = null;
+    try {
+      if (!window.OffscreenCanvas || !new OffscreenCanvas(1, 1).getContext('2d')) return null;
+      const code = 'const paint = ' + floorPaint + ';\nonmessage = async e => {\n  let r = null, bad = "";\n  try { r = await paint(e.data.job); } catch (x) { bad = String(x); }\n'
+        + '  postMessage({ id: e.data.id, r, bad }, r ? [r.img] : []);\n};';
+      const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      // (it can't be run, or something in it broke: from then on the page does it)
+      const over = () => { floorWorker = null; w.terminate(); for (const j of floorJobs.values()) j.no(new Error('worker')); floorJobs.clear(); };
+      w.onerror = over;
+      w.onmessage = e => {
+        const j = floorJobs.get(e.data.id);
+        floorJobs.delete(e.data.id);
+        if (e.data.bad) { j.no(new Error(e.data.bad)); over(); } else j.ok(e.data.r);
+      };
+      floorWorker = w;
+    } catch (e) { /* the page does it */ }
+    return floorWorker;
+  }
+  async function floorMake(plan, look, t, level, key) {
+    const mine = map, [, , dark, grey, hide] = look.slice(0, -1).split(',').map(Number);
+    floorPic.coming.add(key);
+    // the part of the tile the building is on, as sharp as the tile's own picture
+    const size = PIC_SIZE[level], S = size / map.tile, tx = map.min.x + t.col * map.tile - plan.left, ty = plan.top - map.min.y - (t.row + 1) * map.tile;
+    const x0 = Math.max(0, Math.floor(-tx * S)), x1 = Math.min(size, Math.ceil((plan.right - plan.left - tx) * S));
+    const y0 = Math.max(0, Math.floor(-ty * S)), y1 = Math.min(size, Math.ceil((plan.top - plan.bottom - ty) * S));
+    const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0), box = [tx + x0 / S, ty + y0 / S, tx + (x0 + w) / S, ty + (y0 + h) / S];
+    // each layer with only the lines that come near (the others change nothing here), and none that isn't seen here
+    const layers = [];
+    for (const l of plan.layers) {
+      const clips = l.clips.map(c => ({ rule: c.rule, loops: c.loops.filter((loop, i) => {
+        const b = c.boxes[i];
+        return b[0] <= box[2] + 1 && b[2] >= box[0] - 1 && b[1] <= box[3] + 1 && b[3] >= box[1] - 1;
+      }) }));
+      if (clips.every(c => c.loops.length)) layers.push({ other: l.other, clips, src: hide && l.other ? '' : new URL(tileSrc(t, level !== 's', l.n), document.baseURI).href });
+    }
+    const job = { S, w, h, x: box[0] * S, y: box[1] * S, px: -x0, py: -y0, size, layers, dark, grey, dim: 'brightness(' + (1 - 0.85 * dark) + ') ' + (grey ? 'grayscale(1)' : 'saturate(0.6)') };
+    let r = null;
+    const hand = floorHand();
+    try {
+      if (hand) r = await new Promise((ok, no) => { floorJobs.set(++floorJobId, { ok, no }); hand.postMessage({ id: floorJobId, job }); });
+    } catch (e) { /* the page does it */ }
+    if (!r && map === mine) try { r = await floorPaint(job); } catch (e) { /* asked for again later */ }
+    if (map !== mine) { if (r) r.img.close(); return; }
+    floorPic.coming.delete(key);
+    const old = floorPic.have.get(key), now = performance.now(), img = r && r.img;
+    if (old) { floorPic.bytes -= old.bytes; if (old.img) old.img.close(); }
+    floorPic.have.set(key, { img, bytes: img ? w * h * 4 : 0, used: now, retry: !r || r.failed ? now + 5000 : 0, x: plan.left + box[0], y: plan.top - box[1], wide: w / S, tall: h / S });
+    floorPic.bytes += img ? w * h * 4 : 0;
+    floorPic.dirty = true;
+    if (floorPic.bytes <= floorRoom()) return;
+    for (const [k, p] of [...floorPic.have].sort((a, b) => a[1].used - b[1].used)) {
+      if (floorPic.bytes <= floorRoom() || p.used > now - 500) break;
+      floorPic.have.delete(k);
+      floorPic.bytes -= p.bytes;
+      if (p.img) p.img.close();
+    }
   }
 
   // Shows floor n of one roofed place: that floor's pictures, cut to the place's shape, over the rest of the map
@@ -1932,16 +2142,9 @@
   function setFloor(place, n) {
     const f = map && map.floors;
     floorShown = { place, n };
-    tilesPrint = '';
-    floorTiles = [];
     floorEdge = [];
     floorOwn = [];
-    floorEl.textContent = '';
     const on = !!(f && place > 0 && n > 0);
-    floorEl.hidden = !on;
-    mapPic.box.classList.toggle('dim', on);
-    sharpZoom = zoom;
-    if ($('floorShade')) $('floorShade').hidden = !on;
     dirty = true;
     const badge = $('floorBadge');
     badge.hidden = !on;
@@ -1952,12 +2155,12 @@
     }
     floorLabel(n, floorsOf(place));
 
-    const box = placeBox(place);
-    const left = f.x + box.c0 * f.cell, right = f.x + (box.c1 + 1) * f.cell;
-    const bottom = f.y + box.r0 * f.cell, top = f.y + (box.r1 + 1) * f.cell;
-    Object.assign(floorEl.style, { left: left + 'px', top: -top + 'px', width: (right - left) + 'px', height: (top - bottom) + 'px' });
-
-    // the squares that have this floor (all of the place's, when the capture doesn't say), as tidy outlines
+    floorEdge = placeLoops(place, n);
+  }
+  // the outline of a roofed place on floor n: the squares that have it (all of the place's, when the capture doesn't
+  // say), as tidy lines, east and north
+  function placeLoops(place, n) {
+    const f = map.floors, box = placeBox(place);
     const bit = 1 << (n - 1);
     let byFloor = !!f.squares;
     if (byFloor) {
@@ -1969,134 +2172,12 @@
     }
     const inside = (cx, cy) => cx >= 0 && cy >= 0 && cx < f.wide && cy < f.tall && f.grid[cy * f.wide + cx] === place
       && (!byFloor || !!(f.squares[cy * f.wide + cx] & bit));
-    const loops = tidyLoops(squareOutline(inside, box), f.cell);
-
-    // that shape, eight pixels to a square so its edge stays sharp: the floor's pictures show through it only, so
-    // what's lit and what's outlined are the same
-    const S = 8, w = box.c1 - box.c0 + 1, h = box.r1 - box.r0 + 1;
-    const shape = document.createElement('canvas');
-    shape.width = w * S;
-    shape.height = h * S;
-    const g = shape.getContext('2d');
-    g.fillStyle = '#fff';
-    g.beginPath();
-    for (const loop of loops) {
-      loop.forEach((p, i) => {
-        const px = (p[0] - box.c0) * S, py = (box.r1 + 1 - p[1]) * S;
-        if (i) g.lineTo(px, py); else g.moveTo(px, py);
-      });
-      g.closePath();
-    }
-    g.fill('nonzero');
-    const url = 'url(' + shape.toDataURL() + ')';
-    floorEl.style.webkitMaskImage = url;
-    floorEl.style.maskImage = url;
-
-    // the map's tiles under it, again, placed within it
-    const col0 = Math.max(0, Math.floor((left - map.min.x) / map.tile)), col1 = Math.min(map.cols - 1, Math.floor((right - map.min.x - 1e-6) / map.tile));
-    const row0 = Math.max(0, Math.floor((bottom - map.min.y) / map.tile)), row1 = Math.min(map.rows - 1, Math.floor((top - map.min.y - 1e-6) / map.tile));
-    for (let row = row0; row <= row1; row++) {
-      for (let col = col0; col <= col1; col++) {
-        const img = new Image();
-        img.alt = '';
-        img.draggable = false;
-        img.decoding = 'async';
-        img.bx = (map.min.x + col * map.tile - left);
-        img.by = (top - (map.min.y + (row + 1) * map.tile));
-        layTile(img);
-        floorEl.appendChild(img);
-        floorTiles.push({ img, col, row, at: row * map.cols + col, want: '' });
-      }
-    }
-
-    floorEdge = loops.map(loop => loop.map(p => [f.x + p[0] * f.cell, f.y + p[1] * f.cell]));
+    return tidyLoops(squareOutline(inside, box), f.cell).map(loop => loop.map(p => [f.x + p[0] * f.cell, f.y + p[1] * f.cell]));
   }
 
-  // A building on floor n: within its footprint, each spot shows the picture of the floor that's seen there. That's
-  // floor n where the building has it; where it hasn't (the building is on split levels, or a hall is two floors
-  // high) the nearest floor under it, looked down on, else the nearest over it. The other floors' pictures are a
-  // little darker. The footprint is what's outlined.
+  // a building on floor n: its name and its footprint, outlined (its picture is floorPlan's)
   function showBuilding(b, n) {
     floorLabel(n, floorsOf(floorShown.place));
-    const left = b.box.x0, right = b.box.x1, bottom = b.box.y0, top = b.box.y1;
-    Object.assign(floorEl.style, { left: left + 'px', top: -top + 'px', width: (right - left) + 'px', height: (top - bottom) + 'px' });
-    floorEl.style.webkitMaskImage = 'none';
-    floorEl.style.maskImage = 'none';
-    // the shapes are drawn eight pixels to a metre (fewer for a very big building), so their edges stay sharp
-    const S = Math.min(8, 2048 / Math.max(right - left, top - bottom, 1));
-    const w = Math.max(1, Math.ceil((right - left) * S)), h = Math.max(1, Math.ceil((top - bottom) * S));
-    const fill = (g, loops) => {
-      g.beginPath();
-      for (const loop of loops) {
-        for (let i = 0; i + 1 < loop.length; i += 2) {
-          const px = (loop[i] - left) * S, py = (top - loop[i + 1]) * S;
-          if (i) g.lineTo(px, py); else g.moveTo(px, py);
-        }
-        g.closePath();
-      }
-      g.fill('evenodd');
-    };
-    const col0 = Math.max(0, Math.floor((left - map.min.x) / map.tile)), col1 = Math.min(map.cols - 1, Math.floor((right - map.min.x - 1e-6) / map.tile));
-    const row0 = Math.max(0, Math.floor((bottom - map.min.y) / map.tile)), row1 = Math.min(map.rows - 1, Math.floor((top - map.min.y - 1e-6) / map.tile));
-    // floor m's pictures, showing through the loops given but not through the ones already shown
-    const layer = (m, show, shown, under) => {
-      const shape = document.createElement('canvas');
-      shape.width = w;
-      shape.height = h;
-      const g = shape.getContext('2d');
-      g.fillStyle = '#fff';
-      fill(g, show);
-      g.globalCompositeOperation = 'destination-out';
-      for (const loops of shown) fill(g, loops);
-      // and only on the squares that have that floor: elsewhere its picture is the view from above (on Labs, the glass
-      // roof over the basement's halls), left to the layer under it all
-      const sq = map.floors.squares, f = map.floors;
-      if (sq && !under) {
-        const bit = 1 << (m - 1), c0 = Math.max(0, Math.floor((left - f.x) / f.cell)), c1 = Math.min(f.wide - 1, Math.floor((right - f.x) / f.cell));
-        const r0 = Math.max(0, Math.floor((bottom - f.y) / f.cell)), r1 = Math.min(f.tall - 1, Math.floor((top - f.y) / f.cell));
-        g.globalCompositeOperation = 'destination-in';
-        g.beginPath();
-        for (let cy = r0; cy <= r1; cy++) {
-          for (let cx = c0; cx <= c1; cx++) {
-            if (!(sq[cy * f.wide + cx] & bit)) continue;
-            // (a little over each square, so neighbours meet with no seam)
-            g.rect((f.x + cx * f.cell - left) * S - 0.5, (top - (f.y + (cy + 1) * f.cell)) * S - 0.5, f.cell * S + 1, f.cell * S + 1);
-          }
-        }
-        g.fillStyle = '#fff';
-        g.fill();
-      }
-      const el = document.createElement('div');
-      // (under it all: dimmed like another floor, since a floor's picture is the view from above wherever that floor
-      // isn't, and would show the roof over it in full colour)
-      el.className = m === n && !under ? 'floorPart' : 'floorPart other';
-      const url = 'url(' + shape.toDataURL() + ')';
-      el.style.webkitMaskImage = url;
-      el.style.maskImage = url;
-      for (let row = row0; row <= row1; row++) {
-        for (let col = col0; col <= col1; col++) {
-          const img = new Image();
-          img.alt = '';
-          img.draggable = false;
-          img.decoding = 'async';
-          img.bx = (map.min.x + col * map.tile - left);
-          img.by = (top - (map.min.y + (row + 1) * map.tile));
-          layTile(img);
-          el.appendChild(img);
-          floorTiles.push({ img, col, row, at: row * map.cols + col, want: '', n: m });
-        }
-      }
-      floorEl.appendChild(el);
-    };
-    // under everything, floor n over the whole footprint: what shows in the walls and between two floors' parts
-    layer(n, b.l, [], true);
-    const shown = [];
-    for (const m of [n, ...b.floors.filter(k => k < n).reverse(), ...b.floors.filter(k => k > n)]) {
-      const loops = b.parts.filter(p => p.n === m).flatMap(p => p.l);
-      if (!loops.length) continue;
-      layer(m, loops, shown);
-      shown.push(loops);
-    }
     const points = loop => {
       const list = [];
       for (let i = 0; i + 1 < loop.length; i += 2) list.push([loop[i], loop[i + 1]]);
@@ -2490,8 +2571,7 @@
     map = next;
     layersEl.textContent = '';
     tiles = [];
-    tilesPrint = '';
-    lapShown = 0;
+    floorPicsDrop();
     for (let row = 0; row < map.rows; row++) {
       for (let col = 0; col < map.cols; col++) tiles.push({ col, row, at: row * map.cols + col });
     }
@@ -2503,13 +2583,8 @@
     Object.assign(shade.style, { left: (map.min.x - pad) + 'px', top: (-(map.min.y + map.rows * map.tile) - pad) + 'px',
       width: (map.cols * map.tile + 2 * pad) + 'px', height: (map.rows * map.tile + 2 * pad) + 'px' });
     layersEl.appendChild(shade);
-    floorEl = document.createElement('div');
-    floorEl.id = 'floorLayer';
-    floorEl.hidden = true;
-    layersEl.appendChild(floorEl);
     floorShown = { place: 0, n: 0 };
     floorWantKey = '0:0';
-    floorTiles = [];
     floorEdge = [];
     opened = 0;
     lookShut = 0;
@@ -2518,6 +2593,7 @@
     stage.classList.remove('canOpen');
     $('reveal').hidden = !(prefs.pressOpen && map.floors && map.floors.buildings);
     mapPic.box.classList.remove('dim');
+    floorPic.cv.hidden = true;
     $('floorBadge').hidden = true;
     places = null;
     lootTable = null;
@@ -9945,22 +10021,6 @@
   };
   let zoomingNow = false;
   let drawnAt = -1e9, fullAt = -1e9, owedFull = false, owedLive = false, drawLiveOnly = false;
-  let zoomSettle = 0;
-  // The floor shown (#layers, see livemap.css). While the map moves or zooms the browser keeps it as a layer and only
-  // moves and stretches it; given up as one ("sharp") it's drawn at the zoom it's at. It is that all the while the map
-  // is still, and for a frame or two at steps of a zoom. (Given up for only two frames once a zoom had stopped, it was
-  // now and then not drawn again in time, and a floor stayed soft until the next zoom. The map's own picture isn't in
-  // it: that one is drawn sharp at every frame, see picFrame.)
-  let sharpZoom = 0, floorAt = '', floorStill = 0, sharpFor = 0;
-  function keepFloorSharp(now, zooming) {
-    if (!floorTiles.length) return;
-    const at = [panX, panY, zoom, turn].join();
-    if (at !== floorAt) { floorAt = at; floorStill = now; }
-    if (zooming && (zoom > sharpZoom * 1.2 || zoom < sharpZoom / 1.6)) { sharpZoom = zoom; sharpFor = 3; }
-    const sharp = now - floorStill > 80 || sharpFor > 0;
-    if (sharpFor > 0) sharpFor--;
-    if (sharp !== layersEl.classList.contains('sharp')) layersEl.classList.toggle('sharp', sharp);
-  }
   function frame(now) {
     playHeld();
     const began = performance.now();
@@ -10069,7 +10129,11 @@
       if (floorPick) wantN = floorPick.n;
       const key = wantPlace + ':' + wantN;
       if (key !== floorWantKey) { floorWantKey = key; floorSince = now; }
-      if (key !== floorShown.place + ':' + floorShown.n && (prefs.floor !== 'auto' || now - floorSince > 150)) setFloor(wantPlace, wantN);
+      // (its picture is asked for at once and the floor shown when it's there, a second and a half at most)
+      if (key !== floorShown.place + ':' + floorShown.n) {
+        const ready = !(wantPlace && wantN) || floorAsk(wantPlace, wantN);
+        if (prefs.floor !== 'auto' || floorPick || (now - floorSince > 150 && (ready || now - floorSince > 1500))) setFloor(wantPlace, wantN);
+      }
       if (DEBUG && now - debugAt > 250) {
         debugAt = now;
         const line = $('debugLine');
@@ -10150,18 +10214,9 @@
         panX = Math.round(panX * pixel) / pixel;
         panY = Math.round(panY * pixel) / pixel;
       }
-      layTiles();
-      refreshTiles();
       picFrame(now, zooming);
       layersEl.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')' + (turn ? ' rotate(' + -turn + 'deg)' : '');
       keepSpawnCard();
-      keepFloorSharp(now, zooming);
-      if (zooming) {
-        // (put on only when it isn't on: put on at every frame, the browser looked the page's styles over again each time)
-        if (!layersEl.classList.contains('zooming')) layersEl.classList.add('zooming');
-        clearTimeout(zoomSettle);
-        zoomSettle = setTimeout(() => { zoomSettle = 0; layersEl.classList.remove('zooming'); }, 80);
-      }
     }
 
     sinceStatus += dt;
@@ -11143,7 +11198,7 @@
     $(id).value = prefs[key];
     $(id).oninput = e => { prefs[key] = +e.target.value || 1; save(); sizesSaid(); dirty = true; };
   }
-  const mapLight = () => { $('mapPic').style.filter = $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
+  const mapLight = () => { $('mapPic').style.filter = $('floorPic').style.filter = $('layers').style.filter = prefs.mapLight < 100 ? 'brightness(' + prefs.mapLight / 100 + ')' : ''; $('mapLightText').textContent = prefs.mapLight + '%'; };
   $('optMapLight').value = prefs.mapLight;
   $('optMapLight').oninput = e => { prefs.mapLight = +e.target.value || 100; save(); mapLight(); };
   mapLight();

@@ -66,49 +66,82 @@ namespace Satellite.Client
 
             if (_padlockHolds == null)
             {
+                // (kept before it's filled: if the look fails, it isn't tried again on every hit)
                 _padlockHolds = new Dictionary<IntPtr, WorldInteractiveObject>();
-                var byId = new Dictionary<string, WorldInteractiveObject>();
-                foreach (var one in LocationScene.GetAllObjects<WorldInteractiveObject>(true))
+                FindPadlocks(_padlockHolds);
+            }
+
+            return _padlockHolds.TryGetValue(trigger.Pointer, out var held) ? held : null;
+        }
+
+        // Every padlock and what it holds shut, from the game's own list of what has a trigger on it. (Never a search of
+        // the scene: this runs as the first grenade of a raid goes off, and that froze the game for up to 0.3 s.)
+        private static void FindPadlocks(Dictionary<IntPtr, WorldInteractiveObject> found)
+        {
+            var openers = new Dictionary<string, WorldInteractiveObject>();
+            var locks = new List<EFT.GameTriggers.TriggerBallistic>();
+            Dictionary<string, WorldInteractiveObject> byId = null;
+            foreach (var scene in LocationScene.LoadedScenes)
+            {
+                var all = scene != null ? scene.TriggerEntities : null;
+                if (all == null)
                 {
-                    if (one != null && !string.IsNullOrEmpty(one.Id))
-                    {
-                        byId[one.Id] = one;
-                    }
+                    continue;
                 }
 
-                var openers = new Dictionary<string, WorldInteractiveObject>();
-                foreach (var h in UnityEngine.Object.FindObjectsOfType<EFT.GameTriggers.BaseTriggerHandler>(true))
+                foreach (var thing in all)
                 {
-                    var opener = h != null ? h.TryCast<EFT.GameTriggers.HandlerInteractable>() : null;
-                    var id = opener != null ? opener._triggerId : null;
-                    if (string.IsNullOrEmpty(id) || openers.ContainsKey(id))
+                    if (thing == null)
                     {
                         continue;
                     }
 
-                    var holds = opener._interactable;
-                    if (holds == null && !string.IsNullOrEmpty(opener._interactableId))
+                    locks.AddRange(thing.GetComponents<EFT.GameTriggers.TriggerBallistic>());
+                    foreach (var opener in thing.GetComponents<EFT.GameTriggers.HandlerInteractable>())
                     {
-                        byId.TryGetValue(opener._interactableId, out holds);
-                    }
+                        var id = opener._triggerId;
+                        if (string.IsNullOrEmpty(id) || openers.ContainsKey(id))
+                        {
+                            continue;
+                        }
 
-                    if (holds != null)
-                    {
-                        openers[id] = holds;
-                    }
-                }
+                        var holds = opener._interactable;
+                        if (holds == null && !string.IsNullOrEmpty(opener._interactableId))
+                        {
+                            byId ??= InteractivesById();
+                            byId.TryGetValue(opener._interactableId, out holds);
+                        }
 
-                foreach (var one in UnityEngine.Object.FindObjectsOfType<EFT.GameTriggers.TriggerBallistic>(true))
-                {
-                    var id = one != null ? one._triggerId : null;
-                    if (!string.IsNullOrEmpty(id) && openers.TryGetValue(id, out var holds))
-                    {
-                        _padlockHolds[one.Pointer] = holds;
+                        if (holds != null)
+                        {
+                            openers[id] = holds;
+                        }
                     }
                 }
             }
 
-            return _padlockHolds.TryGetValue(trigger.Pointer, out var held) ? held : null;
+            foreach (var one in locks)
+            {
+                var id = one._triggerId;
+                if (!string.IsNullOrEmpty(id) && openers.TryGetValue(id, out var holds))
+                {
+                    found[one.Pointer] = holds;
+                }
+            }
+        }
+
+        private static Dictionary<string, WorldInteractiveObject> InteractivesById()
+        {
+            var byId = new Dictionary<string, WorldInteractiveObject>();
+            foreach (var one in LocationScene.GetAllObjects<WorldInteractiveObject>(true))
+            {
+                if (one != null && !string.IsNullOrEmpty(one.Id))
+                {
+                    byId[one.Id] = one;
+                }
+            }
+
+            return byId;
         }
 
         private static bool PadlockJustBroke(WorldInteractiveObject one) =>

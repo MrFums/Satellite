@@ -9,8 +9,8 @@
     <SptIs41 Condition="'$(Spt)' == '4.1'">true</SptIs41>
 
     <!-- the mod's version on each (Shared/Build.cs has them too; build.ps1 checks they're the same) -->
-    <Version Condition="'$(SptIs5)' == 'true'">2.0.2</Version>
-    <Version Condition="'$(SptIs41)' == 'true'">2.0.2</Version>
+    <Version Condition="'$(SptIs5)' == 'true'">2.0.3</Version>
+    <Version Condition="'$(SptIs41)' == 'true'">2.0.3</Version>
 
     <!-- Squad tactics, door tactics and combat actions from SAIN itself (SainReplay, SainSquads, the readers in Brains).
          Done, but it needs a SAIN that sends them, and that isn't out yet. false: none of it is compiled in, nothing

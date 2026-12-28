@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.3
+
+Both versions:
+
+- Walking in and out of buildings is a lot lighter on the graphics card. The map used to load the whole building again at every doorway, up to 150 MB of pictures and more on Interchange. Now it only makes the part on your screen and keeps the last few, so going back in is instant
+
+SPT 5.0:
+
+- Fixed a freeze (up to 0.3 s) when the first grenade or explosion of a raid went off, or the first padlock got shot. It was Satellite looking up what every padlock on the map locks
+
 ## 2.0.2
 
 Both versions:
