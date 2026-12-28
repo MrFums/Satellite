@@ -5905,9 +5905,9 @@
   // Between showing where a PMC is and not showing them at all ("Rough area, not the exact place", under Enemy PMCs):
   // no marker, name, pointer or line; only a circle AREA_R metres across its middle that the PMC is somewhere in.
   // The circle's middle is not the PMC (it's put off to one side at random) and stays put until they near its edge,
-  // so it can't be followed to them. It shows only for one that has been moving: it fades over AREA_FADE once they
-  // stop, so somebody sitting still isn't given away. (The page still gets where they are; it only doesn't draw it.)
-  const AREA_STEP = 4, AREA_FADE = 30000;
+  // so it can't be followed to them. It's there as long as they're alive, stood still or parked by ORBIT too: it used to
+  // fade once they stopped, and bosses, who mostly stand about, went off the map. (The page still gets where they are;
+  // it only doesn't draw it.)
   const areas = new Map();
   // ---- bodies come across ----
   // A body the player has been right by (to look at it, or to loot it) is known to be dead, like one a player killed:
@@ -5968,15 +5968,14 @@
     dirty = true;
   }
   const inArea = m => prefs.areaKinds.includes(m.c);
-  function trackAreas(now) {
+  function trackAreas() {
     const seen = new Set(), AREA_R = prefs.areaR;
     for (const m of live) {
-      if (!inArea(m) || m.gh) continue;
+      if (!inArea(m)) continue;
       seen.add(m.id);
       let a = areas.get(m.id);
-      if (!a) areas.set(m.id, a = { x: null, y: 0, lx: m.p[0], ly: m.p[1], moved: -1e9 });
+      if (!a) areas.set(m.id, a = { x: null, y: 0 });
       a.c = m.c;
-      if (Math.hypot(m.p[0] - a.lx, m.p[1] - a.ly) > AREA_STEP) { a.lx = m.p[0]; a.ly = m.p[1]; a.moved = now; }
       // Never on it: the circle is put somewhere round it, and stays put while it moves about inside, until it's three
       // quarters of the way out. Where in the circle it is is even all over (the square root: as likely near the rim
       // as near the middle), so the middle doesn't give it away.
@@ -5990,21 +5989,19 @@
   }
   function drawAreas(scale) {
     if (!prefs.areaKinds.length) return;
-    const now = performance.now(), AREA_R = prefs.areaR;
+    const AREA_R = prefs.areaR;
     for (const a of areas.values()) {
-      const age = now - a.moved;
-      if (a.x === null || age >= AREA_FADE || !prefs.areaKinds.includes(a.c) || isHidden(a.c)) continue;
+      if (a.x === null || !prefs.areaKinds.includes(a.c) || isHidden(a.c)) continue;
       const col = inkOf((KINDS[a.c] || OTHER).col);
       const s = toScreen(a.x, a.y), r = AREA_R * zoom;
       if (s[0] < -r || s[1] < -r || s[0] > vw + r || s[1] > vh + r) continue;
-      const strength = Math.min(1, 1.25 - age / AREA_FADE);
       ctx.save();
       ctx.beginPath();
       ctx.arc(s[0], s[1], r, 0, Math.PI * 2);
-      ctx.globalAlpha = strength * 0.13;
+      ctx.globalAlpha = 0.13;
       ctx.fillStyle = col;
       ctx.fill();
-      ctx.globalAlpha = strength;
+      ctx.globalAlpha = 1;
       ctx.setLineDash([8 * scale, 6 * scale]);
       ctx.lineWidth = 3.5;
       ctx.strokeStyle = 'rgba(0,0,0,0.55)';
@@ -6013,8 +6010,7 @@
       ctx.strokeStyle = col;
       ctx.stroke();
       ctx.restore();
-      write(T('{kind} about', { kind: ONE[a.c] || a.c }), 11 * scale, s[0], s[1] - 6 * scale, col, strength * 0.9);
-      dirty = dirty || age > AREA_FADE * 0.25;
+      write(T('{kind} about', { kind: ONE[a.c] || a.c }), 11 * scale, s[0], s[1] - 6 * scale, col, 0.9);
     }
   }
 
@@ -7081,7 +7077,7 @@
         plane = d.plane;
         planeAt = now;
       } else { plane = null; planeV = null; }
-      trackAreas(now);
+      trackAreas();
       trackBodies();
       trackUnder();
       // the kinds only a mod brings, for the mods this game has: remembered, so the switches are right out of a raid too
@@ -7816,10 +7812,10 @@
       box.appendChild(row);
     }
   }
-  // Who's shown, under Raid: each kind Off (no marker, no row), Rough area (only a circle they're somewhere in, while
-  // they move; see AREA_ABLE) or On. Kept as before: Off is the kind hidden, Rough area is it in prefs.areaKinds.
+  // Who's shown, under Raid: each kind Off (no marker, no row), Rough area (only a circle they're somewhere in;
+  // see AREA_ABLE) or On. Kept as before: Off is the kind hidden, Rough area is it in prefs.areaKinds.
   const WHO_STATES = [['off', T('Off'), T('Not on the map, not in the Raid list.')],
-    ['area', T('Area'), T('No marker, name or row saying where they are: only a circle they are somewhere in, while they have been moving. Area size sets how big.')],
+    ['area', T('Area'), T('No marker, name or row saying where they are: only a circle they are somewhere in. Area size sets how big.')],
     ['on', T('On'), T('On the map and in the Raid list.')]];
   const whoState = kind => switchedOff(kind) ? 'off' : prefs.areaKinds.includes(kind) ? 'area' : 'on';
   function setWho(kind, state) {

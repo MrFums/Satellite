@@ -56,10 +56,17 @@ public partial class LiveMapRoute
         quest.Localization?.GetValueOrDefault("en")?.GetValueOrDefault(quest.Id + " name") is { Length: > 0 } name ? name : null;
     private static bool IsStory(Quest quest) => quest.IsStoryQuest == true;
     private static bool IsHidden(Quest quest) => quest.NotDisplayedQuest == true;
+
+    // Where a goal has you leave an item or put a marker. 5.0's quests have a list of places (zoneIds), mostly of one;
+    // a few still have the single one 4.1's have (zoneId), and quests a mod adds may too.
+    private static IEnumerable<string> PlantZones(QuestCondition condition) =>
+        (condition.ZoneIds ?? []).Prepend(condition.ZoneId ?? "").Where(zone => !string.IsNullOrEmpty(zone)).Distinct();
 #else
     private static string? OwnName(Quest quest) => quest.QuestName is { Length: > 0 } name ? name : null;
     private static bool IsStory(Quest quest) => false;
     private static bool IsHidden(Quest quest) => false;
+    private static IEnumerable<string> PlantZones(QuestCondition condition) =>
+        string.IsNullOrEmpty(condition.ZoneId) ? [] : [condition.ZoneId];
 #endif
 
     // The location a quest is on, by the name the plugin and the page know it by. The game's own are listed above; a
@@ -124,11 +131,7 @@ public partial class LiveMapRoute
                 break;
             case "LeaveItemAtLocation":
             case "PlaceBeacon":
-                if (!string.IsNullOrEmpty(condition.ZoneId))
-                {
-                    goal.Zones.Add(condition.ZoneId);
-                }
-
+                goal.Zones.AddRange(PlantZones(condition));
                 break;
             case "CounterCreator":
                 foreach (var part in condition.Counter?.Conditions ?? [])

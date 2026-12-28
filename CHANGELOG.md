@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.2
+
+Both versions:
+
+- Bosses and anyone else set to Area keep their circle the whole time they're alive. It used to fade out when they stood still for 30 seconds, and never showed for bots ORBIT had parked
+
+SPT 5.0:
+
+- Quests that have you mark something or leave an item somewhere now show the spot on the map, like Health Care Privacy - Part 1 (Forge #4)
+
 ## 2.0.1
 
 Same version for SPT 5.0 and SPT 4.1 from here on, both built from the same code.
