@@ -5,6 +5,7 @@
 Both versions:
 
 - Walking in and out of buildings is a lot lighter on the graphics card. The map used to load the whole building again at every doorway, up to 150 MB of pictures and more on Interchange. Now it only makes the part on your screen and keeps the last few, so going back in is instant
+- Clicking through a building's floors is instant now. The other floors get loaded in the background while you're looking at one, so you don't sit there waiting every time
 
 SPT 5.0:
 

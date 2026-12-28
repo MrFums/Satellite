@@ -1546,13 +1546,14 @@
   // THE FLOOR SHOWN, drawn over the map (#floorPic) as the map's own picture is: in pieces, one to a tile, each put
   // together off the screen (floorPaint) in ordinary memory: the building's floors as they're seen there, cut to its
   // shape and the other floors darker. Only the pieces on the screen are made at full size, and the last ones are kept,
-  // for going back in or up and down the stairs. (It was a stack of masked, filtered layers of whole tiles, made from
+  // for going back in or up and down the stairs. The building's other floors are made ready behind it (floorAhead), so
+  // stepping to one shows it at once. (It was a stack of masked, filtered layers of whole tiles, made from
   // nothing at every doorway: up to 150 MB of pictures handed to the graphics card at once, the one the game is
   // drawing with.)
   const floorPic = { cv: $('floorPic'), g: null, have: new Map(), coming: new Set(), bytes: 0, shown: null, plans: new Map() };
   floorPic.g = floorPic.cv.getContext('2d');
   floorPic.cv.addEventListener('contextrestored', () => { mapPic.dirty = true; });
-  const floorRoom = () => (phoneNow ? 32 : 128) * 1048576;
+  const floorRoom = () => (phoneNow ? 48 : prefs.lowPower ? 128 : 256) * 1048576;
   // a map opened: the last one's let go
   function floorPicsDrop() {
     floorPic.shown = null;
@@ -1561,41 +1562,80 @@
     floorPic.coming.clear();
     floorPic.plans.clear();
     floorPic.bytes = 0;
+    floorKept.clear();
   }
   // what a building on floor n looks like with the settings as they are: its pieces' names start with this
   const floorLook = (place, n) => [place, n, Math.max(0, Math.min(0.95, (Number.isFinite(prefs.floorDim) ? prefs.floorDim : 70) / 100)), prefs.floorGrey !== false ? 1 : 0, prefs.floorHide ? 1 : 0].join() + '/';
-  // Asks for a floor's pieces: the ones on the screen (or where a zoom is heading), then small ones of what's round
-  // them, so there's something to see on walking on. True once the first are there (or can't be had).
-  function floorAsk(place, n) {
+  function floorPlanOf(place, n) {
     let plan = floorPic.plans.get(place + ':' + n);
     if (!plan) {
-      if (floorPic.plans.size > 12) floorPic.plans.clear();
+      if (floorPic.plans.size > 24) floorPic.plans.clear();
       floorPic.plans.set(place + ':' + n, plan = floorPlan(place, n));
     }
-    const now = performance.now(), look = floorLook(place, n), zooming = Math.abs(zoomTarget - zoom) > zoom * 0.002;
-    const at = (zooming && zoomAt) || [vw / 2, vh / 2], z = zooming ? zoomTarget : zoom, level = picLevel(z) || 's';
-    const inIt = t => {
-      const x = map.min.x + t.col * map.tile, y = map.min.y + t.row * map.tile;
-      return x < plan.right && x + map.tile > plan.left && y < plan.top && y + map.tile > plan.bottom;
-    };
-    const ground = toMap(at[0], at[1]), most = floorHand() ? 4 : 1;
-    const ask = (t, l) => {
-      const key = look + t.at + l, p = floorPic.have.get(key);
-      if (p) p.used = now;
-      if (p && !(p.retry && p.retry < now)) return true;
-      if (!floorPic.coming.has(key) && floorPic.coming.size < most) floorMake(plan, look, t, l, key);
-      return !!p;
-    };
-    let all = true;
-    for (const t of picTiles(z, at, ground)) if (inIt(t) && !ask(t, level)) all = false;
-    if (all && level !== 's') for (const t of picTiles(z / 2.5, at, ground)) if (inIt(t) && !ask(t, 's')) break;
-    return all;
+    return plan;
+  }
+  const floorHas = (plan, t) => {
+    const x = map.min.x + t.col * map.tile, y = map.min.y + t.row * map.tile;
+    return x < plan.right && x + map.tile > plan.left && y < plan.top && y + map.tile > plan.bottom;
+  };
+  // one piece: true when it's there (or can't be had), else asked for while fewer than so many are on their way
+  function floorPiece(plan, look, t, l, now, most) {
+    const key = look + t.at + l, p = floorPic.have.get(key);
+    if (p) p.used = now;
+    if (p && !(p.retry && p.retry < now)) return true;
+    if (!floorPic.coming.has(key) && floorPic.coming.size < most) floorMake(plan, look, t, l, key);
+    return !!p;
+  }
+  // where the map is, or where a zoom is heading
+  function floorView() {
+    const zooming = Math.abs(zoomTarget - zoom) > zoom * 0.002, at = (zooming && zoomAt) || [vw / 2, vh / 2], z = zooming ? zoomTarget : zoom;
+    return { at, z, zooming, ground: toMap(at[0], at[1]), level: picLevel(z) || 's' };
+  }
+  // Asks for a floor's pieces on the screen: small ones first, there in a moment, then sharp ones. 2 once the sharp
+  // ones are there (or can't be had), 1 once there's something to show everywhere, else 0.
+  function floorAsk(place, n) {
+    const plan = floorPlanOf(place, n), now = performance.now(), look = floorLook(place, n), { at, z, ground, level } = floorView();
+    const most = floorHand(0) ? 4 * floorHands.length : 1, tiles = picTiles(z, at, ground).filter(t => floorHas(plan, t));
+    let some = true, all = true;
+    for (const t of tiles) {
+      if (['l', 'm', 's'].some(l => { const p = floorPic.have.get(look + t.at + l); return p && (p.img || !p.retry); })) continue;
+      if (!floorPiece(plan, look, t, 's', now, most)) some = false;
+    }
+    for (const t of tiles) if (!floorPiece(plan, look, t, level, now, most)) all = false;
+    return all ? 2 : some ? 1 : 0;
+  }
+  // With the floor shown all there: what's round it small, for walking on, and the building's other floors, the nearest
+  // first. Small ones of them all, then sharp ones for as long as there's room; a phone, or the page set to go easy on
+  // the PC, leaves the sharp ones out, and so does following somebody but for the floors next to theirs.
+  let floorAheadAt = 0;
+  function floorAhead(place, n, more) {
+    const now = performance.now();
+    if ((!more && now - floorAheadAt < 100) || dragging || !floorHand(0)) return;
+    floorAheadAt = now;
+    const { at, z, zooming, ground, level } = floorView(), most = 3 * floorHands.length;
+    if (zooming) return;
+    const plan = floorPlanOf(place, n), has = floorsOf(place), here = has.indexOf(n), tiles = picTiles(z, at, ground).filter(t => floorHas(plan, t));
+    const others = has.filter(k => k !== n).sort((a, b) => Math.abs(has.indexOf(a) - here) - Math.abs(has.indexOf(b) - here));
+    const ask = (k, t, l) => floorPiece(floorPlanOf(place, k), floorLook(place, k), t, l, now, most);
+    let left = floorRoom() * 0.9;
+    const room = l => (left -= PIC_SIZE[l] * PIC_SIZE[l] * 4) > 0;
+    for (const t of tiles) room(level);
+    if (level !== 's') for (const t of picTiles(z / 2.5, at, ground)) if (floorHas(plan, t) && room('s') && !ask(n, t, 's')) return;
+    for (const t of tiles) for (const k of others) if (room('s') && !ask(k, t, 's')) return;
+    if (level === 's' || phoneNow || prefs.lowPower) return;
+    // (a tile's floors one after another: they're made of the same pictures)
+    const next = others.filter(k => Math.abs(has.indexOf(k) - here) === 1), far = following() && !floorPick ? [] : others.filter(k => !next.includes(k));
+    for (const some of [next, far]) for (const t of tiles) for (const k of some) if (!room(level) || !ask(k, t, level)) return;
   }
   function floorFrame(draw, W, H, ratio) {
     const { place, n } = floorShown, on = place > 0 && n > 0, was = floorPic.shown;
     // (till a floor is there, the last one of the same building stays)
     let is = null;
-    if (on) is = floorAsk(place, n) || !was || was.place !== place ? { place, look: floorLook(place, n) } : was;
+    if (on) {
+      const there = floorAsk(place, n);
+      is = there || !was || was.place !== place ? { place, look: floorLook(place, n) } : was;
+      if (there === 2) floorAhead(place, n);
+    }
     const { cv, g } = floorPic;
     if (!is !== !was) {
       cv.hidden = !is;
@@ -1630,9 +1670,8 @@
   // pictures (dimmed: "other") showing through shapes, in metres from the box's top left corner.
   function floorPlan(place, n) {
     // (a shape: loops of [x, y, x, y..], and how it's filled; plain numbers, as a worker is handed them)
-    const f = map.floors, shape = (loops, rule, all) => {
+    const f = map.floors, shape = (loops, rule) => {
       const own = loops.map(loop => loop.map((v, i) => i & 1 ? top - v : v - left));
-      if (all) own.push([-10, -10, all[0] + 10, -10, all[0] + 10, all[1] + 10, -10, all[1] + 10]);
       return { loops: own, rule, boxes: own.map(loop => {
         const b = [Infinity, Infinity, -Infinity, -Infinity];
         for (let i = 0; i + 1 < loop.length; i += 2) {
@@ -1657,117 +1696,193 @@
     // under everything, floor n over the whole footprint: what shows in the walls and between two floors' parts
     // (dimmed like another floor, since a floor's picture is the view from above wherever that floor isn't, and would
     // show the roof over it in full colour)
-    const layers = [{ n, other: true, clips: [shape(b.l, 'evenodd')] }], shown = [];
-    for (const m of [n, ...b.floors.filter(k => k < n).reverse(), ...b.floors.filter(k => k > n)]) {
+    const layers = [{ n, other: true, clips: [shape(b.l, 'evenodd')] }];
+    // (laid from the least wanted floor up to floor n, each over the ones before it)
+    for (const m of [n, ...b.floors.filter(k => k < n).reverse(), ...b.floors.filter(k => k > n)].reverse()) {
       const loops = b.parts.filter(p => p.n === m).flatMap(p => p.l);
       if (!loops.length) continue;
-      // through its own shape, but not through the ones already shown
-      const clips = [shape(loops, 'evenodd'), ...shown];
-      // and only on the squares that have that floor: elsewhere its picture is the view from above (on Labs, the glass
-      // roof over the basement's halls), left to the layer under it all
+      const layer = { n: m, other: m !== n, clips: [shape(loops, 'evenodd')] };
+      // through its own shape, and only on the squares that have that floor: elsewhere its picture is the view from
+      // above (on Labs, the glass roof over the basement's halls), and what's under it all shows there instead
       if (f.squares) {
-        const bit = 1 << (m - 1), runs = [], over = 0.0625;
+        const bit = 1 << (m - 1), runs = layer.runs = [];
         const c0 = Math.max(0, Math.floor((left - f.x) / f.cell)), c1 = Math.min(f.wide - 1, Math.floor((right - f.x) / f.cell));
         const r0 = Math.max(0, Math.floor((bottom - f.y) / f.cell)), r1 = Math.min(f.tall - 1, Math.floor((top - f.y) / f.cell));
         for (let cy = r0; cy <= r1; cy++) {
           for (let cx = c0; cx <= c1; cx++) {
             const from = cx;
             while (cx <= c1 && f.squares[cy * f.wide + cx] & bit) cx++;
-            // (a little over each run of squares, so neighbours meet with no seam)
             if (cx === from) continue;
-            const x0 = f.x + from * f.cell - left - over, x1 = f.x + cx * f.cell - left + over;
-            const y0 = top - (f.y + (cy + 1) * f.cell) - over, y1 = y0 + f.cell + 2 * over;
-            runs.push([x0, y0, x1, y0, x1, y1, x0, y1]);
+            const y0 = top - (f.y + (cy + 1) * f.cell);
+            runs.push([f.x + from * f.cell - left, y0, f.x + cx * f.cell - left, y0 + f.cell]);
           }
         }
-        clips.push({ loops: runs, rule: 'nonzero', boxes: runs.map(r => [r[0], r[1], r[4], r[5]]) });
       }
-      layers.push({ n: m, other: m !== n, clips });
-      shown.push(shape(loops, 'evenodd', [right - left, top - bottom]));
+      layers.push(layer);
     }
     return { left, right, bottom, top, layers };
   }
   // Puts one piece together: { S, w, h, x, y, size, layers: [{ src, other, clips }], dim, dark, grey }, in a worker where
   // the browser has them, else on the page. Its source is what the worker is made of, so it uses nothing of the page's.
-  async function floorPaint(job) {
-    const { S, w, h, x, y, size, layers, dim, dark, grey } = job;
-    let cv, failed = false;
-    if (typeof document === 'undefined') cv = new OffscreenCanvas(w, h);
-    else { cv = document.createElement('canvas'); cv.width = w; cv.height = h; }
-    const g = cv.getContext('2d', { willReadFrequently: true }), canFilter = 'filter' in g;
-    g.imageSmoothingQuality = 'medium';
-    const load = async src => {
-      try {
-        const answer = await fetch(src, { priority: 'high' });
-        if (answer.ok) return await createImageBitmap(await answer.blob());
-        if (answer.status !== 404) failed = true;
-      } catch (e) { failed = true; }
-      return null;
+  // The pictures it's made of are kept for the next pieces (kept: the worker's, by address, size and look), unpacked and
+  // darkened: that's nearly all the work, and every floor of a building is made of the same ones.
+  async function floorPaint(job, kept, room) {
+    const { S, w, h, x, y, size, layers, dim, dark, grey } = job, mine = kept || new Map();
+    const canvas = (wide, tall) => {
+      if (typeof document === 'undefined') return new OffscreenCanvas(wide, tall);
+      const c = document.createElement('canvas');
+      c.width = wide;
+      c.height = tall;
+      return c;
     };
+    // (in ordinary memory, not the graphics card's)
+    const pen = c => { const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'medium'; return g; };
+    let failed = false;
+    const load = async p => {
+      try {
+        const answer = await fetch(p.src, { priority: 'high' });
+        if (answer.ok) {
+          const img = await createImageBitmap(await answer.blob());
+          p.cv = canvas(size, size);
+          pen(p.cv).drawImage(img, 0, 0, size, size);
+          img.close();
+        } else if (answer.status !== 404) p.failed = true;
+      } catch (e) { p.failed = true; }
+    };
+    // the picture darker, as another floor's is shown
+    const darker = p => {
+      if (p.dark && p.dim === dim) return p.dark;
+      const c = p.dark || canvas(size, size), g = pen(c);
+      p.dark = c;
+      p.dim = dim;
+      if ('filter' in g) {
+        g.filter = dim;
+        g.drawImage(p.cv, 0, 0);
+        g.filter = 'none';
+        return c;
+      }
+      // (a browser that can't filter a canvas: the same by laying grey and black over it)
+      g.drawImage(p.cv, 0, 0);
+      g.globalCompositeOperation = 'saturation';
+      g.globalAlpha = grey ? 1 : 0.4;
+      g.fillStyle = '#808080';
+      g.fillRect(0, 0, size, size);
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 0.85 * dark;
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, size, size);
+      g.globalAlpha = 1;
+      return c;
+    };
+    const lines = c => {
+      const path = new Path2D();
+      for (const loop of c.loops) {
+        for (let i = 0; i + 1 < loop.length; i += 2) if (i) path.lineTo(loop[i], loop[i + 1]); else path.moveTo(loop[i], loop[i + 1]);
+        path.closePath();
+      }
+      return path;
+    };
+    // Which layers are seen at all: each one's shape laid small under the ones over it, from the top down. One that adds
+    // nothing is hidden, and its picture needn't be fetched and unpacked (on a map of ten floors, most of them).
+    const wide = Math.max(1, Math.ceil(w / S * 2)), tall = Math.max(1, Math.ceil(h / S * 2)), tiny = canvas(wide, tall), t = pen(tiny);
+    const count = () => { const d = t.getImageData(0, 0, wide, tall).data; let sum = 0; for (let i = 3; i < d.length; i += 4) sum += d[i]; return sum; };
+    t.globalCompositeOperation = 'destination-over';
+    let before = 0;
+    for (let i = layers.length - 1; i > 0; i--) {
+      const l = layers[i];
+      if (before < wide * tall * 255) {
+        t.save();
+        t.setTransform(wide / w * S, 0, 0, tall / h * S, -x * wide / w, -y * tall / h);
+        for (const c of l.clips) t.clip(lines(c), c.rule);
+        t.fillRect(x / S, y / S, w / S, h / S);
+        t.restore();
+      }
+      const now = before < wide * tall * 255 ? count() : before;
+      l.hidden = now - before < 64;
+      before = now;
+    }
+    const covered = before >= wide * tall * 255;
+    tiny.width = tiny.height = 0;
     const pics = new Map();
-    for (const l of layers) if (l.src && !pics.has(l.src)) pics.set(l.src, load(l.src));
-    for (const [src, p] of pics) pics.set(src, await p);
+    for (const [i, l] of layers.entries()) {
+      if (l.hidden || (!i && covered && layers.every(k => k.hidden || !k.runs || k.full)) || !l.src || pics.has(l.src)) continue;
+      const name = size + ' ' + l.src, p = mine.get(name) || { src: l.src, busy: 0 };
+      p.there = p.there || load(p);
+      p.busy++;
+      // (last in the list: the longest unused are let go first)
+      mine.delete(name);
+      mine.set(name, p);
+      pics.set(l.src, p);
+    }
+    for (const p of pics.values()) await p.there;
+    const cv = canvas(w, h), g = pen(cv);
     for (const l of layers) {
       const pic = pics.get(l.src);
-      if (l.src && !pic) continue;
+      if (l.hidden || (l.src && !(pic && pic.cv))) continue;
       g.save();
       g.setTransform(S, 0, 0, S, -x, -y);
-      for (const c of l.clips) {
-        const path = new Path2D();
-        for (const loop of c.loops) {
-          for (let i = 0; i + 1 < loop.length; i += 2) if (i) path.lineTo(loop[i], loop[i + 1]); else path.moveTo(loop[i], loop[i + 1]);
-          path.closePath();
-        }
-        g.clip(path, c.rule);
-      }
+      for (const c of l.clips) g.clip(lines(c), c.rule);
       g.setTransform(1, 0, 0, 1, 0, 0);
       if (!pic) {
         g.fillStyle = '#08090d';
         g.fillRect(0, 0, w, h);
-      } else {
-        if (l.other && canFilter) g.filter = dim;
-        g.drawImage(pic, job.px, job.py, size, size);
-        // (a browser that can't filter a canvas: the same by laying grey and black over it)
-        if (l.other && !canFilter) {
-          g.globalCompositeOperation = 'saturation';
-          g.globalAlpha = grey ? 1 : 0.4;
-          g.fillStyle = '#808080';
-          g.fillRect(0, 0, w, h);
-          g.globalCompositeOperation = 'source-over';
-          g.globalAlpha = 0.85 * dark;
-          g.fillStyle = '#000';
-          g.fillRect(0, 0, w, h);
+      } else if (!l.runs) g.drawImage(l.other ? darker(pic) : pic.cv, job.px, job.py);
+      else {
+        // (the squares it has, to the pixel; where the shape goes past them, what's under it all: the first layer)
+        const from = l.other ? darker(pic) : pic.cv, under = pics.get(layers[0].src);
+        if (!l.full) {
+          if (under && under.cv) g.drawImage(darker(under), job.px, job.py);
+          else { g.fillStyle = '#08090d'; g.fillRect(0, 0, w, h); }
+        }
+        for (const r of l.runs) {
+          const a = Math.max(0, Math.round(r[0] * S - x)), b = Math.max(0, Math.round(r[1] * S - y)), c = Math.min(w, Math.round(r[2] * S - x)), d = Math.min(h, Math.round(r[3] * S - y));
+          if (c > a && d > b) g.drawImage(from, a - job.px, b - job.py, c - a, d - b, a, b, c - a, d - b);
         }
       }
       g.restore();
     }
-    for (const p of pics.values()) if (p) p.close();
+    for (const p of pics.values()) { p.busy--; if (p.failed) failed = true; }
+    let bytes = 0;
+    for (const p of mine.values()) bytes += (p.cv ? p.cv.width * p.cv.width * 4 : 0) + (p.dark ? p.dark.width * p.dark.width * 4 : 0);
+    for (const [name, p] of mine) {
+      if (p.busy || (kept && !p.failed && bytes <= room)) continue;
+      for (const c of [p.cv, p.dark]) if (c) { bytes -= c.width * c.width * 4; c.width = c.height = 0; }
+      mine.delete(name);
+    }
     const img = cv.transferToImageBitmap ? cv.transferToImageBitmap() : await createImageBitmap(cv);
     cv.width = cv.height = 0;
     return { img, failed };
   }
-  // the worker, made at the first floor shown; null where there's none to be had
-  let floorWorker, floorJobId = 0;
-  const floorJobs = new Map();
-  function floorHand() {
-    if (floorWorker !== undefined) return floorWorker;
-    floorWorker = null;
+  // the workers, made at the first floor shown (two where the PC has the cores for it, a tile always to the same one,
+  // which has its pictures); none where there are none to be had
+  let floorHands, floorJobId = 0, floorBad = 0;
+  const floorJobs = new Map(), floorKept = new Map();
+  function floorHand(at) {
+    if (floorHands) return floorHands.length ? floorHands[at % floorHands.length] : null;
+    floorHands = [];
     try {
       if (!window.OffscreenCanvas || !new OffscreenCanvas(1, 1).getContext('2d')) return null;
-      const code = 'const paint = ' + floorPaint + ';\nonmessage = async e => {\n  let r = null, bad = "";\n  try { r = await paint(e.data.job); } catch (x) { bad = String(x); }\n'
+      const many = !phoneNow && !prefs.lowPower && navigator.hardwareConcurrency >= 8 ? 2 : 1, room = (phoneNow ? 16 : 96 / many) * 1048576;
+      const code = 'const paint = ' + floorPaint + ', kept = new Map();\nonmessage = async e => {\n  let r = null, bad = "";\n  try { r = await paint(e.data.job, kept, ' + room + '); } catch (x) { bad = String(x); }\n'
         + '  postMessage({ id: e.data.id, r, bad }, r ? [r.img] : []);\n};';
-      const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
-      // (it can't be run, or something in it broke: from then on the page does it)
-      const over = () => { floorWorker = null; w.terminate(); for (const j of floorJobs.values()) j.no(new Error('worker')); floorJobs.clear(); };
-      w.onerror = over;
-      w.onmessage = e => {
-        const j = floorJobs.get(e.data.id);
-        floorJobs.delete(e.data.id);
-        if (e.data.bad) { j.no(new Error(e.data.bad)); over(); } else j.ok(e.data.r);
-      };
-      floorWorker = w;
-    } catch (e) { /* the page does it */ }
-    return floorWorker;
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      // (it can't be run, or it broke three times: from then on the page does it)
+      const over = () => { for (const w of floorHands) w.terminate(); floorHands = []; for (const j of floorJobs.values()) j.no(new Error('worker')); floorJobs.clear(); };
+      for (let i = 0; i < many; i++) {
+        const w = new Worker(url);
+        w.onerror = over;
+        w.onmessage = e => {
+          const j = floorJobs.get(e.data.id);
+          floorJobs.delete(e.data.id);
+          if (!j) return;
+          if (!e.data.bad) { j.ok(e.data.r); return; }
+          j.no(new Error(e.data.bad));
+          if (++floorBad >= 3) over();
+        };
+        floorHands.push(w);
+      }
+    } catch (e) { floorHands = []; /* the page does it */ }
+    return floorHands.length ? floorHands[at % floorHands.length] : null;
   }
   async function floorMake(plan, look, t, level, key) {
     const mine = map, [, , dark, grey, hide] = look.slice(0, -1).split(',').map(Number);
@@ -1784,22 +1899,34 @@
         const b = c.boxes[i];
         return b[0] <= box[2] + 1 && b[2] >= box[0] - 1 && b[1] <= box[3] + 1 && b[3] >= box[1] - 1;
       }) }));
-      if (clips.every(c => c.loops.length)) layers.push({ other: l.other, clips, src: hide && l.other ? '' : new URL(tileSrc(t, level !== 's', l.n), document.baseURI).href });
+      if (!clips.every(c => c.loops.length)) continue;
+      const layer = { other: l.other, clips, src: hide && l.other ? '' : new URL(tileSrc(t, level !== 's', l.n), document.baseURI).href };
+      if (l.runs) {
+        layer.runs = l.runs.filter(r => r[0] < box[2] && r[2] > box[0] && r[1] < box[3] && r[3] > box[1]);
+        // (every square of the piece has it: nothing of what's under it all shows)
+        const seen = layer.runs.reduce((sum, r) => sum + Math.max(0, Math.min(r[2], box[2]) - Math.max(r[0], box[0])) * Math.max(0, Math.min(r[3], box[3]) - Math.max(r[1], box[1])), 0);
+        layer.full = seen > (box[2] - box[0]) * (box[3] - box[1]) - 0.01;
+      }
+      layers.push(layer);
     }
     const job = { S, w, h, x: box[0] * S, y: box[1] * S, px: -x0, py: -y0, size, layers, dark, grey, dim: 'brightness(' + (1 - 0.85 * dark) + ') ' + (grey ? 'grayscale(1)' : 'saturate(0.6)') };
     let r = null;
-    const hand = floorHand();
+    const hand = floorHand(t.at);
     try {
       if (hand) r = await new Promise((ok, no) => { floorJobs.set(++floorJobId, { ok, no }); hand.postMessage({ id: floorJobId, job }); });
     } catch (e) { /* the page does it */ }
-    if (!r && map === mine) try { r = await floorPaint(job); } catch (e) { /* asked for again later */ }
+    if (!r && map === mine) try { r = await floorPaint(job, floorKept, 48 * 1048576); } catch (e) { /* asked for again later */ }
     if (map !== mine) { if (r) r.img.close(); return; }
     floorPic.coming.delete(key);
     const old = floorPic.have.get(key), now = performance.now(), img = r && r.img;
     if (old) { floorPic.bytes -= old.bytes; if (old.img) old.img.close(); }
     floorPic.have.set(key, { img, bytes: img ? w * h * 4 : 0, used: now, retry: !r || r.failed ? now + 5000 : 0, x: plan.left + box[0], y: plan.top - box[1], wide: w / S, tall: h / S });
     floorPic.bytes += img ? w * h * 4 : 0;
-    floorPic.dirty = true;
+    // (drawn again only for the floor that's shown, or about to be; and the next piece is asked for here and now, not
+    // when the page next draws: with a game running that's a while)
+    const want = floorShown.place > 0 && floorShown.n > 0 ? floorLook(floorShown.place, floorShown.n) : '';
+    if (key.startsWith(want) || (floorPic.shown && key.startsWith(floorPic.shown.look))) floorPic.dirty = true;
+    if (want && !document.hidden && floorAsk(floorShown.place, floorShown.n) === 2) floorAhead(floorShown.place, floorShown.n, true);
     if (floorPic.bytes <= floorRoom()) return;
     for (const [k, p] of [...floorPic.have].sort((a, b) => a[1].used - b[1].used)) {
       if (floorPic.bytes <= floorRoom() || p.used > now - 500) break;
@@ -10131,7 +10258,7 @@
       if (key !== floorWantKey) { floorWantKey = key; floorSince = now; }
       // (its picture is asked for at once and the floor shown when it's there, a second and a half at most)
       if (key !== floorShown.place + ':' + floorShown.n) {
-        const ready = !(wantPlace && wantN) || floorAsk(wantPlace, wantN);
+        const ready = !(wantPlace && wantN) || floorAsk(wantPlace, wantN) === 2;
         if (prefs.floor !== 'auto' || floorPick || (now - floorSince > 150 && (ready || now - floorSince > 1500))) setFloor(wantPlace, wantN);
       }
       if (DEBUG && now - debugAt > 250) {
