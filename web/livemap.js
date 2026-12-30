@@ -272,6 +272,9 @@
   // worth, in roubles, and the colour it's drawn in: the first one it's under
   const WORTH = [[10000, '#aab4c0'], [30000, '#7fd36b'], [70000, '#4aa8ff'], [150000, '#c77dff'], [Infinity, '#ffb13d']];
   const worthCol = v => WORTH.find(w => v < w[0])[1];
+  function boxHasValuable(items, names, minimum) {
+    return minimum > 0 && !!items && items.some(i => ((names[i[0]] || {}).p || 0) >= minimum);
+  }
   // (grouped by hand: toLocaleString takes a hundred times as long, and this is asked for a lot)
   const roubles = v => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' ₽';
   // a worth in short ("394k", "1.2M"), and only roughly ("~400k"): to the nearest thousand, ten thousand, fifty
@@ -364,7 +367,7 @@
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
     orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5, feedTeams: true,
     feedPos: 'free', feedAt: { l: false, t: false, x: 0.143, y: 0.0064 }, eventsPos: { x: 0.135, y: 0.039, v: 2 }, keepZoom: true, feedKeep: true, feedFolded: false, feedBox: true, textScale: 0.9, mapLight: 100, alertSound: false, seenDead: true,
-    alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], allBoxes: true, spawnPoints: true, containerStyle: 'icon', containerScale: 1, peek: true, rosterFog: false,
+    alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], allBoxes: true, spawnPoints: true, containerStyle: 'icon', containerScale: 1, boxHighlight: 0, boxHighlightColor: '#ff00ff', peek: true, rosterFog: false,
     latin: true, botShape: 'arrow', meShape: 'arrow', hpTab: 'events', hpEventsAll: true, hpActions: false, hpGestures: true, floatWorth: 0, chaseRing: true, nameScale: .8, doingScale: 1, tipGear: true, tipCarry: true, secureShown: false, wishMarks: true, modTeams: true, worldScale: false, sizeByKind: false,
     // the menu's groups, open or folded
     groups: { labels: true, show: true, key: true, quests: true, view: true, loot: true, alerts: true, roster: true, lootKinds: true, lootMore: true, lootKey: true,
@@ -380,6 +383,8 @@
   if (!Array.isArray(prefs.lootOff)) prefs.lootOff = [];
   // boxOff: the sorts of container left off the map (see BOX_GLYPH)
   if (prefs.containerStyle !== 'square') prefs.containerStyle = 'icon';
+  if (![0, 50000, 100000, 150000, 200000].includes(prefs.boxHighlight)) prefs.boxHighlight = 0;
+  if (!/^#[0-9a-f]{6}$/i.test(prefs.boxHighlightColor)) prefs.boxHighlightColor = '#ff00ff';
   prefs.containerScale = Math.max(.5, Math.min(2, Number(prefs.containerScale) || 1));
   if (!Array.isArray(prefs.boxOff)) prefs.boxOff = [];
   // rosterShut: the groups of the Raid list folded away (a kind, or 'Ghosts'). rosterGhosts: ORBIT's ghosts in a group
@@ -3899,6 +3904,7 @@
           .map(t => (table.names[t] || {}).n || t)) : [];
         const counted = items ? items.filter(i => kindOn(names, i[0])) : null;
         const total = counted ? counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0) : 0;
+        const highlighted = boxHasValuable(counted, names, prefs.boxHighlight);
         const forQuest = !!items && items.some(i => wantedFor(i[0]));
         // (every quest item it holds for the main story: rimmed in the story's colour)
         const forStory = forQuest && items.filter(i => wantedFor(i[0])).every(i => ((wants.items.get(i[0]) || wants.fItems.get(i[0]) || [])[0] || {}).story);
@@ -3909,7 +3915,7 @@
         const match = looking && ((items || []).some(i => itemHits(i[0])) || itemHits(b.tpl) || canHits.length > 0 || lockHits);
         // in a raid: the ones worth looking in, and every one up close; out of a raid, where they stand, up close
         const worth = !!items && total >= minWorth() && total > 0;
-        if (looking ? !match : isHidden('Layer boxes') || !(worth || close || forQuest || forFir || forWish || prefs.allBoxes)) continue;
+        if (looking ? !match : isHidden('Layer boxes') || !(highlighted || worth || close || forQuest || forFir || forWish || prefs.allBoxes)) continue;
         found++;
         if (worth && !looking) inBuilding(b, b.p, total, true);
         if (match) {
@@ -3920,7 +3926,7 @@
         }
         const s = onScreen(b.p[0], b.p[1]);
         if (!s) continue;
-        const rim = forQuest ? (forStory ? LAYERS.story : LAYERS.quest).col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
+        const rim = highlighted ? prefs.boxHighlightColor : forQuest ? (forStory ? LAYERS.story : LAYERS.quest).col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
         const square = prefs.containerStyle === 'square';
         const markSize = size * prefs.containerScale * (square ? .4 : 1);
         const icon = square ? badge('', rim, rim, '', 'tile', markSize)
@@ -4135,6 +4141,7 @@
         const items = peeking() ? (carried || loot.inside[b.id] || []) : [];
         const counted = items.filter(i => kindOn(names, i[0]));
         const total = counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0);
+        mark.highlight = tipOn && boxHasValuable(carried ? counted.filter(i => !cantLoot(names, i, b.side)) : counted, names, prefs.boxHighlight);
         mark.wish = items.some(i => wished(i[0]));
         const shownHere = !isHidden('Corpse') && (mark.kp || prefs.allCorpses);
         if (looking && shownHere && !carried && (items.some(i => itemHits(i[0])) || hits(b.who))) {
@@ -5293,6 +5300,7 @@
     const r = 8 * scale * (even ? 1 : kind.size * (strong ? 1.2 : 1));
     const col = m.c === 'Extract' && m.st !== undefined ? EXIT_COL[m.st] || kind.col
       : m.c === 'Transit' && m.st === 0 ? EXIT_COL[0]
+      : m.c === 'Corpse' && m.highlight ? prefs.boxHighlightColor
       : m.c === 'Corpse' && prefs.corpseKind && m.was && KINDS[m.was] ? KINDS[m.was].col
       : teamColOf(m) || kind.col;
     // on another floor than the player: fainter, with an arrow up or down (an extract or a transit too, as loot is, and
@@ -11159,6 +11167,10 @@
   $('optWorth').value = String(prefs.worth);
   if ($('optWorth').value !== String(prefs.worth)) $('optWorth').value = '20000';
   $('optWorth').onchange = e => { prefs.worth = +e.target.value || 0; save(); dirty = true; };
+  $('optBoxHighlight').value = String(prefs.boxHighlight);
+  $('optBoxHighlight').onchange = e => { prefs.boxHighlight = +e.target.value; save(); dirty = true; };
+  $('optBoxHighlightColor').value = prefs.boxHighlightColor;
+  $('optBoxHighlightColor').oninput = e => { prefs.boxHighlightColor = e.target.value; save(); dirty = true; };
   $('optFloatWorth').value = String(prefs.floatWorth);
   if ($('optFloatWorth').value !== String(prefs.floatWorth)) $('optFloatWorth').value = '0';
   $('optFloatWorth').onchange = e => { prefs.floatWorth = Math.max(0, +e.target.value || 0); save(); };
