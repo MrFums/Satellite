@@ -4,29 +4,29 @@
 
 Both versions:
 
-- Walking in and out of buildings is a lot lighter on the graphics card. The map used to load the whole building again at every doorway, up to 150 MB of pictures and more on Interchange. Now it only makes the part on your screen and keeps the last few, so going back in is instant
-- Clicking through a building's floors is instant now. The other floors get loaded in the background while you're looking at one, so you don't sit there waiting every time
-- SAIN 5's combat tactics show on the live map and in recorded raids: quick peeks, who does what in a squad, why they push, healing (by Chazut). Needs SAIN 5.0.0-rc5 or newer. SAIN 4.5.1 with COMET still works like it did
-- Bots telling their squad where an enemy is show up in recorded raids with SAIN 5 too
-- Fixed black squares in the map, mostly on phones. A piece of the map that failed to load was never asked for again, now it is
-- Names on the map (transits, extracts, quests, loot) no longer get cut off halfway after you drag the map
-- On a phone, bots standing close together keep their names. Before, some had none until you zoomed in
-- Shorter text under bots: "Player scav" instead of "AI player scav", and one "Normal" when the difficulty and the SAIN personality are both Normal
-- The Minimal preset shows scav names too
-- Server admins can pick what everyone gets to see right on the page now, no more editing config.jsonc and restarting. It's in Settings > What everyone sees, and you sign in with your SPT server admin login
-- Only server admins can delete recorded raids now, or change how many are kept. Same SPT admin login. On the PC the server runs on you don't need to sign in
-- BTR stops have their names on the map now, the same ones the driver uses (Sawmill, Rodina Cinema and so on), in whatever language you've got the page in
-- You can have containers and bodies light up when there's an item in them worth 50k, 100k, 150k or 200k and up. Off until you pick one, under Loot, with its own colour (by nanomoeamezao, #10)
-- Your friends' bodies always stay on the map, Fika players and your own Pit FireTeam bots, even with the other corpses off. There's a switch for it under Corpses
+- Added SAIN 5 combat tactics to the live map and Raid history, by Chazut (needs SAIN 5.0.0-rc5 or newer)
+- Added switches for what everyone gets to see (Settings > What everyone sees, needs an SPT admin login)
+- Added a colour for containers and bodies with a single item worth 50k, 100k, 150k or 200k and up, by nanomoeamezao (Highlight a single item worth, Settings > Loot, off by default) (#10)
+- Added the names of the BTR stops
+- Added a switch that keeps friends' bodies on the map with other corpses off (Corpses, on by default)
+- Changed deleting recorded raids, and how many are kept, to need an SPT admin login
+- Changed building floors to load in the background, so switching floors is instant
+- Changed the text under bots to be shorter
+- Changed the Minimal preset to show scav names
+- Fixed stutters when walking in and out of buildings with the map open
+- Fixed squads sharing where an enemy is not being recorded with SAIN 5
+- Fixed black squares in the map, mostly on phones
+- Fixed names on the map getting cut off after dragging it
+- Fixed bots standing close together losing their names on a phone
 
 SPT 5.0:
 
-- Fixed a freeze (up to 0.3 s) when the first grenade or explosion of a raid went off, or the first padlock got shot. It was Satellite looking up what every padlock on the map locks
-- Labs and Factory: fixed the spots where the floor buttons went away and every floor was drawn on top of each other, like the Labs tunnels
+- Fixed a freeze on the first grenade, explosion or padlock shot of a raid
+- Fixed missing floor buttons and floors drawn over each other in parts of Labs and Factory
 
 SPT 4.1:
 
-- Fixed bot voice calls and squads sharing where an enemy is not showing at all for some people with SAIN. It came down to which mod the game loaded first
+- Fixed bot voice calls and squads sharing where an enemy is not showing for some people with SAIN
 
 ## 2.0.2
 

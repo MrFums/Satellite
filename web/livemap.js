@@ -3990,7 +3990,7 @@
         }
         const s = onScreen(b.p[0], b.p[1]);
         if (!s) continue;
-        const rim = highlighted ? prefs.boxHighlightColor : forQuest ? (forStory ? LAYERS.story : LAYERS.quest).col : forFir ? LAYERS.firItems.col : worth ? worthCol(total) : '#7c7f8f';
+        const rim = forQuest ? (forStory ? LAYERS.story : LAYERS.quest).col : forFir ? LAYERS.firItems.col : highlighted ? prefs.boxHighlightColor : worth ? worthCol(total) : '#7c7f8f';
         const square = prefs.containerStyle === 'square';
         const markSize = size * prefs.containerScale * (square ? .4 : 1);
         const icon = square ? badge('', rim, rim, '', 'tile', markSize)
@@ -11375,7 +11375,10 @@
   if ($('optWorth').value !== String(prefs.worth)) $('optWorth').value = '20000';
   $('optWorth').onchange = e => { prefs.worth = +e.target.value || 0; save(); dirty = true; };
   $('optBoxHighlight').value = String(prefs.boxHighlight);
-  $('optBoxHighlight').onchange = e => { prefs.boxHighlight = +e.target.value; save(); dirty = true; };
+  // (its colour is only there to pick while it's on)
+  const highlightRow = () => { $('optBoxHighlightColor').closest('label').style.display = prefs.boxHighlight ? '' : 'none'; };
+  highlightRow();
+  $('optBoxHighlight').onchange = e => { prefs.boxHighlight = +e.target.value; save(); highlightRow(); dirty = true; };
   $('optBoxHighlightColor').value = prefs.boxHighlightColor;
   $('optBoxHighlightColor').oninput = e => { prefs.boxHighlightColor = e.target.value; save(); dirty = true; };
   $('optFloatWorth').value = String(prefs.floatWorth);
@@ -15618,7 +15621,7 @@
     ['onMap', T('On the map'), ['optShots', 'optLootFloats', 'optFloatWorth', 'optHitFlash', 'optKillLines', 'optGrenades', 'optSwitches', 'optKillKeep', 'optTrailMs', 'optMinimap']],
     ['orbit', T('ORBIT on the map'), ['optOrbitMain', 'optOrbitRush', 'optOrbitTactics', 'optOrbitLines', 'optOrbitNames', 'optOrbitFights', 'optOrbitHear', 'optOrbitField', 'optPhobosField']],
     ['floors', T('Floors'), ['optFloorOnly', 'optFloorDim', 'optFloorGrey', 'optFloorHide', 'optOtherLoot']],
-    ['loot', T('Loot'), ['optContainerStyle', 'optContainerScale', 'optPrices', 'optWorth', 'optPeek', 'optWishMarks', 'optTipGear', 'optTipCarry', 'optSecureShown', 'optItemNames', 'optModTints', 'optRoofLoot', 'optRoofTotals', 'optRoofTotalsUnder']],
+    ['loot', T('Loot'), ['optContainerStyle', 'optContainerScale', 'optPrices', 'optWorth', 'optBoxHighlight', 'optPeek', 'optWishMarks', 'optTipGear', 'optTipCarry', 'optSecureShown', 'optItemNames', 'optModTints', 'optRoofLoot', 'optRoofTotals', 'optRoofTotalsUnder']],
     ['feed', T('Kill feed'), ['optFeed', 'optFeedMine', 'optFeedPmc', 'optFeedBoss', 'optFeedAi', 'optFeedNames', 'optFeedRows', 'optFeedKeep', 'optFeedBox', 'optFeedTeams', 'optFeedBg']],
     ['screen', T('Screen'), ['optMapLight', 'optTurn', 'optLowPower']],
     ['colours', T('Colours'), []]];
@@ -15631,7 +15634,7 @@
     ['onMap', T('On the map'), ['shots', 'lootFloats', 'floatWorth', 'hitFlash', 'killLines', 'grenades', 'switches', 'killKeep', 'trailMs', 'minimap']],
     ['orbit', T('ORBIT on the map'), ['orbitMain', 'orbitRush', 'orbitTactics', 'orbitLines', 'orbitNames', 'orbitFights', 'orbitHear', 'orbitField', 'phobosField']],
     ['floors', T('Floors'), ['floorOnly', 'floorDim', 'floorGrey', 'floorHide', 'otherLoot']],
-    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'fullItemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
+    ['loot', T('Loot'), ['containerStyle', 'containerScale', 'worth', 'boxHighlight', 'boxHighlightColor', 'peek', 'wishMarks', 'tipGear', 'tipCarry', 'secureShown', 'itemNames', 'fullItemNames', 'modTints', 'roofLoot', 'roofTotals', 'roofTotalsUnder']],
     ['feed', T('Kill feed'), ['feed', 'feedMine', 'feedPmc', 'feedBoss', 'feedAi', 'feedNames', 'feedRows', 'feedKeep', 'feedBox', 'feedTeams', 'feedBg']],
     ['screen', T('Screen'), ['mapLight', 'turns', 'lowPower']],
     ['colours', T('Colours'), ['cols']]];

@@ -143,4 +143,3 @@ Post in my thread "fums mods" in mods-development on the SPT Pub Discord ([link]
 - QR codes: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT. "QR Code"
   is a registered trademark of DENSO WAVE INCORPORATED.
 - Cursors: [Cursor Pack](https://kenney.nl/assets/cursor-pack) by Kenney, CC0.
-- Escape from Tarkov belongs to Battlestate Games. Satellite is a fan mod, not made or backed by them.
