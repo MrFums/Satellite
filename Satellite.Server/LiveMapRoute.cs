@@ -34,6 +34,7 @@ namespace Satellite.Server;
 //   /satellite/api/spawns?loc=           where loot can spawn on a location, and what (the server's loot tables)
 //   /satellite/api/spawnrest?loc=&i=     what loose point i of api/spawns leaves out, for its card
 //   /satellite/api/quests[?session=]     that player's started quests and where they send them
+//   /satellite/api/limits                what the map may show, for an administrator to change (see Limits)
 //   /satellite/api/history               the raids recorded, to play back (see Recorder)
 //   POST /satellite/api/push             what the game plugin reports
 //   POST /satellite/api/tile, api/map    a location's picture, from the game plugin
@@ -119,8 +120,8 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         public volatile string OwnRid = "";
     }
 
-    // From: the report the answer was made of
-    private sealed record ThingsAnswer(string From, Answer Sent);
+    // From: the report the answer was made of; Under: what might be shown then
+    private sealed record ThingsAnswer(string From, Limits Under, Answer Sent);
 
     private sealed class Subscriber(string? session)
     {
@@ -154,9 +155,20 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         return null;
     }
 
+    // left to SPT to pass on, once it knows who's signed in (LimitsController, DeletingController)
+    private static readonly string[] AdminPaths =
+    [
+        Root + "/api/limits",
+#if RECORDING
+        Root + "/api/history/delete", Root + "/api/history/deleteAll", Root + "/api/history/keep"
+#endif
+    ];
+
+    public static bool IsAdminOnly(HttpContext context) => AdminPaths.Any(p => context.Request.Path.Equals(p, StringComparison.OrdinalIgnoreCase));
+
     public bool CanHandle(HttpContext context)
     {
-        return RootOf(context.Request.Path.Value ?? "") != null;
+        return RootOf(context.Request.Path.Value ?? "") != null && !IsAdminOnly(context);
     }
 
     public async Task HandleAsync(MongoId sessionId, HttpContext context, CancellationToken cancellationToken)
@@ -212,7 +224,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     await SavePlaces(sessionId, context, cancellationToken);
                     return;
                 case "api/places":
-                    await SendJson(context, PlacesFor(query["loc"].ToString(), query["h"].ToString() == "1"), cancellationToken);
+                    await SendJson(context, PlacesFor(query["loc"].ToString(), query["h"].ToString() == "1", query["lang"].ToString()), cancellationToken);
                     return;
                 case "api/spawns":
                     await SendJson(context, SpawnsFor(query["loc"].ToString(), query["h"].ToString() == "1"), cancellationToken);
@@ -281,15 +293,6 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
                     return;
                 case "api/history/names" when post:
                     await SendJson(context, await HistoryNames(context, cancellationToken), cancellationToken);
-                    return;
-                case "api/history/delete" when post:
-                    await SendJson(context, DeleteRecording(query["id"].ToString()), cancellationToken);
-                    return;
-                case "api/history/deleteAll" when post:
-                    await SendJson(context, DeleteAllRecordings(), cancellationToken);
-                    return;
-                case "api/history/keep" when post:
-                    await SendJson(context, SaveKeep(context), cancellationToken);
                     return;
                 case "api/history/tidy" when post:
                     await SendJson(context, TidyRecordings(), cancellationToken);
@@ -544,11 +547,12 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         // the kinds the plugin needn't send at all: the same every time, so written out once (this is answered ten
         // times a second for each game that's watched)
         // (what's off for the live map and Raid history both, while raids are recorded)
-        var sentOff = InnerOff();
         // (and the layers it needn't gather: what the live map and Raid history both keep off, while raids are recorded)
-        var offAnswer = ReferenceEquals(sentOff, Off)
-            ? _offAnswer ??= ",\"off\":" + OffList(Off).ToJsonString() + ",\"layers\":" + LayerList(InnerLayersOff()).ToJsonString()
-            : _offAnswerBoth ??= ",\"off\":" + OffList(sentOff).ToJsonString() + ",\"layers\":" + LayerList(InnerLayersOff()).ToJsonString();
+#if RECORDING
+        var offAnswer = RecordOn() ? Allowed.AnswerBoth : Allowed.Answer;
+#else
+        var offAnswer = Allowed.Answer;
+#endif
         // nobody watching a raid that's recorded: the game reports all the same, slower ("slow")
         var watchers = session.Headless || session.IsHost ? HostWatchers(session) : Watchers(session);
 #if RECORDING
@@ -595,43 +599,22 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         ("corpses", "Corpse"), ("extracts", "Extract"), ("transits", "Transit"), ("airdrops", "Airdrop")
     ];
 
-    private string[]? _off;
-    private string? _offAnswer, _offAnswerBoth;
-
-    // the kinds config.jsonc turns off, read once
-    private string[] Off => _off ??= ReadOff(false);
+    // the kinds config.jsonc turns off (see Limits)
+    private string[] Off => Allowed.Off;
 
 #if RECORDING
-    private string[]? _historyOff, _bothOff, _liveOnlyOff, _recordOnlyOff;
-
     // the kinds config.jsonc's "history" "markers" keeps out of the raids recorded (none when it hasn't any)
-    private string[] HistoryOff => _historyOff ??= ReadOff(true);
+    private string[] HistoryOff => Allowed.HistoryOff;
 
     // What's taken out of a report before it goes anywhere, its recording included: what the live map and Raid history
     // both keep off, while raids are recorded; the live map's alone while they aren't.
-    private string[] InnerOff() => RecordOn() ? _bothOff ??= Off.Where(k => HistoryOff.Contains(k)).ToArray() : Off;
+    private string[] InnerOff() => RecordOn() ? Allowed.BothOff : Off;
 
     // what only the live map keeps off: in the recording, taken out on the way to the pages (LiveCut)
-    private string[] LiveOnlyOff()
-    {
-        if (!RecordOn())
-        {
-            return [];
-        }
+    private string[] LiveOnlyOff() => RecordOn() ? Allowed.LiveOnlyOff : [];
 
-        if (_liveOnlyOff == null)
-        {
-            _liveOnlyOff = Off.Where(k => !HistoryOff.Contains(k)).ToArray();
-            if (_liveOnlyOff.Length > 0)
-            {
-                logger.Info($"[Satellite] Raid history records what the live map keeps off ({string.Join(", ", _liveOnlyOff)}): a raid opens on the History tab once it's over.");
-            }
-        }
-
-        return _liveOnlyOff;
-    }
     // what only Raid history keeps off: taken out of the recording (RecordCut), the live map still showing it
-    private string[] RecordOnlyOff() => RecordOn() ? _recordOnlyOff ??= HistoryOff.Where(k => !Off.Contains(k)).ToArray() : [];
+    private string[] RecordOnlyOff() => RecordOn() ? Allowed.RecordOnlyOff : [];
 #else
     private string[] InnerOff() => Off;
 
@@ -711,12 +694,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 #if !RECORDING
         text = Regex.Replace(text, @"\r?\n  // Raid history:[^\n]*\r?\n  ""history"": \{.*?\r?\n  \},", "", RegexOptions.Singleline);
 #endif
-        // what only one SPT's build has: between "// #if COMET" and "// #endif" lines, which are never written out
-#if COMET
-        return Regex.Replace(text, @"[ \t]*// #(?:if COMET|endif)[ \t]*\r?\n", "");
-#else
-        return Regex.Replace(text, @"[ \t]*// #if COMET[ \t]*\r?\n.*?// #endif[ \t]*\r?\n", "", RegexOptions.Singleline);
-#endif
+        return text;
     }
 
     // An update never overwrites the owner's config, so what a newer version adds would never be in it. Each option (and
@@ -736,11 +714,7 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
 
             var nl = text.Contains("\r\n") ? "\r\n" : "\n";
             var added = new List<string>();
-#if COMET
             var old = !theirs.ContainsKey("configVersion");
-#else
-            var old = false;
-#endif
             foreach (var (name, value) in ours)
             {
                 if (!theirs.ContainsKey(name))
@@ -1086,9 +1060,10 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
         var ownId = from_ != player ? player.Own : null;
         var ownName = from_ != player ? player.OwnName ?? PlainName(player) : null;
         var answer = new StringBuilder(4096);
-        // (kept with what only the live map keeps off in them, for the recording: not for the page)
-        var liveOff = LiveOnlyOff();
-        var liveNoBrains = LiveOnlyLayersOff().Contains("brains");
+        // (kept with what only the live map keeps off in them, for the recording, and with what was still shown when they
+        // came: not for the page)
+        var liveOff = Off;
+        var liveNoBrains = LayersOff.Contains("brains");
         lock (from_.EventsLock)
         {
             answer.Append("{\"rid\":").Append(JsonSerializer.Serialize(from_.EventsRaid)).Append(",\"ev\":[");
@@ -1550,11 +1525,13 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     // What a page would otherwise keep asking for, sent down its stream when it changes, so it needn't ask: the
     // games ("event: games", as api/games answers), a mark of the maps ("event: maps", {"print"}: the page asks
     // api/maps only when it differs), the loot of the game it watches ("event: things", as api/things answers) and
-    // that player's quests ("event: quests", as api/quests answers).
+    // that player's quests ("event: quests", as api/quests answers), and what the live map may not show ("event: limits",
+    // {"off","layersOff"} as a full report says it).
     private sealed class StreamNews
     {
         public string Games = "";
         public string MapsPrint = "";
+        public Limits? Limits;
         public int Things = -1;
         public string Quests = "";
         public long At;
@@ -1564,6 +1541,14 @@ public partial class LiveMapRoute(ISptLogger<LiveMapRoute> logger, ModHelper mod
     private string News(StreamNews news, string? wanted)
     {
         var to = new StringBuilder();
+        // what the map may show, when the page opens and when an administrator changes it: at once
+        var limits = Allowed;
+        if (!ReferenceEquals(limits, news.Limits))
+        {
+            news.Limits = limits;
+            to.Append("event: limits\ndata: ").Append(limits.Page).Append("\n\n");
+        }
+
         // loot as soon as there's more; the games and maps at most once a second
         if (Pick(wanted) is { } session && session.Things != null && session.ThingsSent != news.Things)
         {

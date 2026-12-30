@@ -5,15 +5,10 @@ using UnityEngine;
 
 namespace Satellite.Client
 {
+    // A bot told by its squad where an enemy is. Looked at where SAIN puts it in the mate's memory: those two methods take
+    // the same in SAIN 4.5 and 5.0, seen and heard both go through them, and what SAIN calls before and after them changes.
     internal static class ContactSharing
     {
-        private struct Report
-        {
-            public object Source;
-            public bool Seen;
-        }
-
-        [ThreadStatic] private static Report _current;
         private static readonly Dictionary<(string from, string to, string target, bool seen), float> LastReceipt =
             new Dictionary<(string, string, string, bool), float>();
 
@@ -21,52 +16,42 @@ namespace Satellite.Client
 
         internal static void Hook()
         {
-            const string enemyTypes = "SAIN.SAINComponent.Classes.EnemyClasses.";
-            var squad = Types.Find("SAIN.BotController.Classes.Squad");
-            if (squad == null) return;
+            var places = Types.Find("SAIN.SAINComponent.Classes.EnemyClasses.EnemyKnownPlaces");
+            if (places == null) return;
             try
             {
-                var enemy = Types.Find(enemyTypes + "Enemy");
-                var place = Types.Find(enemyTypes + "EnemyPlace");
-                var places = Types.Find(enemyTypes + "EnemyKnownPlaces");
-                var send = AccessTools.Method(squad, "ReportEnemyPosition", new[] { enemy, place, typeof(bool), typeof(float) });
-                var accept = AccessTools.Method(places, "SetLastKnown", new[] { place, typeof(float) });
-                if (send == null || accept == null) throw new MissingMethodException("SAIN contact reporting");
-                Hooks.Plan(accept, postfix: new HarmonyMethod(typeof(ContactSharing), nameof(Accepted)), what: "Squad contact sharing");
-                Hooks.Plan(send, prefix: new HarmonyMethod(typeof(ContactSharing), nameof(Begin)),
-                    finalizer: new HarmonyMethod(typeof(ContactSharing), nameof(End)), what: "Squad contact sharing");
+                var place = Types.Find("SAIN.SAINComponent.Classes.EnemyClasses.EnemyPlace");
+                var seen = AccessTools.Method(places, "UpdateSquadSeenPlace", new[] { place, typeof(float) });
+                var heard = AccessTools.Method(places, "UpdateSquadHeardPlace", new[] { place, typeof(float) });
+                if (seen == null || heard == null) throw new MissingMethodException("SAIN contact reporting");
+                Hooks.Plan(seen, postfix: new HarmonyMethod(typeof(ContactSharing), nameof(Seen)), what: "Squad contact sharing");
+                Hooks.Plan(heard, postfix: new HarmonyMethod(typeof(ContactSharing), nameof(Heard)), what: "Squad contact sharing");
             }
             catch (Exception e) { Plugin.Log.LogWarning($"Squad contact sharing is unavailable: {e.Message}"); }
         }
 
-        private static void Begin(object __0, bool __2, out Report __state)
-        {
-            __state = _current;
-            _current = World.Watched && !World.BrainsOff && Events.Raid.Length != 0
-                ? new Report { Source = __0, Seen = __2 } : default;
-        }
+        private static void Seen(object __instance, object __0, float __1, bool __runOriginal) => Told(__instance, __0, __1, __runOriginal, true);
 
-        private static void End(Report __state) => _current = __state;
+        private static void Heard(object __instance, object __0, float __1, bool __runOriginal) => Told(__instance, __0, __1, __runOriginal, false);
 
-        private static void Accepted(object __instance, object __0, bool __runOriginal)
+        private static void Told(object places, object told, float time, bool ran, bool seen)
         {
-            var report = _current;
-            if (report.Source == null || !__runOriginal || __0 == null) return;
-            // Direct sightings, already-visible enemies and reports declined by another mod are not deliveries.
-            if (!ReferenceEquals(__0, Hooks.Get(__instance, report.Seen ? "LastSquadSeenPlace" : "LastSquadHeardPlace"))
-                || !ReferenceEquals(__0, Hooks.Get(__instance, "LastKnownPlace"))) return;
-            var enemy = Hooks.Get(__instance, "Enemy");
-            var target = Hooks.Text(report.Source, "EnemyProfileId");
-            if (target.Length == 0 || target != Hooks.Text(enemy, "EnemyProfileId")) return;
-            var from = Hooks.Text(Hooks.Get(report.Source, "Bot"), "ProfileId");
+            if (!ran || told == null || !World.Watched || World.BrainsOff || Events.Raid.Length == 0) return;
+            // (a bot that sees the enemy itself takes no notice of what it's told)
+            var kept = Hooks.Get(places, seen ? "LastSquadSeenPlace" : "LastSquadHeardPlace");
+            if (kept == null || !ReferenceEquals(kept, Hooks.Get(places, "LastKnownPlace"))
+                || !(Hooks.Get(places, "TimeLastKnownUpdated") is float at) || at != time) return;
+            var enemy = Hooks.Get(places, "Enemy");
+            var target = Hooks.Text(enemy, "EnemyProfileId");
+            var from = Hooks.Text(Hooks.Get(told, "PlaceData"), "OwnerID");
             var to = Hooks.Text(Hooks.Get(enemy, "Bot"), "ProfileId");
-            if (from.Length == 0 || to.Length == 0 || from == to) return;
+            if (target.Length == 0 || from.Length == 0 || to.Length == 0 || from == to) return;
 
-            var key = (from, to, target, report.Seen);
+            var key = (from, to, target, seen);
             var now = Time.realtimeSinceStartup;
             var ongoing = LastReceipt.TryGetValue(key, out var last) && now - last < 4f;
             LastReceipt[key] = now;
-            if (!ongoing) Write(from, to, target, report.Seen, now);
+            if (!ongoing) Write(from, to, target, seen, now);
         }
 
         private static void Write(string from, string to, string target, bool seen, float now)

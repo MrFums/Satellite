@@ -99,6 +99,7 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
 - Page settings are in the menu, saved in each viewer's browser.
 - `SPT_Runtime/user/mods/Satellite/config.jsonc`: the server owner can turn off any kind of marker or loot for every
   page. Made on first start. Updates don't overwrite it. Restart the server after a change.
+  You can also flip these on the page, no restart: Settings > What everyone sees, signed in as an admin of the SPT server.
   Its `"history": { "markers": ... }` says what Raid history may show, kind by kind, apart from the live map: a kind
   the live map keeps off can still be in the replay. A raid with such a kind in it opens on the History tab only
   once it's over. `"history": { "layers": ... }` does the same for the layers (loose loot, what's in containers,
@@ -106,11 +107,17 @@ If port 6969 is forwarded for Fika, anyone with your address can open the map to
   off the live map.
   The map's own `[Client Request]` lines are left out of the server window (other requests are logged as SPT always
   does); `"server": { "quietLogs": false }` in it brings them back.
+- Deleting recorded raids, and how many are kept, needs that same admin login. On the server's own PC you're in without one.
+  SPT ships with the login `spt` / `spt`, and it works from anywhere, so change it if others can reach your server. It's
+  `defaultUser` in `SPT_Runtime/SPT_Data/configs/http.json`.
 - `BepInEx/config/com.fums.satellite.cfg` (or F12 > Fums-Satellite): the key that opens the map, and how often it updates.
 
-## ORBIT and COMET
+## ORBIT, SAIN and COMET
 Turn on **Ghost hearing** to see how ORBIT's bots react to a sound. The gold diamond is where it came from, blue arcs are
 who heard it and green arrows are who went to look.
+
+With SAIN 5.0.0-rc5 or newer you see its squad and door tactics on the live map and in replays, there's nothing to turn on.
+COMET is part of SAIN from there on. On SAIN 4.5.1 you still use COMET as its own mod.
 
 With COMET, a replay shows what its bots did in a fight, like peeking a door or covering a teammate. Pick which ones you
 see in the replay map's **Settings > COMET actions**. It needs COMET's Essential replay data on, on whoever hosts the bots.

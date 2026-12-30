@@ -27,7 +27,7 @@ public class QuietRequests(ModHelper modHelper) : IStartupFilter
             var folder = modHelper.GetAbsolutePathToModFolder(Assembly.GetExecutingAssembly());
             if (LiveMapRoute.QuietLogs(Path.Combine(folder, "config.jsonc")))
             {
-                app.MapWhen(context => context.Request.Path.StartsWithSegments(LiveMapRoute.Root), map =>
+                app.MapWhen(context => context.Request.Path.StartsWithSegments(LiveMapRoute.Root) && !LiveMapRoute.IsAdminOnly(context), map =>
                 {
                     // the plugin's link is a WebSocket (api/link/...)
                     map.UseWebSockets();

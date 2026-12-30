@@ -35,46 +35,25 @@ public partial class LiveMapRoute
         ("spawnPoints", "spawns"), ("botDetails", "brains"), ("botLoot", "carried")
     ];
 
-    private string[]? _layersOff;
-
-    private string[] LayersOff => _layersOff ??= ReadLayersOff(false);
+    private string[] LayersOff => Allowed.LayersOff;
 
     private static JsonArray LayerList(string[] layers) => new(layers.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
 
     private JsonArray LayersOffList() => LayerList(LayersOff);
 
 #if RECORDING
-    private string[]? _historyLayersOff, _bothLayersOff, _liveOnlyLayersOff, _recordOnlyLayersOff;
-
     // the layers config.jsonc's "history" "layers" keeps out of the raids recorded (none when it hasn't any)
-    private string[] HistoryLayersOff => _historyLayersOff ??= ReadLayersOff(true);
+    private string[] HistoryLayersOff => Allowed.HistoryLayersOff;
 
     // What the game isn't asked for at all, and what's taken out of what it sends before it goes anywhere: the layers
     // the live map and Raid history both keep off, while raids are recorded; the live map's alone while they aren't.
-    private string[] InnerLayersOff() => RecordOn() ? _bothLayersOff ??= LayersOff.Where(k => HistoryLayersOff.Contains(k)).ToArray() : LayersOff;
+    private string[] InnerLayersOff() => RecordOn() ? Allowed.BothLayersOff : LayersOff;
 
     // what only the live map keeps off: recorded, and taken out on the way to the live pages
-    private string[] LiveOnlyLayersOff()
-    {
-        if (!RecordOn())
-        {
-            return [];
-        }
-
-        if (_liveOnlyLayersOff == null)
-        {
-            _liveOnlyLayersOff = LayersOff.Where(k => !HistoryLayersOff.Contains(k)).ToArray();
-            if (_liveOnlyLayersOff.Length > 0)
-            {
-                logger.Info($"[Satellite] Raid history records the layers the live map keeps off ({string.Join(", ", _liveOnlyLayersOff)}): a raid opens on the History tab once it's over.");
-            }
-        }
-
-        return _liveOnlyLayersOff;
-    }
+    private string[] LiveOnlyLayersOff() => RecordOn() ? Allowed.LiveOnlyLayersOff : [];
 
     // what only Raid history keeps off: taken out of the recording, the live map still showing it
-    private string[] RecordOnlyLayersOff() => RecordOn() ? _recordOnlyLayersOff ??= HistoryLayersOff.Where(k => !LayersOff.Contains(k)).ToArray() : [];
+    private string[] RecordOnlyLayersOff() => RecordOn() ? Allowed.RecordOnlyLayersOff : [];
 
     // the layers off where it goes: Raid history's (a replay) or the live map's
     private string[] LayersOffFor(bool history) => history ? HistoryLayersOff : LayersOff;
@@ -316,8 +295,9 @@ public partial class LiveMapRoute
     }
 
     // GET api/places?loc=: a location's places, without the layers config.jsonc keeps off, with the names of the
-    // containers and keys in them; {"loc":..,"none":true} when there are none yet
-    private Answer PlacesFor(string location, bool history = false)
+    // containers and keys in them, and of the BTR's stops in the page's language (&lang=de);
+    // {"loc":..,"none":true} when there are none yet
+    private Answer PlacesFor(string location, bool history = false, string language = "")
     {
         location = WithoutSnow(location);
         if (!LocationName().IsMatch(location))
@@ -326,13 +306,19 @@ public partial class LiveMapRoute
         }
 
         // (a replay's are kept apart: Raid history may show layers and extracts the live map keeps off)
-        var sentKey = history ? location + "#history" : location;
+        if (!GameLanguages.ContainsKey(language))
+        {
+            language = "en";
+        }
+
+        var sentKey = (history ? location + "#history" : location) + "#" + language;
+        var under = Allowed;
 
         string? text;
         lock (_mapsLock)
         {
             // made already, of the places as they still are
-            if (_places.TryGetValue(location, out text) && _placesSent.TryGetValue(sentKey, out var sent) && ReferenceEquals(sent.From, text)
+            if (_places.TryGetValue(location, out text) && _placesSent.TryGetValue(sentKey, out var sent) && ReferenceEquals(sent.From, text) && ReferenceEquals(sent.Under, under)
                 && _placesFlea.GetValueOrDefault(sentKey) == _fleaVersion)
             {
                 return sent.Sent;
@@ -392,14 +378,57 @@ public partial class LiveMapRoute
         }
 
         places["names"] = Names(named);
+        if (places["stops"] is JsonArray { Count: > 0 })
+        {
+            places["stopNames"] = StopNames(location, language);
+        }
+
         var answer = Packed(places.ToJsonString());
         lock (_mapsLock)
         {
-            _placesSent[sentKey] = (text, answer);
+            _placesSent[sentKey] = (text, under, answer);
             _placesFlea[sentKey] = _fleaVersion;
         }
 
         return answer;
+    }
+
+    // the page's languages (web/lang.js), by what the game calls each
+    private static readonly Dictionary<string, string> GameLanguages = new(StringComparer.Ordinal)
+    {
+        ["en"] = "en", ["ru"] = "ru", ["zh"] = "ch", ["de"] = "ge", ["fr"] = "fr", ["es"] = "es", ["pt"] = "po", ["pl"] = "pl", ["ja"] = "jp", ["ko"] = "kr"
+    };
+
+    // What the BTR's driver calls each of a location's stops, by the stop's id: {"p4":"Sawmill",..}. The game puts the
+    // text's key together from the location's id and the stop's own (BtrController, SubServicePlayerLine):
+    // "Trading/Dialog/PlayerTaxi/Woods/p4/Name". The ones with no text (p9 and up) are where it drives onto the map and
+    // off it: he never offers those.
+    private JsonObject StopNames(string location, string language)
+    {
+        var names = new JsonObject();
+        var start = "Trading/Dialog/PlayerTaxi/" + location.Split('~')[0] + "/";
+        const string End = "/Name";
+        try
+        {
+            // English first, so a stop the other language hasn't got still has a name
+            foreach (var game in new[] { "en", GameLanguages[language] }.Distinct())
+            {
+                foreach (var (key, value) in locales.GetLocaleDb(game) ?? [])
+                {
+                    if (key.Length > start.Length + End.Length && key.StartsWith(start, StringComparison.Ordinal) && key.EndsWith(End, StringComparison.Ordinal)
+                        && !string.IsNullOrWhiteSpace(value))
+                    {
+                        names[key[start.Length..^End.Length]] = RichText.Plain(value);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"[Satellite] Couldn't read the names of the BTR's stops: {ex.Message}");
+        }
+
+        return names;
     }
 
     // a location's places.json, as it's kept; null: none (under _mapsLock)
@@ -419,7 +448,7 @@ public partial class LiveMapRoute
     }
 
     // a location's places as a page is answered, and the places.json text it was made of
-    private readonly Dictionary<string, (string From, Answer Sent)> _placesSent = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string From, Limits Under, Answer Sent)> _placesSent = new(StringComparer.Ordinal);
 
     // the prices each was made with (FleaPrices): made again when Better Flea's change
     private readonly Dictionary<string, int> _placesFlea = new(StringComparer.Ordinal);
@@ -562,7 +591,8 @@ public partial class LiveMapRoute
         }
 
         // made already for this report: every page watching asks at once when it changes
-        if (!record && session.ThingsMade is { } made && ReferenceEquals(made.From, text))
+        var under = Allowed;
+        if (!record && session.ThingsMade is { } made && ReferenceEquals(made.From, text) && ReferenceEquals(made.Under, under))
         {
             return made.Sent;
         }
@@ -572,9 +602,8 @@ public partial class LiveMapRoute
             return new Answer("{\"none\":true}", null);
         }
 
-#if RECORDING
-        DropLayers(things, record ? RecordOnlyLayersOff() : LiveOnlyLayersOff());
-#endif
+        // (all that's off there, not only what the other shows: it may have been kept before that was turned off)
+        DropLayers(things, record ? under.HistoryLayersOff : under.LayersOff);
 
         var named = new HashSet<string>();
         foreach (var row in things["loose"] as JsonArray ?? [])
@@ -620,7 +649,7 @@ public partial class LiveMapRoute
         var answer = Packed(things.ToJsonString(), System.IO.Compression.CompressionLevel.Fastest);
         if (!record)
         {
-            session.ThingsMade = new ThingsAnswer(text, answer);
+            session.ThingsMade = new ThingsAnswer(text, under, answer);
         }
 
         return answer;

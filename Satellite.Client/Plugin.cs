@@ -185,9 +185,7 @@ namespace Satellite.Client
                 Events.Tick(World.InRaid());
                 _pushLink.Tick(Time.unscaledDeltaTime);
                 _thingsLink.Tick(Time.unscaledDeltaTime);
-#if COMET
                 CometLog.Tick(Time.unscaledDeltaTime);
-#endif
                 Things.Tick(this, _watchers > 0 && !_failed);
 
                 _wait -= Time.unscaledDeltaTime;
@@ -436,16 +434,12 @@ namespace Satellite.Client
 
                 to.Append(']');
                 var gestures = false;
-#if SAIN_TACTICS
                 if (SainReplay.Connected)
                 {
                     to.Append(",\"sainReplay\":1");
                     gestures = true;
                 }
-#endif
-#if COMET
                 gestures |= Brains.GestureEvents;
-#endif
                 if (gestures) to.Append(",\"gestures\":1");
             }
 
@@ -510,10 +504,8 @@ namespace Satellite.Client
                     using var read = new Answer(answer);
                     _watchers = read.Whole("w");
                     _slow = read.Whole("slow") > 0;
-#if COMET
                     // COMET's decisions, for the raid's recording (see CometLog)
                     CometLog.Mode = read.Whole("cm");
-#endif
                     // the kinds of marker the server's config keeps off the page
                     if (read.Words("off") is { } kinds)
                     {

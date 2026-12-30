@@ -9,15 +9,8 @@
     <SptIs41 Condition="'$(Spt)' == '4.1'">true</SptIs41>
 
     <!-- the mod's version on each (Shared/Build.cs has them too; build.ps1 checks they're the same) -->
-    <Version Condition="'$(SptIs5)' == 'true'">2.0.3</Version>
-    <Version Condition="'$(SptIs41)' == 'true'">2.0.3</Version>
-
-    <!-- Squad tactics, door tactics and combat actions from SAIN itself (SainReplay, SainSquads, the readers in Brains).
-         Done, but it needs a SAIN that sends them, and that isn't out yet. false: none of it is compiled in, nothing
-         looks for it in SAIN, the page doesn't mention it, and COMET (as a mod of its own) says what squads do, as
-         before. true, with that SAIN out: SAIN says it, and on 4.1, where COMET is then part of SAIN, COMET's own
-         part is left out (see Directory.Build.targets). -->
-    <SainTactics Condition="'$(SainTactics)' == ''">false</SainTactics>
+    <Version Condition="'$(SptIs5)' == 'true'">2.1.0</Version>
+    <Version Condition="'$(SptIs41)' == 'true'">2.1.0</Version>
 
     <!-- each version's build in a folder of its own, so neither is ever made from the other's leftovers -->
     <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/obj/$(Spt)/</BaseIntermediateOutputPath>

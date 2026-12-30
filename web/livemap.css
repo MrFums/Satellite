@@ -661,6 +661,17 @@ details.group[open] > summary::after { transform: rotate(45deg); }
 /* a setting that goes with a switch that is off: put away */
 .row[hidden] { display: none; }
 .filterHead { margin: 10px 0 3px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--dim); }
+/* Settings, What everyone sees: a name, and a switch for the live map and one for Raid history */
+.limits { --limit-col: 84px; }
+.limits > .limitsNote { margin: 0 0 6px; }
+.limits > .limitsBad { margin: 0 0 6px; color: #ff8a80; }
+.limits > .btn { display: inline-block; margin-top: 4px; }
+.limitCols { position: sticky; top: 0; z-index: 1; display: flex; gap: 4px; margin: 0 -6px; padding: 7px 6px; border-bottom: 1px solid var(--line-strong); background: var(--panel-solid); font-size: 11.5px; color: var(--text); }
+.limitCols > span { flex: 1; }
+.limitCols > b { flex: none; width: var(--limit-col); font-weight: 600; text-align: center; }
+.row.limitRow { gap: 4px; cursor: default; }
+.row.limitRow > .limitName { flex: 1; min-width: 0; margin-left: 6px; }
+.row.limitRow > .limitCell { flex: none; display: flex; justify-content: center; width: var(--limit-col); }
 .filterGrid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
 /* a section of the grid: its title across both columns, a hairline over it */
 .filterGrid .filterHead.sect { grid-column: 1 / -1; margin: 8px 0 2px; padding: 7px 2px 0; border-top: 1px solid var(--line); color: var(--text); }

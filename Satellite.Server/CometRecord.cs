@@ -79,11 +79,6 @@ public partial class LiveMapRoute
     // what the push answer asks the plugin for ("cm"): 0 nothing, 1 the decisions, 2 all of it (see above)
     private int CometAsked(Session session)
     {
-#if !COMET
-        // (a build with SainTactics on, for 4.1) COMET is part of SAIN there, and SAIN's own tactical events are recorded
-        // with the raid; older recordings' decisions are still read
-        return 0;
-#else
         if (!Recorded(session))
         {
             return 0;
@@ -91,7 +86,6 @@ public partial class LiveMapRoute
 
         var (on, debug, _) = CometSettings();
         return !on ? 0 : debug ? 2 : 1;
-#endif
     }
 
     // A second's decisions from the game: {"rid":"<the plugin's raid>","ev":[{"t":<ms>,"d":{...}},..]}. Into the

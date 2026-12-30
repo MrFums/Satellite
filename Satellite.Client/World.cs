@@ -60,21 +60,15 @@ namespace Satellite.Client
             public string Personality;
             public string Layer;
             public string Decision;
-#if SAIN_TACTICS
             public string Treatment;
-#endif
             public bool Ghost;
             public string Objective;
             // why ORBIT has it leaving the raid ("loot ≥ 400k₽"): null while it isn't
             public string Leaving;
             public int Band;
-#if SAIN_TACTICS
             public SainSquads.Role? Squad;
-#endif
-#if COMET
             public string Tactic;
             public Brains.Squad CometSquad;
-#endif
             public bool HasHeading;
             public float HeadingX;
             public float HeadingY;
@@ -299,9 +293,7 @@ namespace Satellite.Client
 
                 dot.Layer = Brains.Layer(bot);
                 dot.Ghost = Brains.Ghost(player.ProfileId);
-#if SAIN_TACTICS
                 dot.Treatment = dot.Ghost || dot.Was != null ? null : Brains.CurrentTreatment(bot);
-#endif
                 dot.Decision = Brains.SampleDecision(player, bot, dot.Layer, dot.Ghost);
                 dot.Objective = Brains.Objective(player.ProfileId);
                 dot.Leaving = string.IsNullOrEmpty(dot.Objective) ? null : Brains.Leaving(player.ProfileId);
@@ -319,13 +311,9 @@ namespace Satellite.Client
                     });
                 }
 
-#if SAIN_TACTICS
                 dot.Squad = SainSquads.Sample(player.ProfileId, player.Profile?.Nickname, dot.Ghost);
-#endif
-#if COMET
                 dot.Tactic = Brains.Tactic(player.ProfileId);
                 dot.CometSquad = Brains.SquadOf(player.ProfileId);
-#endif
                 dot.HasHeading = Brains.Heading(player.ProfileId, out dot.HeadingX, out dot.HeadingY, out dot.HeadingZ);
                 // QuestingBots or Phobos, for a bot ORBIT says nothing about
                 dot.ObjectiveBy = null;
@@ -1525,9 +1513,7 @@ namespace Satellite.Client
             var began = Meter.Elapsed.TotalMilliseconds;
             if (!BrainsOff)
             {
-#if COMET
                 Brains.Sort();
-#endif
                 Ghosts.Tick();
             }
 
@@ -1758,13 +1744,11 @@ namespace Satellite.Client
                     Text(to, dot.Decision);
                 }
 
-#if SAIN_TACTICS
                 if (dot.Treatment != null)
                 {
                     to.Append(",\"med\":");
                     Text(to, dot.Treatment);
                 }
-#endif
 
                 if (dot.Ghost)
                 {
@@ -1784,13 +1768,11 @@ namespace Satellite.Client
                     Text(to, dot.Leaving);
                 }
 
-#if COMET
                 if (!string.IsNullOrEmpty(dot.Tactic))
                 {
                     to.Append(",\"cm\":");
                     Text(to, dot.Tactic);
                 }
-#endif
 
                 // "bg": the band of bots it goes about with; "sq": what SAIN or COMET has that squad doing together
                 if (dot.Band != 0)
@@ -1828,23 +1810,17 @@ namespace Satellite.Client
                     to.Append(']');
                 }
 
-#if SAIN_TACTICS
                 if (dot.Squad is SainSquads.Role role)
                 {
                     to.Append(",\"sq\":");
                     role.Write(to);
                 }
-#endif
-#if COMET
-#if SAIN_TACTICS
                 else
-#endif
                 if (dot.CometSquad != null)
                 {
                     to.Append(",\"sq\":");
                     Brains.Write(to, dot.CometSquad, null);
                 }
-#endif
             }
 
             to.Append('}');

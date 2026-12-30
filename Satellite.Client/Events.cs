@@ -39,12 +39,8 @@ namespace Satellite.Client
 
             if (!raid)
             {
-#if COMET
                 if (!World.BrainsOff) Brains.Sort();
-#endif
-#if SAIN_TACTICS
                 SainReplay.Stop();
-#endif
             }
 
             _in = raid;
@@ -64,21 +60,13 @@ namespace Satellite.Client
             if (raid) _number = 0;
             _raid = raid ? Guid.NewGuid().ToString("N") : "";
             _began = Time.realtimeSinceStartup;
-#if COMET
             Brains.Forget();
-#endif
-#if SAIN_TACTICS
             SainSquads.Clear();
-#endif
             ContactSharing.Forget();
             Recorded.ForgetSights();
-#if SAIN_TACTICS
             if (raid) SainReplay.Start();
-#endif
-#if COMET
             if (raid) CometLog.RaidStarted(_raid, _began);
             else CometLog.RaidLeft();
-#endif
         }
 
         // the raid things said now belong to, and when its clock began: the one going on, else the one just left

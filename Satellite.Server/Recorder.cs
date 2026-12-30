@@ -27,7 +27,7 @@ namespace Satellite.Server;
 //
 //   /satellite/api/history               the raids kept, the newest first
 //   /satellite/api/history/rec?id=       a raid's reports
-//   POST /satellite/api/history/delete?id=
+//   POST /satellite/api/history/delete?id=   this, deleteAll and keep: only for an administrator (see DeletingController)
 //   /satellite/api/history/export?id=    a raid as a zip (raid.json, raid.rec), to give to somebody else
 //   POST /satellite/api/history/import   such a zip: the raid is added, marked "imported", and never deleted to make room
 //   POST /satellite/api/history/names    ["template",..]: what those items are called and worth, as in api/things

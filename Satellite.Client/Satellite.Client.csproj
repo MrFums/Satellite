@@ -28,11 +28,6 @@
     <Compile Include="$(SharedDir)/*.cs" Link="Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- COMET as a mod of its own: only where there is one (see COMET in Directory.Build.targets) -->
-  <ItemGroup Condition="'$(SptIs41)' == 'true' And '$(SainTactics)' == 'true'">
-    <Compile Remove="Brains.Comet.*.cs;CometLog.*.cs;CometActionSamples.*.cs" />
-  </ItemGroup>
-
   <ItemGroup Condition="'$(SptIs5)' == 'true'">
     <Reference Include="$(BepInEx)/core/BepInEx.Core.dll" Private="false" />
     <Reference Include="$(BepInEx)/core/BepInEx.Unity.IL2CPP.dll" Private="false" />

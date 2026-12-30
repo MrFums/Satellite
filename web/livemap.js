@@ -366,7 +366,7 @@
     myQuests: true, otherLoot: 30, floorDim: 70, insideMine: true, insideLook: true, lookSpan: 220, pressOpen: true, squadParts: true, edge: true, corpseKind: true, botDetails: true, botDiff: true, botSAIN: true, botORBIT: true, botCOMET: true, botLoot: true, edgeQuests: true, myName: true, shots: true, health: true, eventsKind: 'all', feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: true, orbitLines: false, areaPmc: false, lootArea: false, squadPane: true,
     rosterShut: [], rosterGhosts: 'in', rosterHp: true, rosterDoing: true, rosterSlim: false, mapDoing: true, healthAll: true,
     orbitNames: false, orbitHear: false, orbitFights: false, lootCell: 60, areaR: 70, roofLoot: true, roofTotals: true, roofTotalsUnder: false, feedNames: 'all', feedBg: 70, feedRows: 5, feedTeams: true,
-    feedPos: 'free', feedAt: { l: false, t: false, x: 0.143, y: 0.0064 }, eventsPos: { x: 0.135, y: 0.039, v: 2 }, keepZoom: true, feedKeep: true, feedFolded: false, feedBox: true, textScale: 0.9, mapLight: 100, alertSound: false, seenDead: true,
+    feedPos: 'free', feedAt: { l: false, t: false, x: 0.143, y: 0.0064 }, eventsPos: { x: 0.135, y: 0.039, v: 2 }, keepZoom: true, feedKeep: true, feedFolded: false, feedBox: true, textScale: 0.9, mapLight: 100, alertSound: false, seenDead: true, friendCorpses: true,
     alerts: [], has: null, seenInfected: false, rosterNear: false, bestMore: false, lootOff: [], boxOff: [], allBoxes: true, spawnPoints: true, containerStyle: 'icon', containerScale: 1, boxHighlight: 0, boxHighlightColor: '#ff00ff', peek: true, rosterFog: false,
     latin: true, botShape: 'arrow', meShape: 'arrow', hpTab: 'events', hpEventsAll: true, hpActions: false, hpGestures: true, floatWorth: 0, chaseRing: true, nameScale: .8, doingScale: 1, tipGear: true, tipCarry: true, secureShown: false, wishMarks: true, modTeams: true, worldScale: false, sizeByKind: false,
     // the menu's groups, open or folded
@@ -492,6 +492,8 @@
   if (prefs.allNames) prefs.names = 'all';
   delete prefs.allNames;
   if (!botNameModes.includes(prefs.names)) prefs.names = 'all';
+  // ('players' came only with the Minimal preset, which names everybody now; once, so an old preset of one's own stays)
+  if (!prefs.scavNamesOnce) { if (prefs.names === 'players') prefs.names = 'all'; prefs.scavNamesOnce = true; }
   // closeSpan: item names, and every container, show once the screen's short side is this many metres or fewer
   const CLOSE_SPAN = [20, 400];
   prefs.closeSpan = Math.min(CLOSE_SPAN[1], Math.max(CLOSE_SPAN[0], +prefs.closeSpan || 250));
@@ -662,6 +664,7 @@
   const sessions = new Map();   // id -> { heard, raid }
   let games = [];               // the games the server hears from: { sid, name, raid }
   let report = null;            // that game's last full report
+  let serverLimits = null;      // what the server never sends to a live map: {off, layersOff} (see takeLimits)
   let heard = 0;                // when it was last heard from
   let live = [];                // its markers, in drawing order
   let liveById = new Map();
@@ -1353,7 +1356,7 @@
   // zoomed: a blur till a moment after the zoom stopped.) Each tile is drawn from the most detailed picture of it that
   // has come, and the ones a zoom is heading for are asked for as the wheel turns, not once it has stopped. Under them
   // lies the whole map small (mapPic.overs), so there's never a hole.
-  const mapPic = { box: $('mapPic'), cv: null, g: null, at: '', dirty: true, tick: 0, have: new Map(), coming: new Set(), bytes: 0, map: null, overs: [], overLeft: 0, asked: '', stillAt: 0 };
+  const mapPic = { box: $('mapPic'), cv: null, g: null, at: '', dirty: true, tick: 0, have: new Map(), coming: new Set(), bytes: 0, map: null, overs: [], overLeft: 0, asked: '', stillAt: 0, overHas: new Set(), tries: new Map(), again: Infinity };
   mapPic.cv = mapPic.box.firstElementChild;
   mapPic.g = mapPic.cv.getContext('2d');
   mapPic.cv.addEventListener('contextrestored', () => { mapPic.dirty = true; });
@@ -1368,10 +1371,40 @@
     mapPic.bytes -= p.bytes;
     if (p.img.close) p.img.close();
   }
+  // A tile's file. One that doesn't come (a phone's wifi dropping out for a moment) is given up after a while, so it
+  // can be asked for again; then past the browser's own store, where the broken answer may be.
+  const PIC_WAIT = 12000;
+  async function picBlob(url, priority, again) {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), PIC_WAIT);
+    try {
+      const answer = await fetch(url, { priority, signal: stop.signal, cache: again ? 'reload' : 'default' });
+      if (!answer.ok) throw Object.assign(new Error('tile ' + answer.status), { gone: answer.status === 404 });
+      return await answer.blob();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  // (how long till one that failed is asked for again: a second, then twice as long each time; one the server hasn't
+  // got, hardly ever)
+  const picPause = (tries, gone) => gone ? 60000 : Math.min(30000, 1000 * 2 ** (tries - 1));
+  // a tile laid on the whole map's small picture, once
+  function picOver(t, img) {
+    if (mapPic.overHas.has(t.at)) return;
+    for (const o of mapPic.overs) {
+      const g = o.cv.getContext('2d');
+      g.imageSmoothingQuality = 'medium';
+      g.drawImage(img, t.col * o.px, (map.rows - 1 - t.row) * o.px, o.px, o.px);
+    }
+    mapPic.overHas.add(t.at);
+    mapPic.dirty = true;
+  }
   // a map opened: the last one's pictures let go, and this one's small picture put together
   function picOpen() {
     for (const key of [...mapPic.have.keys()]) picDrop(key);
     mapPic.coming.clear();
+    mapPic.overHas.clear();
+    mapPic.tries.clear();
+    mapPic.again = Infinity;
     mapPic.map = map;
     mapPic.asked = '';
     mapPic.dirty = true;
@@ -1380,39 +1413,45 @@
     const over = document.createElement('canvas');
     over.width = map.cols * px;
     over.height = map.rows * px;
-    const g = over.getContext('2d');
-    g.imageSmoothingQuality = 'medium';
+    // (the phone took its memory back: put together again)
+    over.addEventListener('contextrestored', () => { if (mapPic.overs[0] && mapPic.overs[0].cv === over) mapPic.map = null; });
     mapPic.overs = [{ cv: over, px }];
-    const left = tiles.slice();
+    const left = tiles.map(t => ({ t, tries: 0 }));
     mapPic.overLeft = left.length;
-    const next = () => {
-      const t = mapPic.map === mine && map === mine && left.shift();
-      if (!t) return;
-      const img = new Image();
-      img.decoding = 'async';
-      img.fetchPriority = 'low';
-      const done = ok => {
-        if (mapPic.map !== mine) return;
-        if (ok) try { g.drawImage(img, t.col * px, (mine.rows - 1 - t.row) * px, px, px); } catch (e) { /* no picture of it */ }
-        mapPic.dirty = true;
-        if (--mapPic.overLeft === 0) {
-          // and smaller still, by halves: drawn far smaller than it is, a picture shimmers as the map moves
-          for (let o = mapPic.overs[0]; o.px > 48;) {
-            const half = document.createElement('canvas');
-            half.width = Math.max(1, o.cv.width >> 1);
-            half.height = Math.max(1, o.cv.height >> 1);
-            const h = half.getContext('2d');
-            h.imageSmoothingQuality = 'medium';
-            h.drawImage(o.cv, 0, 0, half.width, half.height);
-            o = { cv: half, px: o.px / 2 };
-            mapPic.overs.push(o);
-          }
-        }
-        next();
-      };
-      img.onload = () => done(true);
-      img.onerror = () => done(false);
-      img.src = tileSrc(t, false, 0);
+    const here = () => mapPic.map === mine && map === mine && mapPic.overs[0].cv === over;
+    const done = () => {
+      if (--mapPic.overLeft > 0) return;
+      // and smaller still, by halves: drawn far smaller than it is, a picture shimmers as the map moves
+      for (let o = mapPic.overs[0]; o.px > 48;) {
+        const half = document.createElement('canvas');
+        half.width = Math.max(1, o.cv.width >> 1);
+        half.height = Math.max(1, o.cv.height >> 1);
+        const h = half.getContext('2d');
+        h.imageSmoothingQuality = 'medium';
+        h.drawImage(o.cv, 0, 0, half.width, half.height);
+        o = { cv: half, px: o.px / 2 };
+        mapPic.overs.push(o);
+      }
+      mapPic.dirty = true;
+    };
+    const next = async () => {
+      if (!here() || !left.length) return;
+      // (the nearest to the middle of the screen first)
+      const [e, n] = toMap(vw / 2, vh / 2), col = (e - mine.min.x) / mine.tile - 0.5, row = (n - mine.min.y) / mine.tile - 0.5;
+      let best = 0, far = Infinity;
+      left.forEach((o, i) => { const d = Math.hypot(o.t.col - col, o.t.row - row); if (d < far) { far = d; best = i; } });
+      const job = left.splice(best, 1)[0];
+      let ok = mapPic.overHas.has(job.t.at), gone = false;
+      if (!ok) try {
+        const img = await createImageBitmap(await picBlob(tileSrc(job.t, false, 0), 'low', job.tries > 0));
+        if (here()) picOver(job.t, img);
+        img.close();
+        ok = true;
+      } catch (e) { gone = !!e.gone; }
+      if (!here()) return;
+      if (ok || gone || job.tries >= 8) done();
+      else setTimeout(() => { left.push(job); next(); }, picPause(++job.tries, false));
+      next();
     };
     for (let i = 0; i < 12; i++) next();
   }
@@ -1437,11 +1476,9 @@
   async function picFetch(t, level) {
     const key = t.at + level, mine = map;
     mapPic.coming.add(key);
-    let img = null;
+    let img = null, gone = false;
     try {
-      const answer = await fetch(tileSrc(t, level !== 's', 0), { priority: 'high' });
-      if (!answer.ok) throw new Error(answer.status);
-      const blob = await answer.blob(), size = PIC_SIZE[level];
+      const blob = await picBlob(tileSrc(t, level !== 's', 0), 'high', mapPic.tries.has(key)), size = PIC_SIZE[level];
       if (mapPic.map !== mine) return;
       // (unpacked by the browser on the side, not as it's drawn)
       try {
@@ -1449,10 +1486,18 @@
       } catch (e) {
         img = await createImageBitmap(blob);
       }
-    } catch (e) { /* there's no such picture, or the server is away: the small one stays, and it's not asked for over and over */ }
+    } catch (e) { gone = !!e.gone; /* the small one stays till it comes, see picPause */ }
     if (mapPic.map !== mine) { if (img && img.close) img.close(); return; }
     mapPic.coming.delete(key);
-    if (!img) { mapPic.have.set(key, { img: { width: 0 }, bytes: 0, used: mapPic.tick, retry: performance.now() + 5000 }); return; }
+    if (!img) {
+      const tries = (mapPic.tries.get(key) || 0) + 1, retry = performance.now() + picPause(tries, gone);
+      mapPic.tries.set(key, tries);
+      mapPic.have.set(key, { img: { width: 0 }, bytes: 0, used: mapPic.tick, retry });
+      mapPic.again = Math.min(mapPic.again, retry);
+      return;
+    }
+    mapPic.tries.delete(key);
+    picOver(t, img);
     const bytes = img.width * img.height * 4;
     mapPic.have.set(key, { img, bytes, used: mapPic.tick, fresh: true });
     mapPic.bytes += bytes;
@@ -1466,7 +1511,9 @@
     if (zooming || mapPic.at !== mapPic.lastAt) { mapPic.stillAt = now; mapPic.lastAt = mapPic.at; }
     const ahead = !zooming && now - mapPic.stillAt > 150 && !phoneNow && !prefs.lowPower && !dragging && pointerAt && zoom < zoomMax * 0.95;
     const print = [z.toFixed(4), ground[0].toFixed(0), ground[1].toFixed(0), turn, vw, vh, ahead ? pointerAt.map(v => Math.round(v / 60)).join() : ''].join();
-    if (print === mapPic.asked) return;
+    // (with the map still too, once one that failed is due again)
+    if (print === mapPic.asked && now < mapPic.again) return;
+    if (now >= mapPic.again) mapPic.again = Infinity;
     const level = picLevel(z);
     const want = level ? picTiles(z, at, ground).map(t => [t, level]) : [];
     if (ahead) {
@@ -1476,7 +1523,7 @@
     let all = true;
     for (const [t, l] of want) {
       const key = t.at + l, p = mapPic.have.get(key);
-      if (p) { p.used = mapPic.tick; if (!p.retry || p.retry > now) continue; mapPic.have.delete(key); }
+      if (p) { p.used = mapPic.tick; if (p.retry > now) mapPic.again = Math.min(mapPic.again, p.retry); if (!p.retry || p.retry > now) continue; mapPic.have.delete(key); }
       if (mapPic.coming.has(key)) continue;
       if (mapPic.coming.size >= 8) { all = false; break; }
       picFetch(t, l);
@@ -1518,7 +1565,6 @@
     g.imageSmoothingQuality = 'medium';
     const level = picLevel(zoom), order = level === 's' ? ['s', 'm', 'l'] : level === 'm' ? ['m', 'l', 's'] : ['l', 'm', 's'];
     const found = [];
-    let whole = !level;
     // (a few new ones a frame: each is handed to the graphics card as it's first drawn)
     let room = zooming ? 12 : 24;
     if (level) {
@@ -1536,10 +1582,11 @@
           p = q;
           break;
         }
-        if (p) { p.used = mapPic.tick; found.push([t, p.img]); } else whole = true;
+        if (p) { p.used = mapPic.tick; found.push([t, p.img]); }
       }
     }
-    if (whole) {
+    // (always, under the detailed ones: one of those that draws nothing is no hole then)
+    {
       const px = map.tile * k, over = [...mapPic.overs].reverse().find(o => o.px >= px * 0.9) || mapPic.overs[0];
       g.drawImage(over.cv, map.min.x, -(map.min.y + map.rows * map.tile), map.cols * map.tile, map.rows * map.tile);
     }
@@ -2757,7 +2804,7 @@
     placesAsked = asked;
     placesAskedAt = now;
     try {
-      const answer = await (await fetch('api/places?loc=' + encodeURIComponent(loc) + (hist ? '&h=1' : ''))).json();
+      const answer = await (await fetch('api/places?loc=' + encodeURIComponent(loc) + (hist ? '&h=1' : '') + '&lang=' + window.fumsLangs.code)).json();
       if (!map || map.loc !== loc || !!replay !== hist) return;
       placesNone = !!(answer && answer.none);
       // (as the map asked for: some add-on maps' own files name another version of the map, and would be left out)
@@ -3217,10 +3264,21 @@
       zones: list(raw.zones).filter(z => at3(z.p) && typeof z.id === 'string'),
       exits: list(raw.exits).filter(e => at3(e.p) && typeof e.name === 'string'),
       transits: transitsOf(raw.loc),
-      stops: list(raw.stops).filter(s => at3(s.p)),
+      stops: stopsOf(raw),
       route: oneRoad(list(raw.route).filter(line => Array.isArray(line) && line.length > 1)),
       bosses
     };
+  }
+
+  // The BTR's stops, each once (a map can have the same one in it twice, as Lighthouse has), with the name its driver
+  // calls it by; the ones he has no name for are where it comes onto the map and leaves it
+  function stopsOf(raw) {
+    const names = raw.stopNames || {}, seen = new Set();
+    return list(raw.stops).filter(s => {
+      if (!at3(s.p)) return false;
+      const key = s.id + '|' + s.p;
+      return !seen.has(key) && seen.add(key);
+    }).map(s => ({ ...s, name: Object.hasOwn(names, s.id) ? names[s.id] : '' }));
   }
 
   // The game keeps the BTR's road as one path per trip between two stops, so most stretches of road come several
@@ -3615,6 +3673,8 @@
       };
     }
   }
+  // how far from its middle a name on the map can reach, long ones too
+  const wordsReach = scale => 170 * scale * Math.max(1, prefs.textScale || 1);
   function drawThings(scale) {
     const LOOT_CELL = prefs.lootCell;
     // (only a strip of it, the rest moved over, see scrollUnder: what was drawn before is kept, and what's off the
@@ -3676,10 +3736,13 @@
     // loot on another floor than the player: fainter, or not drawn at all (a search still finds it)
     const faint = prefs.otherLoot / 100;
     const cl = cull ? cull.l : 0, ct = cull ? cull.t : 0, cr = cull ? cull.r : vw, cb = cull ? cull.b : vh;
-    const onScreen = (x, y) => {
+    const onScreen = (x, y, by = 30) => {
       const s = toScreen(x, y);
-      return s[0] > cl - 30 && s[1] > ct - 30 && s[0] < cr + 30 && s[1] < cb + 30 ? s : null;
+      return s[0] > cl - by && s[1] > ct - by && s[0] < cr + by && s[1] < cb + by ? s : null;
     };
+    // (what has words by it reaches further than its mark: gone by the mark alone, the words of one just past a strip
+    // (see scrollUnder) were cut off where the strip began)
+    const words = wordsReach(scale);
     // on another floor than the player (a place [east, north, height])
     // The building (or roofed place) whose floor is shown. With "Loot under roofs at full strength", only what's in
     // it goes by floors; everything else is seen from above, and drawn as strongly as what lies in the open.
@@ -3764,7 +3827,8 @@
           const s = onScreen(stop.p[0], stop.p[1]);
           if (!s) continue;
           put(s, stop.p, badge('i:stop', '#1a1a24', LAYERS.btrRoad.col, SPAWN_INK, 'round', size));
-          thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: T('BTR stop'), lines: [] } });
+          if (stop.name) label(stop.name, 11 * scale, s[0], s[1] + size * 0.6, s[1] - size * 0.6, LAYERS.btrRoad.col);
+          thingsDrawn.push({ x: s[0], y: s[1], r: size / 2, tip: { title: stop.name || T('BTR stop'), lines: stop.name ? [T('BTR stop')] : [] } });
         }
       }
 
@@ -3801,7 +3865,7 @@
           named.add(key);
           found++;
           note(name, T('Extract'), e.p, 'extracts');
-          const s = onScreen(e.p[0], e.p[1]);
+          const s = onScreen(e.p[0], e.p[1], words);
           if (!s) continue;
           const col = e.scav ? KINDS.Scav.col : '#8fe3a0';
           put(s, e.p, badge('', 'rgba(12,12,18,0.75)', col, col, 'diamond', size * 0.8));
@@ -3832,7 +3896,7 @@
         merged.sort((a, c) => (c.scav && !c.both ? 1 : 0) - (a.scav && !a.both ? 1 : 0));
         const pmcAt = merged.filter(o => !o.scav || o.both).map(o => toScreen(o.p[0], o.p[1]));
         for (const e of merged) {
-          const s = onScreen(e.p[0], e.p[1]);
+          const s = onScreen(e.p[0], e.p[1], words);
           if (!s) continue;
           // a scav one under a PMC one: its name over the marker, the PMC one's under it, so both can be read
           const crowded = e.scav && !e.both && pmcAt.some(q => Math.hypot(q[0] - s[0], q[1] - s[1]) < size * 2.2);
@@ -4072,7 +4136,7 @@
           if (looking && !hits(quest) && !hits(goal)) continue;
           found++;
           note(quest, T('Quest'), z.p, 'quests');
-          const s = onScreen(z.p[0], z.p[1]);
+          const s = onScreen(z.p[0], z.p[1], words);
           if (!s) { if (want && !strip) questOff.push({ p: z.p, t: quest }); continue; }
           put(s, z.p, badge('i:star', zc, '#0c0c12', '#0c0c12', 'round', size * 1.1));
           if (want || zoom >= 3) label(quest, 11 * scale, s[0], s[1] + size * 0.7, s[1] - size * 0.7, zc, away(z.p) ? 0.5 : 1);
@@ -4093,7 +4157,7 @@
           const both = shown.transits.filter(o => o.p[0] === t.p[0] && o.p[1] === t.p[1] && wanted(o));
           if (both[0] !== t) continue;
           const title = both.map(transitText).join(' · ');
-          const s = onScreen(t.p[0], t.p[1]);
+          const s = onScreen(t.p[0], t.p[1], words);
           if (!s) continue;
           const col = KINDS.Transit.col, a = size * 0.45;
           put(s, t.p, badge('', col, '#0c0c12', col, 'round', size));
@@ -4143,7 +4207,7 @@
         const total = counted.reduce((sum, i) => sum + worthOf(i[0], i[1]), 0);
         mark.highlight = tipOn && boxHasValuable(carried ? counted.filter(i => !cantLoot(names, i, b.side)) : counted, names, prefs.boxHighlight);
         mark.wish = items.some(i => wished(i[0]));
-        const shownHere = !isHidden('Corpse') && (mark.kp || prefs.allCorpses);
+        const shownHere = !isHidden('Corpse') && (mark.kp || prefs.allCorpses || friendBody(mark));
         if (looking && shownHere && !carried && (items.some(i => itemHits(i[0])) || hits(b.who))) {
           mark.ring = true;
           found++;
@@ -4209,7 +4273,7 @@
           cell.best = Math.max(cell.best, it.worth);
           continue;
         }
-        const s = onScreen(it.x, it.y);
+        const s = onScreen(it.x, it.y, looking || close || zoom >= 3 ? words : 30);
         if (!s) { if (want && !strip) questOff.push({ p: [it.x, it.y], t: nameOf(it.tpl) }); continue; }
         if (quest) {
           put(s, [it.x, it.y, it.z], badge('!', (story ? LAYERS.story : LAYERS.quest).col, '#0c0c12', '#0c0c12', 'diamond', size * 1.05));
@@ -4986,9 +5050,8 @@
   const modHere = n => (prefs.brains || []).includes(n);
   // (in a replay always: what SAIN, COMET and ORBIT had the bots doing is what a replay is watched for)
   const modOn = n => modHere(n) && (HIST || prefs['bot' + n] !== false);
-  // What squads do together, and each bot's tactical move, come from COMET, or from SAIN itself once a game says so
-  // ("sainReplay"). None does yet: the plugin's part of it waits, not compiled in, for a SAIN that sends them
-  // (SainTactics in Directory.Build.props), and until then nothing on this page says or shows any of it.
+  // What squads do together, and each bot's tactical move, come from COMET, or from SAIN itself (5.0.0 and up) once a
+  // game says so ("sainReplay"): before that, nothing on this page says or shows any of it.
   let sainSays = false;
   const tacticsBy = () => modHere('COMET') || !sainSays ? 'COMET' : 'SAIN';
   const tacticsOn = () => modOn(tacticsBy());
@@ -5213,6 +5276,56 @@
   };
   // Lay out text in screen space after drawing the map. Pins, paths and hit tests stay at their world positions.
   const botLabels = [];
+  // a label's lines one under another, those not hidden, and how big that makes it
+  function stackLines(block, ratio) {
+    block.width = block.height = 0;
+    for (const line of block.lines) {
+      if (line.hidden) continue;
+      const pic = wordPic(line.text, line.px * prefs.textScale, inkOf(line.col), ratio);
+      block.width = Math.max(block.width, pic.w);
+      if (block.height) block.height += 1 / ratio;
+      line.top = block.height - pic.inkTop;
+      block.height += pic.inkBottom - pic.inkTop;
+    }
+  }
+  // On a phone, bots standing together: every name first, under its bot or else over it, then what each is like and is
+  // doing, where there's still room for it. (A whole label used to be left off where any of it landed on another, so
+  // names were missing till the map was zoomed in.)
+  function phoneNames(blocks, gap, ratio) {
+    const taken = [];
+    const lay = (block, over) => {
+      stackLines(block, ratio);
+      const left = block.x - block.width / 2, top = over ? block.y - block.r - gap - block.height : block.under;
+      const box = { left, right: left + block.width, top, bottom: top + block.height };
+      return taken.some(o => o !== block.place && box.left < o.right && box.right > o.left && box.top < o.bottom && box.bottom > o.top) ? null : box;
+    };
+    for (const block of blocks) {
+      block.place = null;
+      block.under = block.top;
+      block.all = block.lines.filter(line => !line.hidden);
+      block.over = !!block.lines[0].tactic;
+      const name = block.all.find(line => line.name) || block.all[0];
+      if (!name) continue;
+      for (const line of block.all) line.hidden = line !== name;
+      block.place = lay(block, block.over);
+      if (!block.place && (block.place = lay(block, !block.over))) block.over = !block.over;
+      if (block.place) taken.push(block.place);
+    }
+    for (const block of blocks) {
+      if (!block.place || block.all.length < 2) continue;
+      const name = block.all.find(line => !line.hidden);
+      for (const line of block.all) line.hidden = false;
+      const whole = lay(block, block.over);
+      if (whole) {
+        taken[taken.indexOf(block.place)] = whole;
+        block.place = whole;
+      } else {
+        for (const line of block.all) line.hidden = line !== name;
+        stackLines(block, ratio);
+      }
+    }
+    for (const block of blocks) if (block.place) block.top = block.place.top;
+  }
   function drawBotLabels(scale) {
     const blocks = botLabels;
     if (!blocks.length) return;
@@ -5232,12 +5345,8 @@
           if (speakers) speakers.push(block);
           else shared.set(key, [block]);
         }
-        const pic = wordPic(line.text, line.px * prefs.textScale, inkOf(line.col), ratio);
-        block.width = Math.max(block.width, pic.w);
-        if (block.height) block.height += 1 / ratio;
-        line.top = block.height - pic.inkTop;
-        block.height += pic.inkBottom - pic.inkTop;
       }
+      stackLines(block, ratio);
     }
     function fits(box, block) {
       const overlaps = other => box.left < other.right + gap && box.right + gap > other.left
@@ -5246,6 +5355,7 @@
       return !blocks.some(other => other !== block && box.left < other.x + other.r && box.right > other.x - other.r
         && box.top < other.y + other.r && box.bottom > other.y - other.r);
     }
+    if (phone.matches && !prefs.spreadNames) phoneNames(blocks, gap, ratio);
     for (const block of blocks) {
       const { x, y, width, height, r } = block;
       let place;
@@ -5256,14 +5366,15 @@
         const box = { left, right: left + width, top, bottom: top + height };
         if (fits(box, block)) place = box;
       }
-      if (block.lines[0].tactic) block.top = y - r - gap - height;
+      if (block.lines[0].tactic && !block.place) block.top = y - r - gap - height;
       // (Keep bunched names apart off: each stays under its own bot, as it always was, whatever it overlaps)
       if (!prefs.spreadNames) {
-        const left = x - width / 2;
-        place = { left, right: left + width, top: block.top, bottom: block.top + height };
-        // (a phone: a name that would land on one already written, of a bot that matters more, is left off: there
-        // the names piled on each other and none could be read)
-        if (phone.matches && bounds.some(o => place.left < o.right && place.right > o.left && place.top < o.bottom && place.bottom > o.top)) continue;
+        // (a phone: names that piled on each other there couldn't be read, see phoneNames)
+        if (phone.matches) { if (!(place = block.place)) continue; }
+        else {
+          const left = x - width / 2;
+          place = { left, right: left + width, top: block.top, bottom: block.top + height };
+        }
       }
       tryAt(x, block.top);
       const reach = width / 2 + r + gap;
@@ -5552,16 +5663,18 @@
     const alpha = away && !strong ? 0.6 : 1;
     const top = y + r * 1.35 + under;
     if (named && (m.t || m.c === 'Transit')) {
-      const text = markerText(m) + (floorSays ? ' · ' + floorSays : '');
-      if (bot) lines.push({ text, px: namePx, col, alpha });
+      // (an AI player scav's own name alone: with the PMC's after it, it was too long; its box says both)
+      const text = (bot && m.psc ? m.t + teamText(m) : markerText(m)) + (floorSays ? ' · ' + floorSays : '');
+      if (bot) lines.push({ name: true, text, px: namePx, col, alpha });
       else label(text, namePx, x, top, y - r * 1.35, col, alpha);
     }
     if (bot && (m.psc || prefs.mapDifficulty || prefs.mapPersonality)) {
       const details = [];
-      if (m.psc) details.push(T('AI player scav'));
+      if (m.psc) details.push(T('Player scav'));
       if (prefs.mapDifficulty && m.df) details.push(DIFFICULTY[m.df] || m.df);
       if (prefs.mapPersonality && m.ps) details.push(m.ps);
-      if (details.length) lines.push({ text: details.join(' · '), px: 10 * scale, col: m.psc ? '#9ff4c8' : '#e1e5ec', alpha });
+      // (one word for a difficulty and a personality called the same: "Normal", not "Normal · Normal")
+      if (details.length) lines.push({ text: [...new Set(details)].join(' · '), px: 10 * scale, col: m.psc ? '#9ff4c8' : '#e1e5ec', alpha });
     }
     if (bot && m.ch) {
       const d = Math.max(6, r * 0.72), bx = x + r + d * 0.65, by = y - r * 0.7;
@@ -5985,13 +6098,17 @@
         }
       }
       const cl = cull ? cull.l : 0, ct = cull ? cull.t : 0, cr = cull ? cull.r : vw, cb = cull ? cull.b : vh;
-      if (right < cl || bottom < ct || left > cr || top > cb) continue;
+      // (off: none of the area is, but its name may be, see drawThings)
+      const off = right < cl || bottom < ct || left > cr || top > cb, by = off ? wordsReach(scale) : 0;
+      if (off && (right < cl - by || bottom < ct - by || left > cr + by || top > cb + by)) continue;
       const kill = area.kill || (area.kill = area.zones.flatMap(z => z.kill));
       if (area.k === 'mine' && !kill.length) continue;
       const pad = ZONE_PAD, W = right - left + 2 * pad, H = bottom - top + 2 * pad;
       const pic = area.pic && area.pic.key === keepKey ? area.pic : null;
       const old = !pic && zonesQuick && area.pic && area.pic.t === turn && area.pic.r === ratio && zoom / area.pic.z > 0.33 && zoom / area.pic.z < 3 ? area.pic : null;
-      if (pic) {
+      if (off) {
+        // (nothing of it to draw but its name)
+      } else if (pic) {
         const mid = toScreen(area.x, area.y);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(pic.c, Math.round((mid[0] - pic.ax) * ratio), Math.round((mid[1] - pic.ay) * ratio));
@@ -6156,6 +6273,13 @@
   let seenBodies = new Set(), seenBodiesFor = null;
   const bodyKey = m => m.pid || (m.body && m.body.pid) || String(m.id);
   const bodySeen = m => prefs.seenDead !== false && seenBodies.has(bodyKey(m));
+  // a body of the player's own side (someone playing along, a bot of their own team): always shown, whatever the other
+  // switches say of bodies, unless switched off
+  const friendBody = m => {
+    if (prefs.friendCorpses === false) return false;
+    const e = m.was ? null : killOf(m), was = m.was || (e && e.d.vk);
+    return was === 'Friendly Player' || was === 'Main Player';
+  };
   function trackBodies() {
     if (!me || !inRaidHere()) return;
     const rid = report.rid || '';
@@ -7056,9 +7180,9 @@
     // the corpses first, under everyone: the ones a player killed, or every one when asked
     if (!isHidden('Corpse')) {
       for (const m of corpsesNow || live.filter(k => k.c === 'Corpse')) {
-        if (!m.kp && !prefs.allCorpses && !bodySeen(m)) continue;
-        const by = killedBy(m);
-        if (prefs.myCorpses && by !== 'me') continue;
+        const by = killedBy(m), friend = friendBody(m);
+        if (!friend && !m.kp && !prefs.allCorpses && !bodySeen(m)) continue;
+        if (!friend && prefs.myCorpses && by !== 'me') continue;
         if (pointed === m.id) { top = m; continue; }
         drawMarker(m, false, scale);
         // a ring round the ones a person killed: gold for the player's own, white for somebody else's; and, with
@@ -7602,10 +7726,10 @@
     ['filtersLoot', ['Layer loose', 'Layer boxes', 'Layer bodies']]
   ];
   // the switches under another one that start on
-  const SUB_ON = ['seenDead', 'corpseKind', 'allCorpses', 'myExits', 'botKills', 'allBoxes', 'spawnPoints'];
+  const SUB_ON = ['seenDead', 'friendCorpses', 'corpseKind', 'allCorpses', 'myExits', 'botKills', 'allBoxes', 'spawnPoints'];
   const FILTER_SUBS = {
     'Corpse': [['allCorpses', T('All corpses, not only player kills')], ['myCorpses', T('Only my kills'), T('Only the bodies of those you killed yourself. Bodies have a ring when a person killed them: gold for your kills, white for another player\'s.')],
-      ['botKills', T('PMCs killed by bots'), T('A red ring round the body of a PMC a bot killed, so it stands apart from your kills (gold) and other players\' (white). Pointing at a body says who killed it.')], ['seenDead', T('Corpses I\'ve been close to')], ['corpseKind', T('Show what each corpse was')]],
+      ['botKills', T('PMCs killed by bots'), T('A red ring round the body of a PMC a bot killed, so it stands apart from your kills (gold) and other players\' (white). Pointing at a body says who killed it.')], ['friendCorpses', T('Always show friends\' bodies'), T('The bodies of the people playing with you, and of bots on your own team, stay on the map whatever the other switches here say.')], ['seenDead', T('Corpses I\'ve been close to')], ['corpseKind', T('Show what each corpse was')]],
     'Layer loose': [['lootArea', T('Rough areas only')], ['spawnPoints', T('Spawn points'), T('Where loose loot can spawn, and what, while what can spawn is shown. Off: no spawn points on the map; containers still say what they can hold.')]],
     'Layer boxes': [['allBoxes', T('Every container at any zoom'), T('Empty and low-value containers stay on the map when zoomed out, in grey. Off: zoomed out, only the ones worth your minimum (or holding something you want) show; up close, every one.')]],
     'Layer locks': [['keyStates', T('My keys'), T("The lock's key: bright when you have it with you, gold when it's in your stash, dim when you don't have it.")]],
@@ -7615,9 +7739,10 @@
   };
   function listFilters(keepColors) {
     const all = Object.keys(KINDS).sort((a, b) => KINDS[b].order - KINDS[a].order);
-    // kinds and layers the server's config.jsonc keeps off every page
-    const layersOff = (report && Array.isArray(report.layersOff)) ? report.layersOff : [];
-    const off = ((report && Array.isArray(report.off)) ? report.off : [])
+    // kinds and layers the server's config.jsonc keeps off every page (as the report says, or before one, the stream)
+    const said = report && Array.isArray(report.off) ? report : serverLimits || {};
+    const layersOff = list(said.layersOff);
+    const off = list(said.off)
       .concat(Object.keys(LAYERS).filter(k => layersOff.includes(LAYERS[k].server)).map(k => 'Layer ' + k));
     const print = off.join('|') + '#' + (prefs.has || ['?']).join('|') + '#' + prefs.seenInfected;
     if (print === filtersPrint) return;
@@ -7875,7 +8000,7 @@
         loot: 'real', peek: true, worth: 50000, wishOnly: false, lootArea: false, itemNames: false, lootFloats: false,
         allCorpses: false, myCorpses: false, botKills: false, seenDead: true, corpseKind: true,
         myExits: true, goneExits: false, secretExits: false, switches: false, lightSwitches: false,
-        shots: false, hitFlash: false, killLines: true, health: true, healthAll: false, names: 'players', rosterFog: false,
+        shots: false, hitFlash: false, killLines: true, health: true, healthAll: false, names: 'all', rosterFog: false,
         feed: true, feedMine: true, feedPmc: true, feedBoss: true, feedAi: false,
         edge: true, edgeKinds: EDGE_ABLE.slice(), edgeQuests: true, edgeExits: true }) },
     { id: 'fair', name: T('Fair play'), says: T("Only what you'd know in the game: you, your friends, the kills you make, your extracts, quest places, power switches and the airdrop. No bots, no loot or what spawned, no quest items, no alerts, nothing that gives away where anybody else is."),
@@ -8386,7 +8511,7 @@
     if (fog) {
       for (const c of corpsesNow || live.filter(k => k.c === 'Corpse')) {
         const pid = c.pid || (c.body && c.body.pid);
-        if (pid && (c.kp || bodySeen(c))) known.add(pid);
+        if (pid && (c.kp || bodySeen(c) || friendBody(c))) known.add(pid);
       }
     }
     const rows = !raid ? [] : fog ? [...seenRoster.values()].filter(m => !isHidden(m.c)).map(m => Object.assign({}, m, { fogDead: !!m.pid && known.has(m.pid) }))
@@ -9352,7 +9477,7 @@
     if (!lootReal()) return;
     const loot = inRaidHere() && things && sameMap(things.loc, map.loc) ? things : null;
     const shownPlaces = map && places && sameMap(places.loc, map.loc) ? places : null;
-    const flags = ['Layer loose', 'Layer boxes', 'Layer bodies', 'Corpse'].map(isHidden).join('') + prefs.allCorpses;
+    const flags = ['Layer loose', 'Layer boxes', 'Layer bodies', 'Corpse'].map(isHidden).join('') + prefs.allCorpses + prefs.friendCorpses;
     const print = [!!loot, thingsHave, !!shownPlaces, map && map.loc, flags, live.filter(m => m.c === 'Corpse').length, killEvents.length, prefs.bestMore, peeking(), prefs.loot, lootPrint()].join('|');
     if (print === bestPrint) return;
     bestPrint = print;
@@ -9388,7 +9513,7 @@
     }
     if (!isHidden('Layer bodies') && !isHidden('Corpse') && peeking()) {
       for (const b of loot.bodies) {
-        if (!b.kp && !prefs.allCorpses) continue;
+        if (!b.kp && !prefs.allCorpses && !friendBody(b)) continue;
         const h = held(b.id);
         if (h.total > 0) found.push({ worth: h.total, text: nameOf(h.top) + (h.more > 0 ? ' +' + h.more : ''), note: b.who || T('A body'), p: b.p });
       }
@@ -9511,7 +9636,7 @@
       }
       if (peeking() && !isHidden('Corpse')) {
         for (const b of loot.bodies) {
-          if (!b.kp && !prefs.allCorpses) continue;
+          if (!b.kp && !prefs.allCorpses && !friendBody(b)) continue;
           for (const i of loot.inside[b.id] || []) add(names, i[0], i[1], b.p);
         }
       }
@@ -9539,7 +9664,7 @@
     const from = froms.includes(prefs.exFrom) ? prefs.exFrom : froms[0];
     // (what the items are worked out from: only when this changes are they worked out again, not as a name is typed)
     const have = [from, inRaidHere(), thingsHave, things && things.loc, things && things.bodies.length, lootTable && lootTable.loc, places && places.loc, map && map.loc,
-      prefs.loot, peeking(), isHidden('Corpse'), prefs.allCorpses, prefs.boxOff.join(), prefs.myQuestItems, !!quests, quests ? quests.list.length : 0].join('|');
+      prefs.loot, peeking(), isHidden('Corpse'), prefs.allCorpses, prefs.friendCorpses, prefs.boxOff.join(), prefs.myQuestItems, !!quests, quests ? quests.list.length : 0].join('|');
     const print = [have, froms.join(), wishPrint, wishGroup.size, prefs.exKind, prefs.exWish, prefs.exSort, prefs.exMore, exploreText, findExact].join('|');
     if (print === explorePrint) return;
     explorePrint = print;
@@ -10813,6 +10938,7 @@
     for (const [key, title, nodes] of cats) addSetCat(key, title, nodes);
     addSetCat('presets', T('Presets'), ownPresets);
     addSetCat('copy', T('Copy from Raid history'), copyFrom);
+    addSetCat('limits', T('What everyone sees'), [setEl('div', 'limits')]);
     // About: what's left of Settings' About, and the map's notes and credits
     addSetCat('about', T('About'), [...(about ? [...about.children] : []), ...(mapNotes ? [...mapNotes.children] : [])]);
     // what only bot mods show (Phobos, ORBIT, COMET): last, so the list above is the same for everyone
@@ -10844,6 +10970,86 @@
     gear.setAttribute('aria-label', T('Settings'));
     gear.onclick = () => openSettings({ loot: 'loot', quests: 'quests', map: 'onMap' }[tab]);
     $('panelClose').before(gear);
+  }
+  // Settings, What everyone sees: config.jsonc's "markers" and "layers" (and the ones under "history") as switches, for
+  // an administrator of the SPT server, signed in on SPT's own web page. The server says who is one, and refuses the rest.
+  let limitsDone = Promise.resolve();
+  const LIMIT_LAYERS = { loose: T('Loose loot'), contents: T("What's in containers"), locks: T('Locked doors'), switches: T('Switches'), spawns: T('Spawn points'), brains: T('Bot details'), carried: T('Bot loot') };
+  async function loadLimits(said) {
+    const box = document.querySelector('.limits');
+    if (!box) return;
+    let answer = null;
+    try { const r = await fetch('api/limits', { cache: 'no-store' }); if (r.redirected) answer = { admin: false }; else if (r.ok) answer = await r.json(); } catch (e) { /* said below */ }
+    showLimits(box, answer, said);
+  }
+  function showLimits(box, answer, said) {
+    box.textContent = '';
+    const note = text => box.appendChild(setEl('p', 'limitsNote', text));
+    if (!answer) { note(T("The server didn't answer.")); return; }
+    if (!answer.admin) {
+      note(T("The server's admin can switch things off here for everyone who opens the map. Sign in with an admin login of the SPT server."));
+      const a = setEl('a', 'btn', T('Sign in'));
+      a.href = '/login?returnUrl=' + encodeURIComponent(location.pathname + '?set=limits');
+      box.appendChild(a);
+      return;
+    }
+    note(T('For everyone who opens the map, you too. Off: the server never sends it. It counts at once and is saved in config.jsonc.'));
+    if (answer.history) note(T("Raid history: what's recorded from now on. Something off on the live map but on here can only be watched once the raid is over."));
+    if (said) box.appendChild(setEl('p', 'limitsBad', said));
+    const cols = setEl('div', 'limitCols');
+    cols.append(setEl('span'), setEl('b', '', T('Live map')));
+    if (answer.history) cols.append(setEl('b', '', T('Raid history')));
+    box.appendChild(cols);
+    const row = (key, name, col, layer, live, past) => {
+      const line = setEl('div', 'row limitRow');
+      if (col) { const swatch = setEl('i', 'swatch'); paintSwatch(swatch, col); line.appendChild(swatch); }
+      line.appendChild(setEl('span', 'limitName', name));
+      for (const [history, on] of answer.history ? [[false, live], [true, past]] : [[false, live]]) {
+        const input = setEl('input');
+        input.type = 'checkbox';
+        input.checked = on;
+        input.setAttribute('aria-label', name + ', ' + (history ? T('Raid history') : T('Live map')));
+        input.onchange = () => setLimit(input, { key, layer, history, on: input.checked });
+        const cell = setEl('span', 'limitCell');
+        cell.appendChild(input);
+        line.appendChild(cell);
+      }
+      box.appendChild(line);
+    };
+    const kinds = new Map(list(answer.markers).map(m => [m[1], m]));
+    for (const [title, of] of [...PEOPLE_SECTIONS, [T('On the map'), ['Extract', 'Transit', 'Airdrop']]]) {
+      const here = of.filter(k => kinds.has(k) && KINDS[k]);
+      if (!here.length) continue;
+      box.appendChild(setEl('div', 'filterHead', title));
+      for (const k of here) { const [key, , live, past] = kinds.get(k); row(key, KINDS[k].name, KINDS[k].col, false, live, past); }
+    }
+    box.appendChild(setEl('div', 'filterHead', T('Loot and details')));
+    for (const [key, layer, live, past] of list(answer.layers)) row(key, LIMIT_LAYERS[layer] || key, null, true, live, past);
+    if (finding) findSettings();
+  }
+  // (one after another, in the order they were pressed)
+  const setLimit = (input, change) => { limitsDone = limitsDone.then(() => sendLimit(input, change)); };
+  async function sendLimit(input, change) {
+    let status = 0;
+    try { const r = await fetch('api/limits', { method: 'POST', headers: { 'X-Satellite': '1' }, body: JSON.stringify(change) }); status = r.redirected ? 403 : r.status; } catch (e) { /* said below */ }
+    if (status === 200) return;
+    input.checked = !change.on;
+    // (signed out since: asked to sign in again)
+    loadLimits(status === 403 ? '' : status === 500 ? T("Not changed: config.jsonc couldn't be written. The server's log says why.") : T("Not changed: the server didn't answer."));
+  }
+  // What the live map may not show, as the stream says when the page opens and when an administrator changes it: the
+  // places and loot spawns kept from before are asked for again (what's in the raid comes by itself).
+  function takeLimits(d) {
+    const first = !serverLimits;
+    if (!first && JSON.stringify(d) === JSON.stringify(serverLimits)) return;
+    serverLimits = d;
+    if (first || replay) { listFilters(); return; }
+    if (report) { report.off = d.off; report.layersOff = d.layersOff; }
+    listFilters();
+    loadPlaces(true);
+    lootAsked = null;
+    loadSpawns();
+    dirty = true;
   }
   // Raid history's sections: the rows its replays use (SIDE_SETTINGS), taken from the live map's groups. Made the first
   // time the window opens (what they need is set up further down the page).
@@ -10956,6 +11162,7 @@
     if (key && remember !== false) { prefs.setCat = key; save(); }
     if (key === 'phone') showPhone();
     if (key === 'presets') listPresets();
+    if (key === 'limits') loadLimits();
   }
   function openSettings(cat) {
     if (HIST) histSetCats();
@@ -11709,7 +11916,27 @@
   const REPLAY_SPEEDS = [0.5, 1, 2, 4, 8, 16];
   const clockText = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
+  // Deleting recorded raids is the server admin's (as Settings, What everyone sees): null until the server has said
+  // whether whoever has the page open is one.
+  let mayDelete = null;
+  async function askMayDelete() {
+    let may = false;
+    try { const r = await fetch('api/limits', { cache: 'no-store' }); may = r.ok && !r.redirected && !!(await r.json()).admin; } catch (e) { /* not, then */ }
+    if (may === mayDelete) return;
+    mayDelete = may;
+    if (HIST) hpShow();
+  }
+  // (refused: signed out since, so the page goes back to asking for a sign-in)
+  async function deleting(what) {
+    try {
+      const r = await fetch('api/history/' + what, { method: 'POST', headers: { 'X-Satellite': '1' } });
+      if (r.ok && !r.redirected) return true;
+      if (r.redirected || r.status === 403) { mayDelete = false; if (HIST) hpShow(); }
+    } catch (e) { /* listed again all the same */ }
+    return false;
+  }
   async function loadHistory() {
+    if (HIST && mayDelete === null) askMayDelete();
     try {
       const j = await (await fetch('api/history')).json();
       historyRaids = list(j.raids).filter(r => r && typeof r.id === 'string');
@@ -13877,7 +14104,7 @@
     }
     b.classList.remove('sure');
     b.textContent = T('Delete raid');
-    try { await fetch('api/history/delete?id=' + encodeURIComponent(id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+    if (!await deleting('delete?id=' + encodeURIComponent(id))) return;
     leaveReplay();
     hpGo('', 'list', true);
   };
@@ -14044,7 +14271,8 @@
       const stamp = (/^\d{8}-\d{6}/.exec(hp.id) || [hp.id])[0], kind = a.side === 'Savage' ? 'Scav' : a.side ? 'PMC' : '';
       $('hpExport').href = 'api/history/export?id=' + encodeURIComponent(hp.id) + '&name=' + encodeURIComponent([stamp, placeName(a.loc), kind].filter(Boolean).join(' '));
       // (a raid still being recorded can't be exported or deleted yet)
-      $('hpExport').hidden = $('hpDelete').hidden = !!a.live || onMap;
+      $('hpExport').hidden = !!a.live || onMap;
+      $('hpDelete').hidden = !!a.live || onMap || !mayDelete;
     }
     // the Raid list down the left, as the map's legend (on a phone, over the map from Legend)
     const listed = onMap && (!phone.matches || document.body.classList.contains('hpLegend'));
@@ -16893,7 +17121,7 @@
       go = twice(mk('button', 'danger', TP(hit.length, 'Delete {n} raid', 'Delete {n} raids')), async () => {
         go.disabled = true;
         for (const a of hit) {
-          try { await fetch('api/history/delete?id=' + encodeURIComponent(a.id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+          if (!await deleting('delete?id=' + encodeURIComponent(a.id))) break;
           if (replay && replay.about && replay.about.id === a.id) leaveReplay();
         }
         loadHistory();
@@ -16963,9 +17191,9 @@
       size.className = 'num';
       size.textContent = a.size ? mbSaid(a.size) : '';
       const act = row.insertCell();
-      if (!a.live) {
+      if (!a.live && mayDelete) {
         act.appendChild(twice(mk('button', 'linkBtn danger', T('Delete')), async () => {
-          try { await fetch('api/history/delete?id=' + encodeURIComponent(a.id), { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+          if (!await deleting('delete?id=' + encodeURIComponent(a.id))) return;
           if (replay && replay.about && replay.about.id === a.id) leaveReplay();
           loadHistory();
         }));
@@ -16986,47 +17214,56 @@
       rec.appendChild(flip);
       box.appendChild(rec);
     }
-    // what's kept: the newest so many raids and/or so much on the disk, for every raid together or each player's own;
-    // the oldest go first. Never deleted to make room: a raid holding a record (until it's beaten), imported raids.
-    rvSection(box, T('What\'s kept'));
-    const form = mk('div', 'winTools keepForm');
-    const field = (label, value, tip, unit) => {
-      const l = mk('label', 'keepField'), input = mk('input');
-      input.type = 'number';
-      input.min = '0';
-      input.value = String(value || 0);
-      l.title = tip;
-      l.append(mk('span', '', label), input, mk('small', '', unit));
-      form.appendChild(l);
-      return input;
-    };
-    const keepIn = field(T('Raids'), historyInfo.keep, T('The newest this many raids are kept; older ones are deleted. 0: no limit.'), T('newest (0: no limit)'));
-    const mbIn = field(T('Size on disk'), historyInfo.mb, T('The oldest raids are deleted while the history takes more than this. 0: no limit.'), T('MB (0: no limit)'));
-    const per = mk('span', 'seg recPer');
-    let perV = historyInfo.per;
-    for (const [v, label, tip] of [['all', T('For everyone'), T('The limits are for every raid together')], ['player', T('For each player'), T('Each player\'s raids have the limits to themselves (in a Fika raid every friend\'s game records too)')]]) {
-      const b = mk('button', perV === v ? 'on' : '', label);
-      b.type = 'button';
-      b.title = tip;
-      b.onclick = () => { perV = v; for (const x of per.children) x.classList.toggle('on', x === b); };
-      per.appendChild(b);
+    // (what's kept, and every way to delete: for the server's admin, who signs in on SPT's own page)
+    if (mayDelete === false) {
+      const p = mk('p', 'winNote', T("Only the server's admin can delete raids or change how many are kept.") + ' '), a = mk('a', '', T('Sign in'));
+      a.href = '/login?returnUrl=' + encodeURIComponent(location.pathname + location.search);
+      p.appendChild(a);
+      box.appendChild(p);
     }
-    form.appendChild(per);
-    const saveB = mk('button', '', T('Save'));
-    saveB.type = 'button';
-    saveB.onclick = async () => {
-      const keep = Math.max(0, Math.round(+keepIn.value || 0)), mb = Math.max(0, Math.round(+mbIn.value || 0));
-      saveB.disabled = true;
-      try { await fetch('api/history/keep?keep=' + keep + '&mb=' + mb + '&per=' + perV, { method: 'POST' }); } catch (e) { /* listed again all the same */ }
-      saveB.disabled = false;
-      loadHistory();
-    };
-    form.appendChild(saveB);
-    box.appendChild(form);
-    box.appendChild(mk('p', 'winNote', T('A raid that holds one of the records (★ in the list) is kept until another raid beats it, and imported raids are never deleted to make room.')));
+    if (mayDelete) {
+      // what's kept: the newest so many raids and/or so much on the disk, for every raid together or each player's own;
+      // the oldest go first. Never deleted to make room: a raid holding a record (until it's beaten), imported raids.
+      rvSection(box, T('What\'s kept'));
+      const form = mk('div', 'winTools keepForm');
+      const field = (label, value, tip, unit) => {
+        const l = mk('label', 'keepField'), input = mk('input');
+        input.type = 'number';
+        input.min = '0';
+        input.value = String(value || 0);
+        l.title = tip;
+        l.append(mk('span', '', label), input, mk('small', '', unit));
+        form.appendChild(l);
+        return input;
+      };
+      const keepIn = field(T('Raids'), historyInfo.keep, T('The newest this many raids are kept; older ones are deleted. 0: no limit.'), T('newest (0: no limit)'));
+      const mbIn = field(T('Size on disk'), historyInfo.mb, T('The oldest raids are deleted while the history takes more than this. 0: no limit.'), T('MB (0: no limit)'));
+      const per = mk('span', 'seg recPer');
+      let perV = historyInfo.per;
+      for (const [v, label, tip] of [['all', T('For everyone'), T('The limits are for every raid together')], ['player', T('For each player'), T('Each player\'s raids have the limits to themselves (in a Fika raid every friend\'s game records too)')]]) {
+        const b = mk('button', perV === v ? 'on' : '', label);
+        b.type = 'button';
+        b.title = tip;
+        b.onclick = () => { perV = v; for (const x of per.children) x.classList.toggle('on', x === b); };
+        per.appendChild(b);
+      }
+      form.appendChild(per);
+      const saveB = mk('button', '', T('Save'));
+      saveB.type = 'button';
+      saveB.onclick = async () => {
+        const keep = Math.max(0, Math.round(+keepIn.value || 0)), mb = Math.max(0, Math.round(+mbIn.value || 0));
+        saveB.disabled = true;
+        await deleting('keep?keep=' + keep + '&mb=' + mb + '&per=' + perV);
+        saveB.disabled = false;
+        loadHistory();
+      };
+      form.appendChild(saveB);
+      box.appendChild(form);
+      box.appendChild(mk('p', 'winNote', T('A raid that holds one of the records (★ in the list) is kept until another raid beats it, and imported raids are never deleted to make room.')));
+    }
     const row = mk('div', 'winTools');
-    row.appendChild(twice(mk('button', 'danger', T('Delete all recordings')), async () => {
-      try { await fetch('api/history/deleteAll', { method: 'POST' }); } catch (e) { /* listed again all the same */ }
+    if (mayDelete) row.appendChild(twice(mk('button', 'danger', T('Delete all recordings')), async () => {
+      if (!await deleting('deleteAll')) return;
       leaveReplay();
       loadHistory();
     }));
@@ -17041,7 +17278,7 @@
     };
     row.appendChild(tidy);
     box.appendChild(row);
-    trimTools(box);
+    if (mayDelete) trimTools(box);
     everyRaid(box);
     if (!historyInfo.rr) return;
     rvSection(box, T('Raids from Raid Review'));
@@ -17589,6 +17826,7 @@
     news('games', takeGames);
     news('maps', d => { if (d && d.print !== mapsPrint) loadMaps(); });
     news('things', streamThings);
+    news('limits', takeLimits);
     news('quests', d => { streamQuests(d); listQuests(); });
   }
 
@@ -17606,6 +17844,11 @@
   const asked = new URLSearchParams(location.search).get('menu');
   if (asked === 'history' && RECORDING && !HIST) location.replace('raids/');
   else if (TABS.includes(asked) && !HIST) { showTab(asked, false); togglePanel(true, false); }
+  // ?set=limits: back from signing in on SPT's page, to the section it was asked from
+  if (!HIST && new URLSearchParams(location.search).get('set') === 'limits') {
+    openSettings('limits');
+    window.history.replaceState(null, '', location.pathname);
+  }
   phone.addEventListener('change', () => { placeQuick(); sidesNow(); measureCover(); findShown = ''; listRoster(); });
   // started again by itself (see again): whole now, so it's shown
   // (the bar is whole once the list of maps has come and one is shown: until then it would be seen shuffling about)

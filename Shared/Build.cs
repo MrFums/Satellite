@@ -4,10 +4,10 @@ namespace Satellite
     internal static class Build
     {
 #if SPT5
-        internal const string Version = "2.0.3";
+        internal const string Version = "2.1.0";
         internal const string Spt = "~5.0.0-0";
 #else
-        internal const string Version = "2.0.3";
+        internal const string Version = "2.1.0";
         internal const string Spt = "~4.1.0";
 #endif
     }

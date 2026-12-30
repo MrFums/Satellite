@@ -14,10 +14,8 @@ namespace Satellite.Client
     {
         private static bool _looked;
         private static MethodInfo _personality;
-#if SAIN_TACTICS
         // a SAIN with the tactics in it: the action it has the bot doing, and how it takes a door
         private static Func<string, string> _activeDoor, _activeAction;
-#endif
         private static MethodInfo _dormant;
         private static MethodInfo _objective;
         private static FieldInfo _category;
@@ -66,12 +64,10 @@ namespace Satellite.Client
                         var external = assembly.GetType("SAIN.Interop.SAINExternal");
                         _personality = external
                             ?.GetMethod("GetPersonality", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(BotOwner) }, null);
-#if SAIN_TACTICS
                         _activeDoor = Direct<Func<string, string>>(Said(external, "GetActiveDoorTactic"));
                         SainSquads.ReadAssaultReason = Direct<Func<string, string>>(Said(external, "GetActiveAssaultReason"));
                         SainSquads.Read = Direct<SainSquads.ReadRole>(external?.GetMethod("GetActiveSquadRole", BindingFlags.Public | BindingFlags.Static));
                         _activeAction = Direct<Func<string, string>>(Said(external, "GetActiveTacticalAction"));
-#endif
                     }
                     else if (string.Equals(name, "ORBIT", StringComparison.OrdinalIgnoreCase))
                     {
@@ -91,12 +87,10 @@ namespace Satellite.Client
                         _teammate = Direct<Func<string, bool>>(assembly.GetType("pitTeam.Modules.BossPlayers")
                             ?.GetMethod("IsFollowerProfileId", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null));
                     }
-#if COMET
                     else if (string.Equals(name, "COMET", StringComparison.OrdinalIgnoreCase))
                     {
                         LookAtComet(assembly);
                     }
-#endif
                 }
             }
             catch (Exception)
@@ -118,12 +112,10 @@ namespace Satellite.Client
                 mods.Add("ORBIT");
             }
 
-#if COMET
             if (_tactic != null)
             {
                 mods.Add("COMET");
             }
-#endif
 
             if (Objectives.Questing)
             {
@@ -138,9 +130,7 @@ namespace Satellite.Client
             _mods = mods.ToArray();
             Plugin.Log.LogInfo("Bot details: SAIN " + (_personality != null ? "found" : "not found")
                 + ", ORBIT " + (_dormant != null ? "found" : "not found")
-#if COMET
                 + CometFound()
-#endif
                 );
         }
 
@@ -307,7 +297,6 @@ namespace Satellite.Client
             SainBots.Clear();
         }
 
-#if SAIN_TACTICS
         // first aid, surgery or a stim it is using on itself now, whatever else it is up to (null: none)
         internal static string CurrentTreatment(BotOwner bot)
         {
@@ -317,17 +306,12 @@ namespace Satellite.Client
             if (meds?.Stimulators?.Using == true) return "UsingStim";
             return null;
         }
-#endif
 
         internal static string Decision(Player player, BotOwner bot)
         {
             Look();
-#if SAIN_TACTICS
             return SampleDecision(player, bot, (_activeAction != null || _activeDoor != null) ? Layer(bot) : null,
                 (_activeAction != null || _activeDoor != null) && player != null && Ghost(player.ProfileId));
-#else
-            return SampleDecision(player, bot, null, false);
-#endif
         }
 
         internal static string SampleDecision(Player player, BotOwner bot, string layer, bool ghost)
@@ -342,7 +326,6 @@ namespace Satellite.Client
 
                 if (_sainBot != null && player != null && !string.IsNullOrEmpty(player.ProfileId))
                 {
-#if SAIN_TACTICS
                     if (_activeAction != null && !ghost &&
                         (layer == "Recover magazine" || layer?.StartsWith("SAIN", StringComparison.OrdinalIgnoreCase) == true))
                     {
@@ -354,7 +337,6 @@ namespace Satellite.Client
                         }
                         catch (Exception) { /* Continue with the ordinary decision when the optional reader fails. */ }
                     }
-#endif
 
                     if (!SainBots.TryGetValue(player.ProfileId, out var sain) || sain == null)
                     {
@@ -370,7 +352,6 @@ namespace Satellite.Client
                             var said = Convert.ToString(Hooks.Get(decision, name));
                             if (!string.IsNullOrEmpty(said) && said != "None" && said != "0")
                             {
-#if SAIN_TACTICS
                                 // Personal actions were checked first. SAIN can own a door crossing during a
                                 // normal movement decision as well as a DoorTactic action.
                                 if (name == "CurrentCombatDecision" && said != "Peace" && _activeAction == null && _activeDoor != null &&
@@ -384,7 +365,6 @@ namespace Satellite.Client
                                     }
                                     catch (Exception) { /* An optional provider must not hide the ordinary decision. */ }
                                 }
-#endif
                                 return "SAIN:" + said;
                             }
                         }
