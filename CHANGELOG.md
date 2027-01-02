@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+Both versions:
+
+- Fixed the map staying blank, with the top bar stuck on "isn't playing", when the page is opened while you're inside a building
+
 ## 2.1.0
 
 Both versions:

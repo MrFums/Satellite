@@ -1458,7 +1458,9 @@
   // which picture of a tile a zoom needs ('' : the whole map's small one does)
   function picLevel(z) {
     const px = z * map.tile * pixelRatio();
-    if (px <= mapPic.overs[0].px * 1.1) return '';
+    // (a page opened with the player indoors asks for their floor before the map's own picture is made: see picFrame)
+    const over = mapPic.overs[0];
+    if (over && px <= over.px * 1.1) return '';
     return px <= 330 && map.small ? 's' : px <= 600 ? 'm' : 'l';
   }
   // the tiles on the screen at a zoom that holds one spot of the ground (east, north) at one of the screen, nearest first

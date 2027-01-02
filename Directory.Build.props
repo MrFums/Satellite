@@ -9,8 +9,8 @@
     <SptIs41 Condition="'$(Spt)' == '4.1'">true</SptIs41>
 
     <!-- the mod's version on each (Shared/Build.cs has them too; build.ps1 checks they're the same) -->
-    <Version Condition="'$(SptIs5)' == 'true'">2.1.0</Version>
-    <Version Condition="'$(SptIs41)' == 'true'">2.1.0</Version>
+    <Version Condition="'$(SptIs5)' == 'true'">2.1.1</Version>
+    <Version Condition="'$(SptIs41)' == 'true'">2.1.1</Version>
 
     <!-- each version's build in a folder of its own, so neither is ever made from the other's leftovers -->
     <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/obj/$(Spt)/</BaseIntermediateOutputPath>
